@@ -83,6 +83,31 @@ test("un e-mail modifié est repris, une cellule vide ne l'efface pas", () => {
   assert.equal(planned[0].changed.job_title, undefined);
 });
 
+test("un e-mail vide est ignoré, la personne est quand même ajoutée", () => {
+  const grid = [[
+    "External ID", "Last Name", "First Name", "E-mail Address", "Job Name", "Department"
+  ], [
+    "200", "Bernard", "Thomas", "", "Support", "CS"
+  ], [
+    "100", "Martin", "Léa", "", "Paie", "RH"
+  ]];
+  const existing = [{
+    id: "p-lea",
+    matricule: "100",
+    full_name: "Léa Martin",
+    email: "lea@exemple.fr",
+    job_title: "Paie",
+    department: "RH",
+    hired_at: "2024-01-08",
+    manager_id: null
+  }];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-11-30"), existing, "2026-11-30");
+  assert.equal(summary.insert, 1);
+  assert.equal(planned[0].row.email, "");
+  assert.equal(summary.skip, 1);
+  assert.equal(planned[1].action, "skip");
+});
+
 test("les fichiers FileZilla sont classés EMP, MNG et VAL_ABS, du plus ancien au plus récent", () => {
   const names = [
     "MCMA_DAYLYX_MNG_(1)_2026-11-25 14-02-55.csv",

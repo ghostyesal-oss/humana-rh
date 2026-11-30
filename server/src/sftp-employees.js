@@ -61,6 +61,12 @@ export function mapCoreHeaders(cells) {
   return (cells || []).map((cell) => headerKey(cell, seen));
 }
 
+function usableEmail(value) {
+  const email = String(value || "").trim().toLowerCase();
+  if (!email || !email.includes("@") || email.startsWith("@") || email.endsWith("@")) return "";
+  return email;
+}
+
 function rowIsLeft(row, today) {
   const status = foldText(row.status);
   if (["inactive", "inactif", "terminated", "sorti"].some((word) => status.split(" ").includes(word))) return true;
@@ -82,7 +88,7 @@ export function employeeFromCells(cells, keys, today) {
   return {
     matricule,
     full_name: fromParts || raw.fullName || "",
-    email: String(raw.email || "").trim().toLowerCase(),
+    email: usableEmail(raw.email),
     job_title: raw.jobTitle || "",
     department: raw.department || "",
     hired_at: parseHrDate(raw.hiredAt),

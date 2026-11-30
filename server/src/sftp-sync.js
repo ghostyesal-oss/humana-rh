@@ -355,20 +355,33 @@ async function applyPlan(plan, existing) {
   for (const item of plan.planned) {
     if (item.action === "insert") {
       const row = item.row;
-      const created = await adminQuery(
-        `insert into public.profiles
-          (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
-         values (gen_random_uuid(), $1, $2, 'employee', $3, $4, $5, $6, false)
-         returning id`,
-        [
-          row.email || null,
-          row.full_name,
-          row.job_title,
-          row.department,
-          row.matricule,
-          row.hired_at || null
-        ]
-      );
+      let created;
+      try {
+        created = await adminQuery(
+          `insert into public.profiles
+            (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
+           values (gen_random_uuid(), $1, $2, 'employee', $3, $4, $5, $6, false)
+           returning id`,
+          [
+            row.email || null,
+            row.full_name,
+            row.job_title,
+            row.department,
+            row.matricule,
+            row.hired_at || null
+          ]
+        );
+      } catch (error) {
+        const duplicateEmail = error?.code === "23505" && /email/i.test(String(error?.message || error?.constraint || ""));
+        if (!duplicateEmail) throw error;
+        created = await adminQuery(
+          `insert into public.profiles
+            (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
+           values (gen_random_uuid(), null, $1, 'employee', $2, $3, $4, $5, false)
+           returning id`,
+          [row.full_name, row.job_title, row.department, row.matricule, row.hired_at || null]
+        );
+      }
       item.id = created.rows[0].id;
       ids.set(item.matricule.toLowerCase(), item.id);
     } else if (item.action === "update" && item.id && !String(item.id).startsWith("new:")) {
