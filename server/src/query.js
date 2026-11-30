@@ -3,6 +3,7 @@ import { adminQuery, logSensitiveAccess, rlsDenied, withUser } from "./db.js";
 import { resolveSelectLimit } from "./query-limit.js";
 import { assertAttestationInsert } from "./attestation.js";
 import { assertSalaryAdvanceInsert } from "./salary-advance.js";
+import { ensureEmployeeDirectory } from "./migrate.js";
 
 const tx = new AsyncLocalStorage();
 
@@ -925,6 +926,10 @@ function auditRead(user, table, rows) {
 }
 
 export async function runQuery(user, body) {
+  const op = body?.op || "select";
+  if ((body?.table === "profiles" || body?.table === "pending_invites") && op !== "select") {
+    await ensureEmployeeDirectory();
+  }
   try {
     return await withUser(user, (client) => tx.run(client, () => executeQuery(user, body)));
   } catch (error) {

@@ -11418,7 +11418,10 @@ function formatAppError(error) {
   if (JOURNAL_META_FIELDS.some((field) => message.includes(field))) {
     return "Colonnes du Journal absentes. Redémarrez l'API pour appliquer les migrations, puis refaites un pointage d'entrée.";
   }
-  if (message.includes("does not exist") || (message.includes("relation") && message.includes("profiles"))) {
+  if (message.includes("not-null") || message.includes("not null")) {
+    return "Une case vide n'est pas acceptée par la base. Rechargez la page, puis enregistrez à nouveau.";
+  }
+  if (message.includes("does not exist")) {
     return "Schéma de base incomplet. Redémarrez l'API pour appliquer les migrations.";
   }
   if (message.includes("bucket") || message.includes("storage")) {

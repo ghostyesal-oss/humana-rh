@@ -131,21 +131,25 @@ export async function ensureEmployeeDirectory() {
   if (!columns.includes("id")) return;
   const selectList = columns.map((name) => `"${name}"`).join(", ");
   try {
-    await adminQuery(`
-      create or replace view public.profiles_directory
-      with (security_invoker = true) as
-      select ${selectList}
-      from public.profiles
-    `);
-  } catch (_) {
-    await adminQuery("drop view if exists public.profiles_directory");
-    await adminQuery(`
-      create view public.profiles_directory
-      with (security_invoker = true) as
-      select ${selectList}
-      from public.profiles
-    `);
+    try {
+      await adminQuery(`
+        create or replace view public.profiles_directory
+        with (security_invoker = true) as
+        select ${selectList}
+        from public.profiles
+      `);
+    } catch (_) {
+      await adminQuery("drop view if exists public.profiles_directory");
+      await adminQuery(`
+        create view public.profiles_directory
+        with (security_invoker = true) as
+        select ${selectList}
+        from public.profiles
+      `);
+    }
+    await adminQuery("grant select on public.profiles_directory to humana_app");
+    await adminQuery("revoke insert, update, delete on public.profiles_directory from humana_app");
+  } catch (error) {
+    console.error("profiles_directory:", error.message);
   }
-  await adminQuery("grant select on public.profiles_directory to humana_app");
-  await adminQuery("revoke insert, update, delete on public.profiles_directory from humana_app");
 }
