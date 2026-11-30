@@ -101,4 +101,44 @@ export async function runMigrations() {
     }
   }
   await grantAppRole();
+  await ensureEmployeeDirectory();
+}
+
+const DIRECTORY_FIELDS = [
+  "id", "email", "full_name", "job_title", "department", "role", "manager_id",
+  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar", "tabs_unlocked"
+];
+
+export async function ensureEmployeeDirectory() {
+  await adminQuery(`
+    alter table public.profiles
+      add column if not exists tabs_unlocked boolean not null default true
+  `);
+  const { rows } = await adminQuery(`
+    select column_name
+    from information_schema.columns
+    where table_schema = 'public' and table_name = 'profiles'
+  `);
+  const have = new Set(rows.map((row) => row.column_name));
+  const columns = DIRECTORY_FIELDS.filter((name) => have.has(name));
+  if (!columns.includes("id")) return;
+  const selectList = columns.map((name) => `"${name}"`).join(", ");
+  try {
+    await adminQuery(`
+      create or replace view public.profiles_directory
+      with (security_invoker = true) as
+      select ${selectList}
+      from public.profiles
+    `);
+  } catch (_) {
+    await adminQuery("drop view if exists public.profiles_directory");
+    await adminQuery(`
+      create view public.profiles_directory
+      with (security_invoker = true) as
+      select ${selectList}
+      from public.profiles
+    `);
+  }
+  await adminQuery("grant select on public.profiles_directory to humana_app");
+  await adminQuery("revoke insert, update, delete on public.profiles_directory from humana_app");
 }

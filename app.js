@@ -3989,18 +3989,26 @@ function bindUserAccountSection() {
 
   refreshAdminSftpStatus();
   document.querySelector("#admin-sftp-run")?.addEventListener("click", () => {
+    const node = document.querySelector("#admin-sftp-status");
     if (!usesDatabase()) {
       adminSftpNotice = "La démonstration locale ne contacte pas Core RH. Le bouton agit sur le serveur.";
-      const node = document.querySelector("#admin-sftp-status");
       if (node) node.textContent = adminSftpNotice;
       return;
     }
-    withAction(async () => {
-      const data = await postAdminSftpSync();
-      const node = document.querySelector("#admin-sftp-status");
-      if (node) node.textContent = data?.message || "Récupération terminée.";
-      currentPage = "admin";
-    });
+    if (node) node.textContent = "Récupération en cours…";
+    postAdminSftpSync()
+      .then(async (data) => {
+        if (node) node.textContent = data?.message || "Récupération terminée.";
+        if (usesDatabase()) await loadPageData("admin", { force: true });
+        currentPage = "admin";
+        renderApp();
+      })
+      .catch((error) => {
+        const message = error?.message || "Récupération impossible.";
+        if (node) node.textContent = message;
+        appData.error = message;
+        renderApp();
+      });
   });
 
   document.querySelector("#admin-employee-import")?.addEventListener("change", (event) => {

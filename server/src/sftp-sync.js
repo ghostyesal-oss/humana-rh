@@ -1,5 +1,6 @@
 import zlib from "node:zlib";
 import { adminQuery } from "./db.js";
+import { ensureEmployeeDirectory } from "./migrate.js";
 import { logJson } from "./obs.js";
 import {
   countAbsenceRows,
@@ -250,12 +251,19 @@ export function gridFromFile(name, buffer) {
 
 function safeMessage(error) {
   const code = String(error?.code || "");
+  const message = String(error?.message || "");
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "Le nom du serveur de fichiers ne se résout pas depuis cette machine.";
   if (code === "ECONNREFUSED" || code === "ETIMEDOUT") return "Le serveur de fichiers ne répond pas.";
-  if (/authentication|auth fail|all configured authentication/i.test(String(error?.message || ""))) {
+  if (/authentication|auth fail|all configured authentication/i.test(message)) {
     return "Identifiant ou mot de passe refusé.";
   }
-  return String(error?.message || "Récupération impossible.").slice(0, 240);
+  const column = message.match(/column "([^"]+)"/i);
+  if (column && /does not exist/i.test(message)) return `Colonne manquante : ${column[1]}.`;
+  const relation = message.match(/relation "([^"]+)"/i);
+  if (relation && /does not exist/i.test(message)) return `Table manquante : ${relation[1]}.`;
+  const fn = message.match(/function ([^\s(]+)/i);
+  if (fn && /does not exist/i.test(message)) return `Fonction manquante : ${fn[1]}.`;
+  return message.slice(0, 240) || "Récupération impossible.";
 }
 
 async function openSftp(config) {
@@ -414,6 +422,7 @@ async function doRun(trigger) {
       error.status = 404;
       throw error;
     }
+    await ensureEmployeeDirectory();
     summary = {
       read: 0,
       inserted: 0,
