@@ -121,6 +121,7 @@ test("une absence est reliée au matricule et une ligne identique est ignorée",
     "11", "999", "INC-2", "Absence", "2026-12-03", "", "Days", ""
   ]];
   const rows = absencesFromGrid(grid);
+  assert.equal(rows[1].days, 1);
   const first = planAbsenceSync(rows, [{ id: "p-lea", matricule: "100" }], []);
   assert.equal(first.summary.insert, 1);
   assert.equal(first.summary.unknown, 1);

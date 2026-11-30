@@ -497,14 +497,14 @@ async function doRun(trigger) {
             `insert into public.leave_requests
               (id, user_id, leave_type, type, start_date, end_date, days, hours, unit, motif, status, workflow_step, core_incident_id)
              values (gen_random_uuid(), $1, $2, $2, $3, $4, $5, $6, $7, $2, 'Validé', 1, $8)`,
-            [item.user_id, item.leave_type, item.start_date, item.end_date, item.days, item.hours, item.unit, item.core_incident_id]
+            [item.user_id, item.leave_type, item.start_date, item.end_date, Number(item.days) || 1, Number(item.hours) || 0, item.unit || "days", item.core_incident_id]
           );
         } else if (item.action === "update") {
           await adminQuery(
             `update public.leave_requests
              set leave_type = $2, type = $2, start_date = $3, end_date = $4, days = $5, hours = $6, unit = $7, motif = $2
              where id = $1`,
-            [item.id, item.leave_type, item.start_date, item.end_date, item.days, item.hours, item.unit]
+            [item.id, item.leave_type, item.start_date, item.end_date, Number(item.days) || 1, Number(item.hours) || 0, item.unit || "days"]
           );
         }
       }

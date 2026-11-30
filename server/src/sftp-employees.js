@@ -253,6 +253,13 @@ export function filesInOrder(entries, kind) {
     .map((entry) => entry.name);
 }
 
+function inclusiveDays(start, end) {
+  const from = Date.parse(`${start}T00:00:00Z`);
+  const to = Date.parse(`${end}T00:00:00Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return 1;
+  return Math.max(1, Math.round((to - from) / 86400000) + 1);
+}
+
 function absenceKey(row) {
   if (row.incidentId) return row.incidentId;
   return [row.matricule, row.start, row.end, foldText(row.incidentName)].join("|");
@@ -270,18 +277,20 @@ export function absenceFromCells(cells, keys) {
   const start = parseHrDate(raw.startDate);
   const end = parseHrDate(raw.endDate) || start;
   if (!matricule || !start) return null;
+  const endDate = end < start ? start : end;
   const units = Number(String(raw.units || "").replace(",", "."));
-  const hours = /heure|hour/.test(foldText(raw.timeUnit));
+  const hourly = /heure|hour/.test(foldText(raw.timeUnit));
   const amount = Number.isFinite(units) && units > 0 ? units : null;
+  const span = inclusiveDays(start, endDate);
   return {
     matricule,
     incidentId: String(raw.incidentId || "").trim(),
     incidentName: String(raw.incidentName || "").trim() || "Absence",
     start,
-    end: end < start ? start : end,
-    days: hours ? null : amount,
-    hours: hours ? amount : null,
-    unit: hours ? "hours" : "days",
+    end: endDate,
+    days: hourly ? span : (amount ?? span),
+    hours: hourly ? (amount ?? 0) : 0,
+    unit: hourly ? "hours" : "days",
     key: ""
   };
 }
