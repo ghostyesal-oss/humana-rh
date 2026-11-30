@@ -123,6 +123,7 @@ export async function ensureEmployeeDirectory() {
   `);
   await adminQuery(`
     alter table public.leave_requests
+      add column if not exists type text,
       add column if not exists core_incident_id text
   `);
   await adminQuery(`
