@@ -121,6 +121,36 @@ export async function ensureEmployeeDirectory() {
       alter column department drop not null,
       alter column hired_at drop not null
   `);
+  await adminQuery(`
+    alter table public.leave_requests
+      add column if not exists core_incident_id text
+  `);
+  await adminQuery(`
+    create unique index if not exists leave_requests_user_core_incident_idx
+      on public.leave_requests (user_id, core_incident_id)
+      where core_incident_id is not null and core_incident_id <> ''
+  `);
+  await adminQuery(`
+    do $$
+    declare r record;
+    begin
+      for r in
+        select con.conname
+        from pg_constraint con
+        join pg_class c on c.oid = con.conrelid
+        join pg_namespace n on n.oid = c.relnamespace
+        join pg_class f on f.oid = con.confrelid
+        join pg_namespace fn on fn.oid = f.relnamespace
+        where con.contype = 'f'
+          and n.nspname = 'public'
+          and c.relname = 'leave_requests'
+          and fn.nspname = 'auth'
+          and f.relname = 'users'
+      loop
+        execute format('alter table public.leave_requests drop constraint if exists %I', r.conname);
+      end loop;
+    end $$
+  `);
   await adminQuery("alter table public.profiles drop constraint if exists profiles_role_check");
   await adminQuery(`
     alter table public.profiles

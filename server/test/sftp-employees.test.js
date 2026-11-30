@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  absencesFromGrid,
   employeesFromGrid,
   fileKind,
   filesInOrder,
   mapCoreHeaders,
+  planAbsenceSync,
   planEmployeeSync,
   planManagerLinks
 } from "../src/sftp-employees.js";
@@ -108,6 +110,35 @@ test("un e-mail vide est ignoré, la personne est quand même ajoutée", () => {
   assert.equal(planned[0].row.department, "");
   assert.equal(summary.skip, 1);
   assert.equal(planned[1].action, "skip");
+});
+
+test("une absence est reliée au matricule et une ligne identique est ignorée", () => {
+  const grid = [[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "10", "100", "INC-1", "Congés Payés", "2026-12-01", "2026-12-02", "Days", "2"
+  ], [
+    "11", "999", "INC-2", "Absence", "2026-12-03", "", "Days", ""
+  ]];
+  const rows = absencesFromGrid(grid);
+  const first = planAbsenceSync(rows, [{ id: "p-lea", matricule: "100" }], []);
+  assert.equal(first.summary.insert, 1);
+  assert.equal(first.summary.unknown, 1);
+  assert.equal(first.planned[0].leave_type, "Congés Payés");
+  assert.equal(first.planned[0].end_date, "2026-12-02");
+  const again = planAbsenceSync(rows, [{ id: "p-lea", matricule: "100" }], [{
+    id: "leave-1",
+    user_id: "p-lea",
+    core_incident_id: "INC-1",
+    leave_type: "Congés Payés",
+    start_date: "2026-12-01",
+    end_date: "2026-12-02",
+    days: 2,
+    hours: null,
+    unit: "days"
+  }]);
+  assert.equal(again.summary.skip, 1);
+  assert.equal(again.summary.insert, 0);
 });
 
 test("les fichiers FileZilla sont classés EMP, MNG et VAL_ABS, du plus ancien au plus récent", () => {

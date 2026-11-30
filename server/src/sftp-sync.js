@@ -3,9 +3,10 @@ import { adminQuery } from "./db.js";
 import { ensureEmployeeDirectory } from "./migrate.js";
 import { logJson } from "./obs.js";
 import {
-  countAbsenceRows,
+  absencesFromGrid,
   employeesFromGrid,
   filesInOrder,
+  planAbsenceSync,
   planEmployeeSync,
   planManagerLinks,
   remoteEmployeePath
@@ -447,6 +448,10 @@ async function doRun(trigger) {
       managerSkipped: 0,
       absenceFiles: absenceNames.length,
       absenceRows: 0,
+      absenceInserted: 0,
+      absenceUpdated: 0,
+      absenceSkipped: 0,
+      absenceUnknown: 0,
       files: [...employeeNames, ...managerNames, ...absenceNames]
     };
     for (const name of employeeNames) {
@@ -475,9 +480,39 @@ async function doRun(trigger) {
       summary.managerUpdated += plan.summary.update;
       summary.managerSkipped += plan.summary.skip;
     }
+    if (absenceNames.length) await ensureEmployeeDirectory();
     for (const name of absenceNames) {
       const file = await readRemote(client, folder, name);
-      summary.absenceRows += countAbsenceRows(gridFromFile(file.name, file.buffer));
+      const incoming = absencesFromGrid(gridFromFile(file.name, file.buffer));
+      const profiles = await loadProfiles();
+      const existing = await adminQuery(
+        `select id, user_id, core_incident_id, leave_type, start_date, end_date, days, hours, unit
+         from public.leave_requests
+         where core_incident_id is not null`
+      );
+      const plan = planAbsenceSync(incoming, profiles, existing.rows);
+      for (const item of plan.planned) {
+        if (item.action === "insert") {
+          await adminQuery(
+            `insert into public.leave_requests
+              (id, user_id, leave_type, type, start_date, end_date, days, hours, unit, motif, status, workflow_step, core_incident_id)
+             values (gen_random_uuid(), $1, $2, $2, $3, $4, $5, $6, $7, $2, 'Validé', 1, $8)`,
+            [item.user_id, item.leave_type, item.start_date, item.end_date, item.days, item.hours, item.unit, item.core_incident_id]
+          );
+        } else if (item.action === "update") {
+          await adminQuery(
+            `update public.leave_requests
+             set leave_type = $2, type = $2, start_date = $3, end_date = $4, days = $5, hours = $6, unit = $7, motif = $2
+             where id = $1`,
+            [item.id, item.leave_type, item.start_date, item.end_date, item.days, item.hours, item.unit]
+          );
+        }
+      }
+      summary.absenceRows += plan.summary.read;
+      summary.absenceInserted += plan.summary.insert;
+      summary.absenceUpdated += plan.summary.update;
+      summary.absenceSkipped += plan.summary.skip;
+      summary.absenceUnknown += plan.summary.unknown;
     }
   } finally {
     await client.end().catch(() => {});
@@ -486,7 +521,7 @@ async function doRun(trigger) {
     at: new Date().toISOString(),
     trigger,
     ok: true,
-    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées. Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceRows} lignes lues, pas encore écrites dans les congés.`,
+    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées. Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue.`,
     summary,
     file: summary.files.join(", ")
   };

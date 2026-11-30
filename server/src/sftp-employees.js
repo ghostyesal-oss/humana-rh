@@ -53,6 +53,14 @@ function headerKey(raw, seen) {
   if (text === "period init date") return "hiredAt";
   if (text === "period end date") return "leftAt";
   if (text === "status") return "status";
+  if (text === "incident id") return "incidentId";
+  if (text === "incident name") return "incidentName";
+  if (text === "start date") return "startDate";
+  if (text === "end date") return "endDate";
+  if (text === "start time") return "startTime";
+  if (text === "end time") return "endTime";
+  if (text === "time unit") return "timeUnit";
+  if (text === "units") return "units";
   return "";
 }
 
@@ -243,6 +251,132 @@ export function filesInOrder(entries, kind) {
     .filter((entry) => entry?.type !== "d" && fileKind(entry?.name) === kind)
     .sort((left, right) => fileStamp(left) - fileStamp(right))
     .map((entry) => entry.name);
+}
+
+function absenceKey(row) {
+  if (row.incidentId) return row.incidentId;
+  return [row.matricule, row.start, row.end, foldText(row.incidentName)].join("|");
+}
+
+export function absenceFromCells(cells, keys) {
+  const raw = {};
+  keys.forEach((key, index) => {
+    if (!key) return;
+    const value = cells?.[index] == null ? "" : String(cells[index]).trim();
+    if (blankCell(value) || raw[key]) return;
+    raw[key] = value;
+  });
+  const matricule = String(raw.matricule || "").replace(/\s+/g, "");
+  const start = parseHrDate(raw.startDate);
+  const end = parseHrDate(raw.endDate) || start;
+  if (!matricule || !start) return null;
+  const units = Number(String(raw.units || "").replace(",", "."));
+  const hours = /heure|hour/.test(foldText(raw.timeUnit));
+  const amount = Number.isFinite(units) && units > 0 ? units : null;
+  return {
+    matricule,
+    incidentId: String(raw.incidentId || "").trim(),
+    incidentName: String(raw.incidentName || "").trim() || "Absence",
+    start,
+    end: end < start ? start : end,
+    days: hours ? null : amount,
+    hours: hours ? amount : null,
+    unit: hours ? "hours" : "days",
+    key: ""
+  };
+}
+
+export function absencesFromGrid(grid) {
+  const rows = Array.isArray(grid) ? grid : [];
+  let headerAt = -1;
+  let keys = [];
+  for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
+    const mapped = mapCoreHeaders(rows[index]);
+    if (mapped.includes("matricule") && (mapped.includes("startDate") || mapped.includes("incidentName"))) {
+      headerAt = index;
+      keys = mapped;
+      break;
+    }
+  }
+  if (headerAt < 0) return [];
+  return rows.slice(headerAt + 1).map((cells) => {
+    const row = absenceFromCells(cells, keys);
+    if (!row) return null;
+    row.key = absenceKey(row);
+    return row;
+  }).filter(Boolean);
+}
+
+function absenceChanged(current, incoming) {
+  const start = dateKey(current.start_date);
+  const end = dateKey(current.end_date);
+  return current.leave_type !== incoming.incidentName
+    || start !== incoming.start
+    || end !== incoming.end
+    || Number(current.days || 0) !== Number(incoming.days || 0)
+    || Number(current.hours || 0) !== Number(incoming.hours || 0)
+    || (current.unit || "days") !== incoming.unit;
+}
+
+export function planAbsenceSync(incomingRows, profiles, existingRows) {
+  const byMatricule = new Map();
+  (profiles || []).forEach((row) => {
+    const key = String(row.matricule || "").replace(/\s+/g, "").toLowerCase();
+    if (key && row.id) byMatricule.set(key, row);
+  });
+  const state = new Map();
+  (existingRows || []).forEach((row) => {
+    if (!row.user_id || !row.core_incident_id) return;
+    state.set(`${row.user_id}|${row.core_incident_id}`, { ...row, action: "keep" });
+  });
+  const summary = { read: incomingRows.length, insert: 0, update: 0, skip: 0, unknown: 0 };
+  incomingRows.forEach((incoming) => {
+    const person = byMatricule.get(String(incoming.matricule || "").toLowerCase());
+    if (!person) {
+      summary.unknown += 1;
+      return;
+    }
+    const id = `${person.id}|${incoming.key}`;
+    const current = state.get(id);
+    if (!current) {
+      summary.insert += 1;
+      state.set(id, {
+        action: "insert",
+        id: `new:${id}`,
+        user_id: person.id,
+        core_incident_id: incoming.key,
+        leave_type: incoming.incidentName,
+        start_date: incoming.start,
+        end_date: incoming.end,
+        days: incoming.days,
+        hours: incoming.hours,
+        unit: incoming.unit
+      });
+      return;
+    }
+    if (!absenceChanged(current, incoming)) {
+      if (current.action === "keep") {
+        current.action = "skip";
+        summary.skip += 1;
+      }
+      return;
+    }
+    if (current.action === "keep" || current.action === "skip") {
+      if (current.action === "skip") summary.skip -= 1;
+      summary.update += 1;
+      current.action = "update";
+    }
+    current.leave_type = incoming.incidentName;
+    current.start_date = incoming.start;
+    current.end_date = incoming.end;
+    current.days = incoming.days;
+    current.hours = incoming.hours;
+    current.unit = incoming.unit;
+  });
+  return {
+    planned: [...state.values()].filter((item) => item.action === "insert" || item.action === "update"),
+    summary
+  };
 }
 
 export function countAbsenceRows(grid) {

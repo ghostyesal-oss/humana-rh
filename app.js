@@ -9382,6 +9382,7 @@ function planningLeaveCode(type) {
   if (key === "travel") return "DE";
   if (key === "suspension") return "MP";
   if (key === "special") return "SP";
+  if (text) return "AJ";
   return null;
 }
 
