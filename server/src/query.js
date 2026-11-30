@@ -25,6 +25,7 @@ const COLUMN_SQL = Object.freeze({
   hired_at: '"hired_at"',
   leave_grade: '"leave_grade"',
   holiday_calendar: '"holiday_calendar"',
+  tabs_unlocked: '"tabs_unlocked"',
   avatar_url: '"avatar_url"',
   phone: '"phone"',
   created_at: '"created_at"',
@@ -118,7 +119,8 @@ const COLUMN_SQL = Object.freeze({
 
 const DIRECTORY_COLUMNS = [
   "id", "email", "full_name", "job_title", "department", "role", "manager_id",
-  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar"
+  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar",
+  "tabs_unlocked"
 ];
 
 const ADMIN_WRITE_TABLES = new Set([
@@ -160,7 +162,7 @@ const HR_REQUEST_TABLES = new Set([
 const STATUS_FIELDS = new Set(["status", "workflow_step"]);
 
 const EMPLOYEE_PROFILE_FIELDS = new Set(["id", "email", "full_name", "avatar_url", "phone"]);
-const PUBLIC_APP_SETTING_KEYS = ["nav_visibility", "company_timezone", "gta_shifts"];
+const PUBLIC_APP_SETTING_KEYS = ["nav_visibility", "company_timezone", "gta_shifts", "plateau_plan"];
 // ibi_operators stays off this list: only an admin reads the addresses. Others get a yes/no from ibi_access.
 const EDS_PAYROLL_SETTING_KEY = "eds_payroll";
 
@@ -543,6 +545,9 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
       if (row && Object.prototype.hasOwnProperty.call(row, "role")) {
         throw denied("Modification du rôle refusée.");
       }
+      if (row && Object.prototype.hasOwnProperty.call(row, "tabs_unlocked")) {
+        throw denied("Modification du rôle refusée.");
+      }
       if (row?.id && row.id !== user.sub) throw denied("Accès refusé.");
       const keys = Object.keys(row || {});
       if (keys.some((key) => !EMPLOYEE_PROFILE_FIELDS.has(key))) {
@@ -559,8 +564,22 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     }
   }
 
-  if (table === "profiles" && op === "delete" && !isAdmin(user)) {
-    throw denied("Accès refusé.");
+  if (table === "profiles" && op === "delete") {
+    if (!isAdmin(user)) throw denied("Accès refusé.");
+    const existing = await loadScopedRows(fromSql, filters);
+    if (!existing.length) throw denied("Compte introuvable.");
+    for (const row of existing) {
+      if (row.id === user.sub) throw denied("Vous ne pouvez pas supprimer votre propre compte.");
+    }
+    const removingAdmins = existing.filter((row) => row.role === "admin" || row.role === "creator").length;
+    if (removingAdmins) {
+      const { rows } = await dbQuery(
+        "select count(*)::int as total from public.profiles where role in ('admin', 'creator')"
+      );
+      if (Number(rows[0]?.total || 0) - removingAdmins < 1) {
+        throw denied("Impossible de supprimer le dernier administrateur.");
+      }
+    }
   }
 
   if (table === "profiles_directory" && op !== "select") {

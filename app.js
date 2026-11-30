@@ -367,6 +367,7 @@ const pages = {
   planning: ["Planning", "Grille d'équipe, journal et écarts par département."],
   events: ["Événements", "Annonces, réunions et temps forts partagés par les administrateurs."],
   hierarchy: ["Hiérarchie", "Votre manager, votre équipe et l'organigramme."],
+  plateau: ["Plateau", "Plan des étages et affectation des places."],
   bank: ["Informations bancaires", ""],
   "team-punches": ["Pointages équipe", "Admin : tous les collaborateurs. Manager : son équipe directe."],
   reports: ["Rapports EDS", "Temps, absences, retards et export paie du 21 au 20."],
@@ -1124,7 +1125,14 @@ function getNavVisibility() {
   return normalizeNavVisibility(appData.navVisibility);
 }
 
+function hasFirstLoginTabs() {
+  if (appData.profile?.tabs_unlocked !== false) return false;
+  if (isCreator() || isAdmin()) return false;
+  return true;
+}
+
 function isNavPageVisible(pageId) {
+  if (hasFirstLoginTabs()) return pageId === "home" || pageId === "pointeuse";
   if (!NAV_VISIBILITY_PAGES.some((page) => page.id === pageId)) return true;
   if (isCreator()) return true;
   if (!usesDatabase() && !demoMode) return true;
@@ -1171,6 +1179,30 @@ async function saveNavVisibility(settings) {
     .upsert({ key: "nav_visibility", value: normalized }, { onConflict: "key" });
   if (error) throw error;
   appData.navVisibility = normalized;
+}
+
+async function loadPlateauPlan() {
+  if (!usesDatabase()) return loadStore("plateauPlan", null);
+  const { data, error } = await supabaseClient
+    .from("app_settings")
+    .select("value")
+    .eq("key", "plateau_plan")
+    .maybeSingle();
+  if (error) return null;
+  const value = data?.value;
+  return value && typeof value === "object" ? value : null;
+}
+
+async function savePlateauPlan(plan) {
+  if (!isAdmin()) throw new Error("Seul un administrateur peut affecter les places.");
+  if (!usesDatabase()) {
+    saveStore("plateauPlan", plan);
+    return;
+  }
+  const { error } = await supabaseClient
+    .from("app_settings")
+    .upsert({ key: "plateau_plan", value: plan }, { onConflict: "key" });
+  if (error) throw error;
 }
 
 async function loadStudioCreators() {
@@ -1429,6 +1461,8 @@ function canViewPrivacy() {
 }
 
 function canAccessPage(pageId) {
+  if (pageId === "plateau") return false;
+  if (hasFirstLoginTabs()) return pageId === "home" || pageId === "pointeuse";
   if (pageId === "privacy") return canViewPrivacy();
   if (pageId === "creator") return isCreator();
   if (pageId === "admin") return isAdmin() && isNavPageVisible("admin");
@@ -1657,7 +1691,8 @@ const PROFILE_DIRECTORY_FIELDS = [
   "leave_grade",
   "holiday_calendar",
   "matricule",
-  "hired_at"
+  "hired_at",
+  "tabs_unlocked"
 ];
 const PROFILE_ADMIN_FIELDS = [
   ...PROFILE_DIRECTORY_FIELDS,
@@ -3294,22 +3329,29 @@ function parseUserAccountForm(data) {
 }
 
 async function persistWithGtaFallback(action, payload) {
-  const result = await action(payload);
+  let next = payload;
+  let result = await action(next);
   if (!result.error) return;
+  if (errorMentionsAny(result.error, ["tabs_unlocked"])) {
+    next = stripFields(next, ["tabs_unlocked"]);
+    result = await action(next);
+    if (!result.error) return;
+  }
   if (!errorMentionsAny(result.error, PROFILE_GTA_FIELDS)) throw result.error;
-  const retry = await action(stripFields(payload, PROFILE_GTA_FIELDS));
+  const retry = await action(stripFields(next, PROFILE_GTA_FIELDS));
   if (retry.error) throw retry.error;
 }
 
 async function persistUserAccount({ email, profileId, inviteId, payload }) {
   if (usesDatabase() && !isAdmin()) {
-    throw new Error("Seul un administrateur peut gérer les comptes.");
+    throw new Error("Seul un administrateur ou un créateur peut gérer les comptes.");
   }
   if (!usesDatabase()) {
     if (profileId) {
       const profile = appData.orgProfiles.find((item) => item.id === profileId);
-      if (profile) Object.assign(profile, payload, { email: email || profile.email });
-      if (appData.profile?.id === profileId) Object.assign(appData.profile, payload);
+      const next = { ...payload, tabs_unlocked: true };
+      if (profile) Object.assign(profile, next, { email: email || profile.email });
+      if (appData.profile?.id === profileId) Object.assign(appData.profile, next);
       return;
     }
     if (inviteId) {
@@ -3319,7 +3361,7 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
     }
     const existing = appData.orgProfiles.find((profile) => profile.email?.toLowerCase() === email);
     if (existing) {
-      Object.assign(existing, payload);
+      Object.assign(existing, payload, { tabs_unlocked: true });
       return;
     }
     appData.pendingInvites.push({
@@ -3337,7 +3379,10 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
         throw new Error("Vous êtes le dernier administrateur. Ajoutez un autre admin avant de modifier votre rôle.");
       }
     }
-    await persistWithGtaFallback((row) => supabaseClient.from("profiles").update(row).eq("id", profileId), payload);
+    await persistWithGtaFallback((row) => supabaseClient.from("profiles").update(row).eq("id", profileId), {
+      ...payload,
+      tabs_unlocked: true
+    });
     return;
   }
 
@@ -3352,7 +3397,10 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
 
   const existing = appData.orgProfiles.find((profile) => profile.email?.toLowerCase() === email);
   if (existing) {
-    await persistWithGtaFallback((row) => supabaseClient.from("profiles").update(row).eq("id", existing.id), payload);
+    await persistWithGtaFallback((row) => supabaseClient.from("profiles").update(row).eq("id", existing.id), {
+      ...payload,
+      tabs_unlocked: true
+    });
     return;
   }
 
@@ -3423,9 +3471,12 @@ function renderAdminUserRows(profiles) {
     <tr>
       <td><strong>${escapeHtml(profile.full_name)}</strong><br><small>${escapeHtml(profile.job_title || "")}${profile.matricule ? ` · ${escapeHtml(profile.matricule)}` : ""}</small></td>
       <td>${escapeHtml(profile.email || "—")}</td>
-      <td>${badge(roleLabels[profile.role] || profile.role)}</td>
+      <td>${badge(roleLabels[profile.role] || profile.role)}${profile.tabs_unlocked === false ? `<br><small>Première connexion — Accueil et Pointeuse</small>` : ""}</td>
       <td>${escapeHtml(managerName(profile.manager_id))}</td>
-      <td><button type="button" class="outline-button admin-edit-profile" data-profile-id="${profile.id}">Gérer</button></td>
+      <td class="admin-row-actions">
+        <button type="button" class="outline-button admin-edit-profile" data-profile-id="${profile.id}">Gérer</button>
+        ${canDeleteAdminProfile(profile) ? `<button type="button" class="outline-button danger admin-delete-profile" data-profile-id="${profile.id}">Supprimer</button>` : ""}
+      </td>
     </tr>`).join("");
 }
 
@@ -3649,6 +3700,7 @@ function renderAdminAssignPanel(count = getFilteredAdminProfiles().length) {
       <summary>Affecter un rôle, une équipe, un grade…</summary>
       <form id="admin-assign-form" class="feature-form admin-user-assign-form">
         <p class="hierarchy-meta" id="admin-assign-preview">${escapeHtml(adminAssignPreviewText(count))}</p>
+        <p class="hierarchy-meta">Une première connexion ne voit que Accueil et Pointeuse. Choisir un rôle ici ouvre les autres onglets. Seul un administrateur ou un créateur peut le faire.</p>
         <p class="hierarchy-meta">Par défaut, CS et CES chôment les jours fériés français, R&amp;D les jours fériés marocains.</p>
         ${adminAssignNotice ? `<p class="planning-import-notice">${escapeHtml(adminAssignNotice)}</p>` : ""}
         <div class="form-row">
@@ -3713,7 +3765,10 @@ function renderAdminAssignPanel(count = getFilteredAdminProfiles().length) {
 function parseAdminAssignPatch(data) {
   const patch = {};
   const role = String(data.get("role") || "");
-  if (ASSIGNABLE_ROLES.includes(role)) patch.role = role;
+  if (ASSIGNABLE_ROLES.includes(role)) {
+    patch.role = role;
+    patch.tabs_unlocked = true;
+  }
   const managerId = String(data.get("manager_id") || "");
   if (managerId === "__none__") patch.manager_id = null;
   else if (managerId) patch.manager_id = managerId;
@@ -3734,6 +3789,32 @@ function parseAdminAssignPatch(data) {
 
 function countAdmins() {
   return (appData.orgProfiles || []).filter((profile) => profile.role === "admin" || profile.role === "creator").length;
+}
+
+function canDeleteAdminProfile(profile) {
+  if (!profile?.id || profile.id === session?.user?.id) return false;
+  if (profile.role === "admin" || profile.role === "creator") return countAdmins() > 1;
+  return true;
+}
+
+async function deleteAdminProfile(profile) {
+  if (!canDeleteAdminProfile(profile)) {
+    throw new Error("Ce compte ne peut pas être supprimé.");
+  }
+  if (usesDatabase() && !isAdmin()) {
+    throw new Error("Seul un administrateur ou un créateur peut supprimer un compte.");
+  }
+  if (!usesDatabase()) {
+    appData.orgProfiles = (appData.orgProfiles || []).filter((item) => item.id !== profile.id);
+    appData.orgProfiles.forEach((item) => {
+      if (item.manager_id === profile.id) item.manager_id = null;
+    });
+    return;
+  }
+  const cleared = await supabaseClient.from("profiles").update({ manager_id: null }).eq("manager_id", profile.id);
+  if (cleared.error) throw cleared.error;
+  const { error } = await supabaseClient.from("profiles").delete().eq("id", profile.id);
+  if (error) throw error;
 }
 
 async function persistAdminAssign(profiles, patch) {
@@ -3785,13 +3866,34 @@ function refreshAdminUserTable() {
   if (count) count.textContent = `${page.total} / ${appData.orgProfiles.length}`;
   if (host) host.innerHTML = renderTablePager(page);
   if (preview) preview.textContent = adminAssignPreviewText(page.total);
+  bindAdminProfileRowActions();
+  bindTablePagers();
+}
+
+function bindAdminProfileRowActions() {
   document.querySelectorAll(".admin-edit-profile").forEach((button) => {
+    if (button.dataset.humanaBound) return;
+    button.dataset.humanaBound = "1";
     button.addEventListener("click", () => {
       setUserAccountEditing({ profileId: button.dataset.profileId, inviteId: "" });
       renderApp();
     });
   });
-  bindTablePagers();
+  document.querySelectorAll(".admin-delete-profile").forEach((button) => {
+    if (button.dataset.humanaBound) return;
+    button.dataset.humanaBound = "1";
+    button.addEventListener("click", () => {
+      const profile = appData.orgProfiles.find((item) => item.id === button.dataset.profileId);
+      if (!profile || !canDeleteAdminProfile(profile)) return;
+      const name = profile.full_name || profile.email || "ce compte";
+      if (!confirm(`Supprimer le compte de ${name} ?`)) return;
+      withAction(async () => {
+        await deleteAdminProfile(profile);
+        if (getUserAccountEditing().editingId === profile.id) clearUserAccountEditing();
+        currentPage = "admin";
+      });
+    });
+  });
 }
 
 function bindUserAccountSection() {
@@ -3855,12 +3957,7 @@ function bindUserAccountSection() {
     renderApp();
   });
 
-  document.querySelectorAll(".admin-edit-profile").forEach((button) => {
-    button.addEventListener("click", () => {
-      setUserAccountEditing({ profileId: button.dataset.profileId, inviteId: "" });
-      renderApp();
-    });
-  });
+  bindAdminProfileRowActions();
 
   document.querySelector("#admin-user-search")?.addEventListener("input", (event) => {
     adminUserQuery = event.currentTarget.value;
@@ -11374,16 +11471,19 @@ function mergeOrgProfiles(directoryRows, detailedRows) {
 }
 
 async function fetchOrgDirectoryRows() {
-  const selectFields = PROFILE_DIRECTORY_FIELDS.join(",");
+  let fields = PROFILE_DIRECTORY_FIELDS.slice();
   let directoryRes = await supabaseClient
     .from("profiles_directory")
-    .select(selectFields)
+    .select(fields.join(","))
     .order("full_name");
-  if (directoryRes.error && errorMentionsAny(directoryRes.error, ["holiday_calendar"])) {
-    directoryRes = await supabaseClient
-      .from("profiles_directory")
-      .select(PROFILE_DIRECTORY_FIELDS.filter((field) => field !== "holiday_calendar").join(","))
-      .order("full_name");
+  for (const optional of ["holiday_calendar", "tabs_unlocked"]) {
+    if (directoryRes.error && errorMentionsAny(directoryRes.error, [optional])) {
+      fields = fields.filter((field) => field !== optional);
+      directoryRes = await supabaseClient
+        .from("profiles_directory")
+        .select(fields.join(","))
+        .order("full_name");
+    }
   }
   if (!directoryRes.error) return directoryRes.data || [];
   if (!isMissingDbObjectError(directoryRes.error)) {
@@ -11569,12 +11669,13 @@ async function loadOrgDirectory() {
 
 async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
-  let profilesRes = await supabaseClient.from("profiles").select(PROFILE_ADMIN_FIELDS.join(",")).order("full_name");
-  if (profilesRes.error && errorMentionsAny(profilesRes.error, ["holiday_calendar"])) {
-    profilesRes = await supabaseClient
-      .from("profiles")
-      .select(PROFILE_ADMIN_FIELDS.filter((field) => field !== "holiday_calendar").join(","))
-      .order("full_name");
+  let fields = PROFILE_ADMIN_FIELDS.slice();
+  let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
+  for (const optional of ["holiday_calendar", "tabs_unlocked"]) {
+    if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
+      fields = fields.filter((field) => field !== optional);
+      profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
+    }
   }
   if (profilesRes.error) throw profilesRes.error;
   appData.orgProfiles = mergeOrgProfiles(directoryRows, profilesRes.data || []);
@@ -14726,6 +14827,8 @@ window.humanaStartDemo = function () {
     isCreator,
     isFilterPanelOpen,
     isNavPageVisible,
+    loadPlateauPlan,
+    savePlateauPlan,
     parseCsvGrid,
     parseXlsxGrid,
     leaveChainLabel,

@@ -411,19 +411,18 @@ export async function finishMicrosoftLogin(req, res) {
         row = null;
       }
       const privileged = isPrivilegedCreatorEmail(email);
-      if (!row && !privileged) {
-        return res.redirect("/?error=Compte+non+invite.+Contactez+un+administrateur.");
-      }
+      const role = row?.role || (privileged ? "creator" : "employee");
       const created = await adminQuery(
-        `insert into public.profiles (id, email, full_name, role, job_title, department)
-         values (gen_random_uuid(), $1, $2, $3, $4, $5)
+        `insert into public.profiles (id, email, full_name, role, job_title, department, tabs_unlocked)
+         values (gen_random_uuid(), $1, $2, $3, $4, $5, $6)
          returning *`,
         [
           email,
           row?.full_name || fullName || email,
-          row?.role || (privileged ? "creator" : "employee"),
+          role,
           row?.job_title || (privileged ? "Administrateur" : "Collaborateur"),
-          row?.department || "General"
+          row?.department || "General",
+          privileged || role === "admin" || role === "creator"
         ]
       );
       profile = created.rows[0];
