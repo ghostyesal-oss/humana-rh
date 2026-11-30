@@ -365,8 +365,8 @@ async function applyPlan(plan, existing) {
           [
             row.email || null,
             row.full_name,
-            row.job_title,
-            row.department,
+            row.job_title || null,
+            row.department || null,
             row.matricule,
             row.hired_at || null
           ]
@@ -379,7 +379,7 @@ async function applyPlan(plan, existing) {
             (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
            values (gen_random_uuid(), null, $1, 'employee', $2, $3, $4, $5, false)
            returning id`,
-          [row.full_name, row.job_title, row.department, row.matricule, row.hired_at || null]
+          [row.full_name, row.job_title || null, row.department || null, row.matricule, row.hired_at || null]
         );
       }
       item.id = created.rows[0].id;

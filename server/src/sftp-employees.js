@@ -61,6 +61,11 @@ export function mapCoreHeaders(cells) {
   return (cells || []).map((cell) => headerKey(cell, seen));
 }
 
+function blankCell(value) {
+  const folded = foldText(value);
+  return !folded || ["-", "—", "n/a", "na", "null", "none", "vide", "#n/a"].includes(folded);
+}
+
 function usableEmail(value) {
   const email = String(value || "").trim().toLowerCase();
   if (!email || !email.includes("@") || email.startsWith("@") || email.endsWith("@")) return "";
@@ -79,7 +84,7 @@ export function employeeFromCells(cells, keys, today) {
   keys.forEach((key, index) => {
     if (!key) return;
     const value = cells?.[index] == null ? "" : String(cells[index]).trim();
-    if (!value || raw[key]) return;
+    if (blankCell(value) || raw[key]) return;
     raw[key] = value;
   });
   const matricule = String(raw.matricule || "").replace(/\s+/g, "");
@@ -164,10 +169,10 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
       const created = {
         id: `new:${incoming.matricule.toLowerCase()}`,
         matricule: incoming.matricule,
-        full_name: incoming.full_name || incoming.email || incoming.matricule,
+        full_name: incoming.full_name || incoming.matricule,
         email: incoming.email,
-        job_title: incoming.job_title || "Collaborateur",
-        department: incoming.department || "General",
+        job_title: incoming.job_title,
+        department: incoming.department,
         hired_at: incoming.hired_at || null,
         manager_id: null,
         role: "employee"

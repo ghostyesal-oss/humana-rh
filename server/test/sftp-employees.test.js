@@ -87,7 +87,7 @@ test("un e-mail vide est ignoré, la personne est quand même ajoutée", () => {
   const grid = [[
     "External ID", "Last Name", "First Name", "E-mail Address", "Job Name", "Department"
   ], [
-    "200", "Bernard", "Thomas", "", "Support", "CS"
+    "200", "Bernard", "Thomas", "", "", ""
   ], [
     "100", "Martin", "Léa", "", "Paie", "RH"
   ]];
@@ -104,6 +104,8 @@ test("un e-mail vide est ignoré, la personne est quand même ajoutée", () => {
   const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-11-30"), existing, "2026-11-30");
   assert.equal(summary.insert, 1);
   assert.equal(planned[0].row.email, "");
+  assert.equal(planned[0].row.job_title, "");
+  assert.equal(planned[0].row.department, "");
   assert.equal(summary.skip, 1);
   assert.equal(planned[1].action, "skip");
 });
