@@ -114,6 +114,13 @@ export async function ensureEmployeeDirectory() {
     alter table public.profiles
       add column if not exists tabs_unlocked boolean not null default true
   `);
+  await adminQuery(`
+    alter table public.profiles
+      alter column email drop not null,
+      alter column job_title drop not null,
+      alter column department drop not null,
+      alter column hired_at drop not null
+  `);
   const { rows } = await adminQuery(`
     select column_name
     from information_schema.columns
