@@ -1,0 +1,458 @@
+import zlib from "node:zlib";
+import { adminQuery } from "./db.js";
+import { logJson } from "./obs.js";
+import {
+  countAbsenceRows,
+  employeesFromGrid,
+  filesInOrder,
+  planEmployeeSync,
+  planManagerLinks,
+  remoteEmployeePath
+} from "./sftp-employees.js";
+
+const MAX_BYTES = 15 * 1024 * 1024;
+let running = null;
+let state = { at: "", trigger: "", ok: false, message: "", summary: null, file: "" };
+let lastSlot = "";
+let timer = null;
+
+export function sftpConfig(env = process.env) {
+  const enabled = /^(1|true|yes|on)$/i.test(String(env.SFTP_ENABLED || "").trim());
+  const host = String(env.SFTP_HOST || "").trim();
+  const port = Number(env.SFTP_PORT || 22) || 22;
+  const username = String(env.SFTP_USER || "").trim();
+  const password = String(env.SFTP_PASSWORD || "");
+  const dir = String(env.SFTP_DIR || "/").trim() || "/";
+  const file = String(env.SFTP_EMPLOYEES_FILE || "").trim();
+  const managersFile = String(env.SFTP_MANAGERS_FILE || "").trim();
+  const absencesFile = String(env.SFTP_ABSENCES_FILE || "").trim();
+  const hour = Math.min(23, Math.max(0, Number(env.SFTP_HOUR ?? 0) || 0));
+  const minute = Math.min(59, Math.max(0, Number(env.SFTP_MINUTE ?? 15)));
+  const timeZone = String(env.SFTP_TZ || "Africa/Casablanca").trim() || "Africa/Casablanca";
+  const missing = [];
+  if (!host) missing.push("SFTP_HOST");
+  if (!username) missing.push("SFTP_USER");
+  if (!password) missing.push("SFTP_PASSWORD");
+  return {
+    enabled,
+    host,
+    port,
+    username,
+    password,
+    dir,
+    file,
+    managersFile,
+    absencesFile,
+    hour,
+    minute,
+    timeZone,
+    ready: Boolean(enabled && host && username && password),
+    missing
+  };
+}
+
+export function publicSftpStatus() {
+  const config = sftpConfig();
+  return {
+    enabled: config.enabled,
+    ready: config.ready,
+    host: config.host,
+    port: config.port,
+    directory: config.dir,
+    file: "EMP, MNG et VAL_ABS, du plus ancien au plus récent",
+    schedule: `${String(config.hour).padStart(2, "0")}:${String(config.minute).padStart(2, "0")} ${config.timeZone}`,
+    missing: config.enabled ? config.missing : [],
+    last: {
+      at: state.at,
+      trigger: state.trigger,
+      ok: state.ok,
+      message: state.message,
+      file: state.file,
+      summary: state.summary
+    }
+  };
+}
+
+function zonedParts(date, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(date);
+  const pick = (type) => parts.find((part) => part.type === type)?.value || "";
+  return { day: `${pick("year")}-${pick("month")}-${pick("day")}`, hour: Number(pick("hour")), minute: Number(pick("minute")) };
+}
+
+export function scheduleSlot(date, config) {
+  const parts = zonedParts(date, config.timeZone);
+  if (parts.hour !== config.hour || parts.minute !== config.minute) return "";
+  return `${parts.day} ${String(config.hour).padStart(2, "0")}:${String(config.minute).padStart(2, "0")}`;
+}
+
+function xmlDecode(value) {
+  return String(value || "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, "&");
+}
+
+function zipEntries(buffer) {
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  let eocd = -1;
+  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("Fichier Excel illisible.");
+  const count = view.getUint16(eocd + 10, true);
+  let pointer = view.getUint32(eocd + 16, true);
+  const files = {};
+  for (let n = 0; n < count; n += 1) {
+    if (view.getUint32(pointer, true) !== 0x02014b50) break;
+    const method = view.getUint16(pointer + 10, true);
+    const compSize = view.getUint32(pointer + 20, true);
+    const nameLen = view.getUint16(pointer + 28, true);
+    const extraLen = view.getUint16(pointer + 30, true);
+    const commentLen = view.getUint16(pointer + 32, true);
+    const localOff = view.getUint32(pointer + 42, true);
+    const name = buffer.subarray(pointer + 46, pointer + 46 + nameLen).toString("utf8");
+    const localNameLen = view.getUint16(localOff + 26, true);
+    const localExtra = view.getUint16(localOff + 28, true);
+    const dataStart = localOff + 30 + localNameLen + localExtra;
+    const compressed = buffer.subarray(dataStart, dataStart + compSize);
+    files[name] = method === 0 ? compressed.toString("utf8") : zlib.inflateRawSync(compressed).toString("utf8");
+    pointer += 46 + nameLen + extraLen + commentLen;
+  }
+  return files;
+}
+
+function sharedStrings(xml) {
+  const out = [];
+  const block = /<(?:[\w.-]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?si>/g;
+  let match;
+  while ((match = block.exec(xml || ""))) {
+    const texts = [];
+    const token = /<(?:[\w.-]+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?t>/g;
+    let inner;
+    while ((inner = token.exec(match[1]))) texts.push(xmlDecode(inner[1]));
+    out.push(texts.join(""));
+  }
+  return out;
+}
+
+function columnIndex(ref) {
+  const letters = String(ref || "").match(/^[A-Z]+/i)?.[0] || "";
+  let col = 0;
+  for (const ch of letters.toUpperCase()) col = col * 26 + (ch.charCodeAt(0) - 64);
+  return Math.max(0, col - 1);
+}
+
+function sheetRows(xml, shared) {
+  const byIndex = new Map();
+  const rowRe = /<(?:[\w.-]+:)?row\b([^>]*)>([\s\S]*?)<\/(?:[\w.-]+:)?row>/g;
+  let rowMatch;
+  while ((rowMatch = rowRe.exec(xml || ""))) {
+    const rowNum = Number((String(rowMatch[1] || "").match(/\br="(\d+)"/i) || [])[1] || 0);
+    const cells = [];
+    const cellRe = /<(?:[\w.-]+:)?c\b([^/>]*)(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?c>)/g;
+    let cellMatch;
+    while ((cellMatch = cellRe.exec(rowMatch[2] || ""))) {
+      const attrs = cellMatch[1] || "";
+      const ref = (attrs.match(/\br="([^"]+)"/) || [])[1] || "";
+      const type = (attrs.match(/\bt="([^"]+)"/) || [])[1] || "";
+      const inner = cellMatch[2] || "";
+      const inline = inner.match(/<(?:[\w.-]+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?t>/);
+      const value = inner.match(/<(?:[\w.-]+:)?v[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?v>/);
+      let text = "";
+      if (inline) text = xmlDecode(inline[1]);
+      else if (value) {
+        const raw = xmlDecode(value[1]);
+        text = type === "s" ? (shared[Number(raw)] || "") : raw;
+      }
+      cells[columnIndex(ref)] = text;
+    }
+    if (rowNum > 0) byIndex.set(rowNum - 1, cells);
+  }
+  const max = byIndex.size ? Math.max(...byIndex.keys()) : -1;
+  const rows = [];
+  for (let i = 0; i <= max; i += 1) rows.push(byIndex.get(i) || []);
+  return rows;
+}
+
+function parseCsv(text) {
+  const source = String(text || "").replace(/^\uFEFF/, "");
+  const first = source.split(/\r?\n/, 1)[0] || "";
+  const delimiter = first.includes(";") ? ";" : first.includes("\t") ? "\t" : ",";
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (quoted) {
+      if (ch === "\"") {
+        if (source[i + 1] === "\"") {
+          cell += "\"";
+          i += 1;
+        } else quoted = false;
+      } else cell += ch;
+      continue;
+    }
+    if (ch === "\"") {
+      quoted = true;
+      continue;
+    }
+    if (ch === delimiter) {
+      row.push(cell);
+      cell = "";
+      continue;
+    }
+    if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && source[i + 1] === "\n") i += 1;
+      row.push(cell);
+      if (row.some((item) => String(item).trim())) rows.push(row);
+      row = [];
+      cell = "";
+      continue;
+    }
+    cell += ch;
+  }
+  row.push(cell);
+  if (row.some((item) => String(item).trim())) rows.push(row);
+  return rows;
+}
+
+export function gridFromFile(name, buffer) {
+  if (buffer.length > MAX_BYTES) {
+    const error = new Error("Fichier trop volumineux.");
+    error.status = 400;
+    throw error;
+  }
+  const zip = buffer[0] === 0x50 && buffer[1] === 0x4b;
+  if (zip || String(name || "").toLowerCase().endsWith(".xlsx")) {
+    const files = zipEntries(buffer);
+    const shared = sharedStrings(files["xl/sharedStrings.xml"] || "");
+    const sheet = files["xl/worksheets/sheet1.xml"];
+    if (!sheet) throw new Error("Feuille Excel introuvable.");
+    return sheetRows(sheet, shared);
+  }
+  return parseCsv(buffer.toString("utf8"));
+}
+
+function safeMessage(error) {
+  const code = String(error?.code || "");
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "Le nom du serveur de fichiers ne se résout pas depuis cette machine.";
+  if (code === "ECONNREFUSED" || code === "ETIMEDOUT") return "Le serveur de fichiers ne répond pas.";
+  if (/authentication|auth fail|all configured authentication/i.test(String(error?.message || ""))) {
+    return "Identifiant ou mot de passe refusé.";
+  }
+  return String(error?.message || "Récupération impossible.").slice(0, 240);
+}
+
+async function openSftp(config) {
+  let Client;
+  try {
+    Client = (await import("ssh2-sftp-client")).default;
+  } catch (_) {
+    const error = new Error("Le module de connexion SFTP n'est pas installé. Reconstruisez l'API.");
+    error.status = 503;
+    throw error;
+  }
+  const client = new Client();
+  await client.connect({
+    host: config.host,
+    port: config.port,
+    username: config.username,
+    password: config.password,
+    readyTimeout: 20000
+  });
+  return client;
+}
+
+async function readRemote(client, dir, name) {
+  const data = await client.get(remoteEmployeePath(dir, name));
+  const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
+  return { name, buffer };
+}
+
+async function loadProfiles() {
+  const { rows } = await adminQuery(
+    `select id, email, full_name, job_title, department, matricule, hired_at, manager_id
+     from public.profiles`
+  );
+  return rows;
+}
+
+async function applyPlan(plan, existing) {
+  const ids = new Map();
+  (existing || []).forEach((row) => {
+    const key = String(row.matricule || "").replace(/\s+/g, "").toLowerCase();
+    if (key && row.id) ids.set(key, row.id);
+  });
+  for (const item of plan.planned) {
+    if (item.action === "insert") {
+      const row = item.row;
+      const created = await adminQuery(
+        `insert into public.profiles
+          (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
+         values (gen_random_uuid(), $1, $2, 'employee', $3, $4, $5, $6, false)
+         returning id`,
+        [
+          row.email || null,
+          row.full_name,
+          row.job_title,
+          row.department,
+          row.matricule,
+          row.hired_at || null
+        ]
+      );
+      item.id = created.rows[0].id;
+      ids.set(item.matricule.toLowerCase(), item.id);
+    } else if (item.action === "update" && item.id && !String(item.id).startsWith("new:")) {
+      const fields = Object.entries(item.changed || {}).filter(([key]) => key !== "manager_id");
+      if (fields.length) {
+        const sets = fields.map(([key], index) => `"${key}" = $${index + 1}`);
+        await adminQuery(
+          `update public.profiles set ${sets.join(", ")}, updated_at = now() where id = $${fields.length + 1}`,
+          [...fields.map(([, value]) => value), item.id]
+        );
+      }
+    }
+  }
+  for (const item of plan.planned) {
+    if (!item.managerMatricule) continue;
+    const personId = ids.get(String(item.matricule || "").toLowerCase());
+    const managerId = ids.get(item.managerMatricule.toLowerCase());
+    if (!personId || !managerId || personId === managerId || String(personId).startsWith("new:")) continue;
+    await adminQuery(
+      `update public.profiles set manager_id = $1, updated_at = now()
+       where id = $2 and manager_id is distinct from $1`,
+      [managerId, personId]
+    );
+  }
+}
+
+async function doRun(trigger) {
+  const config = sftpConfig();
+  if (!config.enabled) {
+    const error = new Error("La récupération automatique est arrêtée. Sur le serveur, passez SFTP_ENABLED à true.");
+    error.status = 409;
+    throw error;
+  }
+  if (!config.ready) {
+    const error = new Error(`Il manque ${config.missing.join(", ")} dans la configuration du serveur.`);
+    error.status = 409;
+    throw error;
+  }
+  const client = await openSftp(config);
+  let summary;
+  try {
+    const listed = await client.list(config.dir);
+    const employeeNames = config.file ? [config.file] : filesInOrder(listed, "employees");
+    const managerNames = config.managersFile ? [config.managersFile] : filesInOrder(listed, "managers");
+    const absenceNames = config.absencesFile ? [config.absencesFile] : filesInOrder(listed, "absences");
+    if (!employeeNames.length) {
+      const error = new Error("Aucun fichier employés (EMP) dans le dossier.");
+      error.status = 404;
+      throw error;
+    }
+    summary = {
+      read: 0,
+      inserted: 0,
+      updated: 0,
+      skipped: 0,
+      left: 0,
+      managerFiles: managerNames.length,
+      managerUpdated: 0,
+      managerSkipped: 0,
+      absenceFiles: absenceNames.length,
+      absenceRows: 0,
+      files: [...employeeNames, ...managerNames, ...absenceNames]
+    };
+    for (const name of employeeNames) {
+      const file = await readRemote(client, config.dir, name);
+      const existing = await loadProfiles();
+      const plan = planEmployeeSync(employeesFromGrid(gridFromFile(file.name, file.buffer)), existing);
+      await applyPlan(plan, existing);
+      summary.read += plan.summary.read;
+      summary.inserted += plan.summary.insert;
+      summary.updated += plan.summary.update;
+      summary.skipped += plan.summary.skip;
+      summary.left += plan.summary.left;
+    }
+    for (const name of managerNames) {
+      const file = await readRemote(client, config.dir, name);
+      const existing = await loadProfiles();
+      const links = employeesFromGrid(gridFromFile(file.name, file.buffer));
+      const plan = planManagerLinks(links, existing);
+      for (const item of plan.planned) {
+        await adminQuery(
+          `update public.profiles set manager_id = $1, updated_at = now()
+           where id = $2 and manager_id is distinct from $1`,
+          [item.managerId, item.id]
+        );
+      }
+      summary.managerUpdated += plan.summary.update;
+      summary.managerSkipped += plan.summary.skip;
+    }
+    for (const name of absenceNames) {
+      const file = await readRemote(client, config.dir, name);
+      summary.absenceRows += countAbsenceRows(gridFromFile(file.name, file.buffer));
+    }
+  } finally {
+    await client.end().catch(() => {});
+  }
+  state = {
+    at: new Date().toISOString(),
+    trigger,
+    ok: true,
+    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées. Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceRows} lignes lues, pas encore écrites dans les congés.`,
+    summary,
+    file: summary.files.join(", ")
+  };
+  logJson("info", "sftp.employees", { trigger, ...summary, files: summary.files });
+  return { ...state };
+}
+
+export function runEmployeeSync(trigger = "manual") {
+  if (running) return running;
+  running = doRun(trigger)
+    .catch((error) => {
+      state = {
+        at: new Date().toISOString(),
+        trigger,
+        ok: false,
+        message: safeMessage(error),
+        summary: null,
+        file: ""
+      };
+      logJson("error", "sftp.employees", { trigger, message: state.message });
+      throw Object.assign(new Error(state.message), { status: error.status || 502 });
+    })
+    .finally(() => {
+      running = null;
+    });
+  return running;
+}
+
+export function startEmployeeSchedule() {
+  if (timer) return;
+  timer = setInterval(() => {
+    const config = sftpConfig();
+    if (!config.ready) return;
+    const slot = scheduleSlot(new Date(), config);
+    if (!slot || slot === lastSlot) return;
+    lastSlot = slot;
+    runEmployeeSync("schedule").catch(() => {});
+  }, 60 * 1000);
+  if (typeof timer.unref === "function") timer.unref();
+}

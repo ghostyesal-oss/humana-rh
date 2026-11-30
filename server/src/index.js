@@ -29,6 +29,7 @@ import { ensureBankSchema } from "./bank-db.js";
 import { runMigrations } from "./migrate.js";
 import { logSensitiveAccess, purgeAuditLog, query } from "./db.js";
 import { buildHealth, installProcessHandlers, logJson, requestLogger } from "./obs.js";
+import { publicSftpStatus, runEmployeeSync, startEmployeeSchedule } from "./sftp-sync.js";
 installProcessHandlers();
 
 const app = express();
@@ -123,6 +124,27 @@ app.use("/api", (req, res, next) => {
 
 app.get("/api/auth/csrf", authLimiter, (req, res) => {
   res.json({ csrfToken: req.csrfToken() });
+});
+
+function requireRoleAdmin(req, res, next) {
+  if (req.user?.role === "admin" || req.user?.role === "creator") return next();
+  return res.status(403).json({
+    data: null,
+    error: { message: "Seul un administrateur ou un créateur peut lancer la récupération." }
+  });
+}
+
+app.get("/api/sftp/employees/status", requireAuth, requireRoleAdmin, (_req, res) => {
+  res.json({ data: publicSftpStatus(), error: null });
+});
+
+app.post("/api/sftp/employees/sync", requireAuth, requireRoleAdmin, async (_req, res, next) => {
+  try {
+    const data = await runEmployeeSync("manual");
+    res.json({ data, error: null });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get("/api/health", async (_req, res) => {
@@ -351,6 +373,7 @@ runMigrations()
     logJson("info", "bank.db", { ready: Boolean(bankReady) });
     app.listen(port, () => {
       logJson("info", "api.listen", { port });
+      startEmployeeSchedule();
     });
   })
   .catch((error) => {

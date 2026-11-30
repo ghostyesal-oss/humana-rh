@@ -1,0 +1,280 @@
+const WATCHED = ["full_name", "email", "job_title", "department", "hired_at"];
+
+export function foldText(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+}
+
+export function parseHrDate(value) {
+  const text = String(value || "").trim();
+  if (!text || text === "-" || text === "—") return "";
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  const slash = text.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})$/);
+  if (slash) {
+    const year = slash[3].length === 2 ? `20${slash[3]}` : slash[3];
+    const y = Number(year);
+    if (y < 1990 || y > 2100) return "";
+    return `${year}-${slash[2].padStart(2, "0")}-${slash[1].padStart(2, "0")}`;
+  }
+  const serial = Number(text);
+  if (Number.isFinite(serial) && serial >= 36526 && serial < 90000) {
+    const utc = new Date(Date.UTC(1899, 11, 30) + Math.round(serial) * 86400000);
+    return utc.toISOString().slice(0, 10);
+  }
+  return "";
+}
+
+export function dateKey(value) {
+  if (!value) return "";
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  return parseHrDate(value) || String(value).slice(0, 10);
+}
+
+function headerKey(raw, seen) {
+  const text = foldText(raw).replace(/[_]+/g, " ").replace(/\s+/g, " ");
+  if (!text || text === "changes") return "";
+  if (text === "manager hr id" || text === "manager person id") return "managerCoreId";
+  if (text === "hr id" || text === "person id") return "coreId";
+  if (text === "external id") {
+    if (seen.external) return "managerMatricule";
+    seen.external = true;
+    return "matricule";
+  }
+  if (text === "manager external id") return "managerMatricule";
+  if (text === "last name") return "lastName";
+  if (text === "first name") return "firstName";
+  if (text === "full name") return "fullName";
+  if (text === "e-mail address" || text === "email" || text === "email address") return "email";
+  if (text === "job name") return "jobTitle";
+  if (text === "department") return "department";
+  if (text === "period init date") return "hiredAt";
+  if (text === "period end date") return "leftAt";
+  if (text === "status") return "status";
+  return "";
+}
+
+export function mapCoreHeaders(cells) {
+  const seen = { external: false };
+  return (cells || []).map((cell) => headerKey(cell, seen));
+}
+
+function rowIsLeft(row, today) {
+  const status = foldText(row.status);
+  if (["inactive", "inactif", "terminated", "sorti"].some((word) => status.split(" ").includes(word))) return true;
+  const left = parseHrDate(row.leftAt);
+  return Boolean(left && left < today);
+}
+
+export function employeeFromCells(cells, keys, today) {
+  const raw = {};
+  keys.forEach((key, index) => {
+    if (!key) return;
+    const value = cells?.[index] == null ? "" : String(cells[index]).trim();
+    if (!value || raw[key]) return;
+    raw[key] = value;
+  });
+  const matricule = String(raw.matricule || "").replace(/\s+/g, "");
+  if (!matricule && !raw.email && !raw.lastName && !raw.fullName) return null;
+  const fromParts = [raw.firstName, raw.lastName].filter(Boolean).join(" ").trim();
+  return {
+    matricule,
+    full_name: fromParts || raw.fullName || "",
+    email: String(raw.email || "").trim().toLowerCase(),
+    job_title: raw.jobTitle || "",
+    department: raw.department || "",
+    hired_at: parseHrDate(raw.hiredAt),
+    managerMatricule: String(raw.managerMatricule || "").replace(/\s+/g, ""),
+    left: rowIsLeft(raw, today)
+  };
+}
+
+export function employeesFromGrid(grid, today = new Date().toISOString().slice(0, 10)) {
+  const rows = Array.isArray(grid) ? grid : [];
+  let headerAt = -1;
+  let keys = [];
+  for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
+    const mapped = mapCoreHeaders(rows[index]);
+    if (mapped.includes("matricule")) {
+      headerAt = index;
+      keys = mapped;
+      break;
+    }
+  }
+  if (headerAt < 0) {
+    const error = new Error("Colonne External ID introuvable.");
+    error.status = 400;
+    throw error;
+  }
+  return rows.slice(headerAt + 1).map((cells) => employeeFromCells(cells, keys, today)).filter(Boolean);
+}
+
+function sameText(left, right) {
+  return foldText(left) === foldText(right);
+}
+
+export function identityChange(existing, incoming) {
+  const changed = {};
+  if (!existing) {
+    WATCHED.forEach((field) => {
+      if (incoming[field]) changed[field] = incoming[field];
+    });
+    return changed;
+  }
+  WATCHED.forEach((field) => {
+    const next = incoming[field] || "";
+    if (!next) return;
+    const previous = field === "hired_at" ? dateKey(existing.hired_at) : existing[field];
+    if (!sameText(previous, next)) changed[field] = field === "hired_at" ? next : incoming[field];
+  });
+  return changed;
+}
+
+export function planEmployeeSync(incomingRows, existingRows, today = new Date().toISOString().slice(0, 10)) {
+  const byMatricule = new Map();
+  (existingRows || []).forEach((row) => {
+    const key = String(row.matricule || "").replace(/\s+/g, "").toLowerCase();
+    if (key) byMatricule.set(key, row);
+  });
+  const planned = [];
+  const summary = { read: incomingRows.length, insert: 0, update: 0, skip: 0, left: 0 };
+  incomingRows.forEach((incoming) => {
+    if (!incoming.matricule) {
+      summary.skip += 1;
+      planned.push({ action: "skip", reason: "sans matricule" });
+      return;
+    }
+    const current = byMatricule.get(incoming.matricule.toLowerCase()) || null;
+    if (incoming.left) {
+      summary.left += 1;
+      planned.push({ action: "skip", reason: "sortie", matricule: incoming.matricule });
+      return;
+    }
+    const changed = identityChange(current, incoming);
+    if (!current) {
+      summary.insert += 1;
+      const created = {
+        id: `new:${incoming.matricule.toLowerCase()}`,
+        matricule: incoming.matricule,
+        full_name: incoming.full_name || incoming.email || incoming.matricule,
+        email: incoming.email,
+        job_title: incoming.job_title || "Collaborateur",
+        department: incoming.department || "General",
+        hired_at: incoming.hired_at || null,
+        manager_id: null,
+        role: "employee"
+      };
+      byMatricule.set(incoming.matricule.toLowerCase(), created);
+      planned.push({ action: "insert", matricule: incoming.matricule, changed, row: created, managerMatricule: incoming.managerMatricule });
+      return;
+    }
+    if (!Object.keys(changed).length) {
+      summary.skip += 1;
+      planned.push({ action: "skip", reason: "inchangé", id: current.id, matricule: incoming.matricule, managerMatricule: incoming.managerMatricule });
+      return;
+    }
+    summary.update += 1;
+    Object.assign(current, changed);
+    planned.push({ action: "update", id: current.id, matricule: incoming.matricule, changed, managerMatricule: incoming.managerMatricule });
+  });
+  planned.forEach((item) => {
+    if (!item.managerMatricule || item.reason === "sortie" || item.reason === "sans matricule") return;
+    const person = byMatricule.get(String(item.matricule || "").toLowerCase());
+    const manager = byMatricule.get(item.managerMatricule.toLowerCase());
+    if (!person || !manager || manager.id === person.id) return;
+    if (person.manager_id === manager.id) return;
+    item.managerId = manager.id;
+    if (item.action === "skip") {
+      item.action = "update";
+      item.id = person.id;
+      item.changed = { manager_id: manager.id };
+      summary.skip -= 1;
+      summary.update += 1;
+    } else {
+      item.changed = { ...(item.changed || {}), manager_id: manager.id };
+    }
+  });
+  return { planned, summary, today };
+}
+
+export function remoteEmployeePath(dir, file) {
+  const cleanFile = String(file || "").replace(/\\/g, "/").trim();
+  if (!cleanFile || cleanFile.includes("..")) {
+    const error = new Error("Nom de fichier invalide.");
+    error.status = 400;
+    throw error;
+  }
+  if (cleanFile.startsWith("/")) return cleanFile;
+  const base = String(dir || "/").replace(/\\/g, "/").replace(/\/+$/, "");
+  return `${base}/${cleanFile}`.replace(/\/{2,}/g, "/");
+}
+
+export function fileKind(name) {
+  const upper = String(name || "").toUpperCase();
+  if (!/\.(CSV|XLSX|TXT)$/.test(upper)) return "";
+  if (upper.includes("VAL_ABS") || upper.includes("_ABS_") || upper.includes("_ABS.")) return "absences";
+  if (upper.includes("_MNG_") || upper.includes("_MNG.")) return "managers";
+  if (upper.includes("_EMP_") || upper.includes("_EMP.")) return "employees";
+  return "";
+}
+
+export function fileStamp(entry) {
+  const name = String(entry?.name || "");
+  const match = name.match(/(20\d{2}-\d{2}-\d{2})[ _](\d{2})-(\d{2})-(\d{2})/);
+  if (match) return Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}Z`);
+  return Number(entry?.modifyTime || 0);
+}
+
+export function filesInOrder(entries, kind) {
+  return (entries || [])
+    .filter((entry) => entry?.type !== "d" && fileKind(entry?.name) === kind)
+    .sort((left, right) => fileStamp(left) - fileStamp(right))
+    .map((entry) => entry.name);
+}
+
+export function countAbsenceRows(grid) {
+  const rows = Array.isArray(grid) ? grid : [];
+  let headerAt = -1;
+  let keys = [];
+  for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
+    const mapped = mapCoreHeaders(rows[index]);
+    if (mapped.includes("matricule")) {
+      headerAt = index;
+      keys = mapped;
+      break;
+    }
+  }
+  if (headerAt < 0) return 0;
+  return rows.slice(headerAt + 1).filter((cells) => {
+    const matricule = cells?.[keys.indexOf("matricule")];
+    return String(matricule || "").trim();
+  }).length;
+}
+
+export function planManagerLinks(links, existingRows) {
+  const byMatricule = new Map();
+  (existingRows || []).forEach((row) => {
+    const key = String(row.matricule || "").replace(/\s+/g, "").toLowerCase();
+    if (key) byMatricule.set(key, row);
+  });
+  const planned = [];
+  const summary = { read: links.length, update: 0, skip: 0, unknown: 0 };
+  links.forEach((link) => {
+    const person = byMatricule.get(String(link.matricule || "").toLowerCase());
+    const manager = byMatricule.get(String(link.managerMatricule || "").toLowerCase());
+    if (!person || !manager || person.id === manager.id) {
+      summary.unknown += 1;
+      return;
+    }
+    if (person.manager_id === manager.id) {
+      summary.skip += 1;
+      return;
+    }
+    summary.update += 1;
+    person.manager_id = manager.id;
+    planned.push({ id: person.id, managerId: manager.id });
+  });
+  return { planned, summary };
+}

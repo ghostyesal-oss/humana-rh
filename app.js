@@ -3575,6 +3575,12 @@ function renderUserAccountSection() {
         </div>
       </details>
       ${renderAdminAssignPanel(userPage.total)}
+      <article class="card admin-sftp-card">
+        <h3>Récupération Core RH</h3>
+        <p class="hierarchy-meta">Trois fichiers : employés (EMP), managers (MNG), absences (VAL_ABS). Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Ce bouton sert à un essai ou à un rattrapage.</p>
+        <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
+        <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
+      </article>
       <article class="card table-card admin-user-list">
         <div class="toolbar">
           <h3>Utilisateurs actifs <span id="admin-user-count" class="admin-user-count">${userPage.total} / ${appData.orgProfiles.length}</span></h3>
@@ -3896,6 +3902,56 @@ function bindAdminProfileRowActions() {
   });
 }
 
+let adminSftpNotice = "";
+
+function sftpStatusText(data) {
+  if (!data?.enabled) {
+    return "Récupération automatique arrêtée. Sur le serveur : SFTP_ENABLED=true, plus l'hôte, le compte et le mot de passe.";
+  }
+  if (data.missing?.length) return `Il manque ${data.missing.join(", ")} dans la configuration du serveur.`;
+  const last = data.last?.message ? ` Dernier passage : ${data.last.message}` : "";
+  return `Automatique à ${data.schedule}. Fichier : ${data.file}.${last}`;
+}
+
+async function refreshAdminSftpStatus() {
+  const node = document.querySelector("#admin-sftp-status");
+  if (!node) return;
+  if (!usesDatabase()) {
+    node.textContent = adminSftpNotice || "La démonstration locale ne contacte pas Core RH. Le passage automatique est sur le serveur.";
+    return;
+  }
+  try {
+    const response = await fetch("/api/sftp/employees/status", {
+      credentials: "include",
+      headers: { Accept: "application/json" }
+    });
+    const json = await response.json();
+    if (!response.ok) throw new Error(json.error?.message || "Statut indisponible.");
+    node.textContent = sftpStatusText(json.data);
+  } catch (error) {
+    node.textContent = error.message || "Statut indisponible.";
+  }
+}
+
+async function postAdminSftpSync() {
+  const csrf = await fetch("/api/auth/csrf", {
+    credentials: "include",
+    headers: { Accept: "application/json" }
+  });
+  const token = await csrf.json();
+  const response = await fetch("/api/sftp/employees/sync", {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      Accept: "application/json",
+      "X-CSRF-Token": token.csrfToken || ""
+    }
+  });
+  const json = await response.json();
+  if (!response.ok) throw new Error(json.error?.message || "Récupération impossible.");
+  return json.data;
+}
+
 function bindUserAccountSection() {
   document.querySelector(".admin-user-assign")?.addEventListener("toggle", (event) => {
     adminUserFormOpen = event.currentTarget.open;
@@ -3927,6 +3983,22 @@ function bindUserAccountSection() {
       await persistUserAccount(parsed);
       clearUserAccountEditing();
       form.reset();
+      currentPage = "admin";
+    });
+  });
+
+  refreshAdminSftpStatus();
+  document.querySelector("#admin-sftp-run")?.addEventListener("click", () => {
+    if (!usesDatabase()) {
+      adminSftpNotice = "La démonstration locale ne contacte pas Core RH. Le bouton agit sur le serveur.";
+      const node = document.querySelector("#admin-sftp-status");
+      if (node) node.textContent = adminSftpNotice;
+      return;
+    }
+    withAction(async () => {
+      const data = await postAdminSftpSync();
+      const node = document.querySelector("#admin-sftp-status");
+      if (node) node.textContent = data?.message || "Récupération terminée.";
       currentPage = "admin";
     });
   });

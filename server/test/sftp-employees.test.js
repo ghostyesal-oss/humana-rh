@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  employeesFromGrid,
+  fileKind,
+  filesInOrder,
+  mapCoreHeaders,
+  planEmployeeSync,
+  planManagerLinks
+} from "../src/sftp-employees.js";
+
+const headers = [
+  "Changes", "Person ID", "External ID", "Last Name", "First Name", "Full Name",
+  "E-mail Address", "Job Name", "Department", "Division Name", "SubDivision Name",
+  "Period Init Date", "Period End Date", "Status", "Manager HR ID", "External ID"
+];
+
+test("External ID est le matricule, le second est le manager, Department n'est pas la BU", () => {
+  const keys = mapCoreHeaders(headers);
+  assert.equal(keys[2], "matricule");
+  assert.equal(keys[8], "department");
+  assert.equal(keys[9], "");
+  assert.equal(keys[10], "");
+  assert.equal(keys[15], "managerMatricule");
+});
+
+test("une ligne identique est ignorée, une ligne modifiée est mise à jour", () => {
+  const grid = [
+    headers,
+    ["", "10", "100", "Martin", "Léa", "Léa Martin", "lea@exemple.fr", "Paie", "RH", "BU", "SUB", "2024-01-08", "", "Active", "1", "1001"],
+    ["", "11", "101", "Petit", "Hugo", "Hugo Petit", "hugo@exemple.fr", "Ingénieur", "R&D", "BU", "SUB", "2023-06-12", "", "Active", "1", "1001"]
+  ];
+  const existing = [{
+    id: "p-lea",
+    matricule: "100",
+    full_name: "Léa Martin",
+    email: "lea@exemple.fr",
+    job_title: "Paie",
+    department: "RH",
+    hired_at: "2024-01-08",
+    manager_id: "p-boss"
+  }, {
+    id: "p-boss",
+    matricule: "1001",
+    full_name: "Camille Moreau",
+    email: "camille@exemple.fr",
+    job_title: "RH",
+    department: "RH",
+    hired_at: "2018-03-01",
+    manager_id: null
+  }];
+  const incoming = employeesFromGrid(grid, "2026-11-30");
+  const { summary, planned } = planEmployeeSync(incoming, existing, "2026-11-30");
+  assert.equal(summary.skip, 1);
+  assert.equal(summary.insert, 1);
+  assert.equal(planned[0].action, "skip");
+  assert.equal(planned[0].reason, "inchangé");
+  assert.equal(planned[1].action, "insert");
+  assert.equal(planned[1].row.department, "R&D");
+  assert.equal(planned[1].row.job_title, "Ingénieur");
+  assert.equal(planned[1].managerId, "p-boss");
+});
+
+test("un e-mail modifié est repris, une cellule vide ne l'efface pas", () => {
+  const grid = [[
+    "External ID", "Last Name", "First Name", "E-mail Address", "Job Name", "Department"
+  ], [
+    "100", "Martin", "Léa", "lea.martin@exemple.fr", "", "RH"
+  ]];
+  const existing = [{
+    id: "p-lea",
+    matricule: "100",
+    full_name: "Léa Martin",
+    email: "lea@exemple.fr",
+    job_title: "Paie",
+    department: "RH",
+    hired_at: "2024-01-08",
+    manager_id: null
+  }];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-11-30"), existing, "2026-11-30");
+  assert.equal(summary.update, 1);
+  assert.equal(planned[0].changed.email, "lea.martin@exemple.fr");
+  assert.equal(planned[0].changed.job_title, undefined);
+});
+
+test("les fichiers FileZilla sont classés EMP, MNG et VAL_ABS, du plus ancien au plus récent", () => {
+  const names = [
+    "MCMA_DAYLYX_MNG_(1)_2026-11-25 14-02-55.csv",
+    "MCMA_MOD_DAYLYX_EMP_(1)_2026-11-26 16-33-39.csv",
+    "MCMA_MOD_DAYLYX_EMP_(1)_2026-11-26 17-03-13.csv",
+    "MCMA_MOD_DAYLYX_VAL_ABS_(1)_2026-11-25 14-24-26.csv",
+    "MCMA_MOD_DAYLYX_VAL_ABS_(1)_2026-11-25 16-38-27.csv",
+    "MCMA_MOD_DAYLYX_VAL_ABS_(1)_2026-11-25 16-40-30.csv"
+  ];
+  const entries = names.map((name) => ({ name, type: "-" }));
+  assert.equal(fileKind(names[0]), "managers");
+  assert.equal(fileKind(names[1]), "employees");
+  assert.equal(fileKind(names[3]), "absences");
+  assert.deepEqual(filesInOrder(entries, "employees"), [names[1], names[2]]);
+  assert.deepEqual(filesInOrder(entries, "managers"), [names[0]]);
+  assert.deepEqual(filesInOrder(entries, "absences"), [names[3], names[4], names[5]]);
+});
+
+test("le fichier managers ne change pas un lien déjà juste", () => {
+  const grid = employeesFromGrid([
+    ["HR ID", "External ID", "Manager HR ID", "Manager External ID"],
+    ["10", "100", "1", "1001"]
+  ], "2026-11-30");
+  const same = planManagerLinks(grid, [
+    { id: "p-lea", matricule: "100", manager_id: "p-boss" },
+    { id: "p-boss", matricule: "1001", manager_id: null }
+  ]);
+  assert.equal(same.summary.skip, 1);
+  assert.equal(same.summary.update, 0);
+  const changed = planManagerLinks(grid, [
+    { id: "p-lea", matricule: "100", manager_id: null },
+    { id: "p-boss", matricule: "1001", manager_id: null }
+  ]);
+  assert.equal(changed.summary.update, 1);
+  assert.equal(changed.planned[0].managerId, "p-boss");
+});
+
+test("une personne déjà sortie n'est pas créée", () => {
+  const grid = [[
+    "External ID", "Full Name", "Status", "Period End Date"
+  ], [
+    "200", "Ancien Collègue", "Inactive", "2020-01-01"
+  ]];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-11-30"), [], "2026-11-30");
+  assert.equal(summary.insert, 0);
+  assert.equal(summary.left, 1);
+  assert.equal(planned[0].reason, "sortie");
+});

@@ -16,7 +16,8 @@
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.2",
-    "pg": "^8.14.1"
+    "pg": "^8.14.1",
+    "ssh2-sftp-client": "^11.0.0"
   },
   "overrides": {
     "cookie": "^0.7.2"
