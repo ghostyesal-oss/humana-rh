@@ -121,6 +121,12 @@ export async function ensureEmployeeDirectory() {
       alter column department drop not null,
       alter column hired_at drop not null
   `);
+  await adminQuery("alter table public.profiles drop constraint if exists profiles_role_check");
+  await adminQuery(`
+    alter table public.profiles
+      add constraint profiles_role_check
+      check (role in ('employee', 'support', 'manager', 'rh', 'admin', 'creator'))
+  `);
   const { rows } = await adminQuery(`
     select column_name
     from information_schema.columns
