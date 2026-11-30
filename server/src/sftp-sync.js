@@ -22,7 +22,7 @@ export function sftpConfig(env = process.env) {
   const port = Number(env.SFTP_PORT || 22) || 22;
   const username = String(env.SFTP_USER || "").trim();
   const password = String(env.SFTP_PASSWORD || "");
-  const dir = String(env.SFTP_DIR || "/Import").trim() || "/Import";
+  const dir = String(env.SFTP_DIR || "Export").trim() || "Export";
   const file = String(env.SFTP_EMPLOYEES_FILE || "").trim();
   const managersFile = String(env.SFTP_MANAGERS_FILE || "").trim();
   const absencesFile = String(env.SFTP_ABSENCES_FILE || "").trim();
@@ -302,10 +302,13 @@ async function findEmployeeFolder(client, startDir) {
     seen.add(clean);
     queue.push(clean);
   };
-  push(startDir || "Import");
+  push(startDir || "Export");
+  push("Export");
+  push("/Export");
+  push("/");
+  push(".");
   push("Import");
   push("/Import");
-  push(".");
   const seenText = [];
   while (queue.length && seen.size <= 12) {
     const dir = queue.shift();
@@ -320,11 +323,11 @@ async function findEmployeeFolder(client, startDir) {
     seenText.push(`${dir} = ${names.slice(0, 8).join(", ") || "vide"}`);
     if (filesInOrder(listed, "employees").length) return { dir, listed, seenText };
     for (const entry of listed || []) {
-      if (entry?.type !== "d" || !/^import$/i.test(String(entry?.name || ""))) continue;
+      if (entry?.type !== "d" || !/^(export|import)$/i.test(String(entry?.name || ""))) continue;
       push(remoteJoin(dir, entry.name));
     }
   }
-  return { dir: startDir || "Import", listed: [], seenText };
+  return { dir: startDir || "Export", listed: [], seenText };
 }
 
 async function loadProfiles() {
