@@ -284,6 +284,49 @@ async function readRemote(client, dir, name) {
   return { name, buffer };
 }
 
+function remoteJoin(dir, name) {
+  const child = String(name || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const base = String(dir || "").replace(/\\/g, "/").replace(/\/+$/g, "");
+  if (!child || child === "." || child === "..") return "";
+  if (!base || base === ".") return child;
+  if (base === "/") return `/${child}`;
+  return `${base}/${child}`;
+}
+
+async function findEmployeeFolder(client, startDir) {
+  const seen = new Set();
+  const queue = [];
+  const push = (dir) => {
+    const clean = String(dir || "").replace(/\\/g, "/").trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    queue.push(clean);
+  };
+  push(startDir || "Import");
+  push("Import");
+  push("/Import");
+  push(".");
+  const seenText = [];
+  while (queue.length && seen.size <= 12) {
+    const dir = queue.shift();
+    let listed;
+    try {
+      listed = await client.list(dir);
+    } catch (_) {
+      seenText.push(`${dir} inaccessible`);
+      continue;
+    }
+    const names = (listed || []).map((entry) => entry?.name).filter(Boolean);
+    seenText.push(`${dir} = ${names.slice(0, 8).join(", ") || "vide"}`);
+    if (filesInOrder(listed, "employees").length) return { dir, listed, seenText };
+    for (const entry of listed || []) {
+      if (entry?.type !== "d" || !/^import$/i.test(String(entry?.name || ""))) continue;
+      push(remoteJoin(dir, entry.name));
+    }
+  }
+  return { dir: startDir || "Import", listed: [], seenText };
+}
+
 async function loadProfiles() {
   const { rows } = await adminQuery(
     `select id, email, full_name, job_title, department, matricule, hired_at, manager_id
@@ -356,12 +399,15 @@ async function doRun(trigger) {
   const client = await openSftp(config);
   let summary;
   try {
-    const listed = await client.list(config.dir);
+    const located = await findEmployeeFolder(client, config.dir);
+    const listed = located.listed;
+    const folder = located.dir;
     const employeeNames = config.file ? [config.file] : filesInOrder(listed, "employees");
     const managerNames = config.managersFile ? [config.managersFile] : filesInOrder(listed, "managers");
     const absenceNames = config.absencesFile ? [config.absencesFile] : filesInOrder(listed, "absences");
     if (!employeeNames.length) {
-      const error = new Error("Aucun fichier employés (EMP) dans le dossier.");
+      const detail = located.seenText.join(" ; ") || config.dir;
+      const error = new Error(`Aucun fichier employés (EMP). ${detail}`.slice(0, 230));
       error.status = 404;
       throw error;
     }
@@ -379,7 +425,7 @@ async function doRun(trigger) {
       files: [...employeeNames, ...managerNames, ...absenceNames]
     };
     for (const name of employeeNames) {
-      const file = await readRemote(client, config.dir, name);
+      const file = await readRemote(client, folder, name);
       const existing = await loadProfiles();
       const plan = planEmployeeSync(employeesFromGrid(gridFromFile(file.name, file.buffer)), existing);
       await applyPlan(plan, existing);
@@ -390,7 +436,7 @@ async function doRun(trigger) {
       summary.left += plan.summary.left;
     }
     for (const name of managerNames) {
-      const file = await readRemote(client, config.dir, name);
+      const file = await readRemote(client, folder, name);
       const existing = await loadProfiles();
       const links = employeesFromGrid(gridFromFile(file.name, file.buffer));
       const plan = planManagerLinks(links, existing);
@@ -405,7 +451,7 @@ async function doRun(trigger) {
       summary.managerSkipped += plan.summary.skip;
     }
     for (const name of absenceNames) {
-      const file = await readRemote(client, config.dir, name);
+      const file = await readRemote(client, folder, name);
       summary.absenceRows += countAbsenceRows(gridFromFile(file.name, file.buffer));
     }
   } finally {
