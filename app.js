@@ -9369,6 +9369,8 @@ function getPlanningProfiles(dept = planningState.dept) {
 
 function planningLeaveCode(type) {
   const text = foldAbsenceText(type);
+  if (text.includes("telework") || text.includes("teletravail")) return "TT";
+  if (text.includes("paid leave") || text.includes("paidleave")) return "CP";
   if (text.includes("retard")) return "RE";
   if (text.includes("depart")) return "DP";
   const key = leaveTypeKey(type);

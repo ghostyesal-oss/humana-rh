@@ -260,6 +260,32 @@ function inclusiveDays(start, end) {
   return Math.max(1, Math.round((to - from) / 86400000) + 1);
 }
 
+export function matriculeAliases(value) {
+  const compact = String(value || "").replace(/\s+/g, "").toLowerCase();
+  if (!compact) return [];
+  const aliases = new Set([compact]);
+  const unsuffix = compact.replace(/_(ma|fr|es|pt|uk)$/i, "");
+  if (unsuffix) aliases.add(unsuffix);
+  const digits = unsuffix.replace(/\D/g, "");
+  if (digits) aliases.add(digits);
+  return [...aliases];
+}
+
+function findProfileByMatricule(byAlias, matricule) {
+  const aliases = matriculeAliases(matricule);
+  for (const key of aliases) {
+    const found = byAlias.get(key);
+    if (found) return found;
+  }
+  return null;
+}
+
+function parseUnits(value) {
+  const text = String(value || "").replace(/\s+/g, "").replace(",", ".");
+  const amount = Number(text);
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
 function absenceKey(row) {
   if (row.incidentId) return row.incidentId;
   return [row.matricule, row.start, row.end, foldText(row.incidentName)].join("|");
@@ -278,7 +304,7 @@ export function absenceFromCells(cells, keys) {
   const end = parseHrDate(raw.endDate) || start;
   if (!matricule || !start) return null;
   const endDate = end < start ? start : end;
-  const units = Number(String(raw.units || "").replace(",", "."));
+  const units = parseUnits(raw.units);
   const hourly = /heure|hour/.test(foldText(raw.timeUnit));
   const amount = Number.isFinite(units) && units > 0 ? units : null;
   const span = inclusiveDays(start, endDate);
@@ -330,8 +356,9 @@ function absenceChanged(current, incoming) {
 export function planAbsenceSync(incomingRows, profiles, existingRows) {
   const byMatricule = new Map();
   (profiles || []).forEach((row) => {
-    const key = String(row.matricule || "").replace(/\s+/g, "").toLowerCase();
-    if (key && row.id) byMatricule.set(key, row);
+    matriculeAliases(row.matricule).forEach((key) => {
+      if (row.id && !byMatricule.has(key)) byMatricule.set(key, row);
+    });
   });
   const state = new Map();
   (existingRows || []).forEach((row) => {
@@ -340,7 +367,7 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
   });
   const summary = { read: incomingRows.length, insert: 0, update: 0, skip: 0, unknown: 0 };
   incomingRows.forEach((incoming) => {
-    const person = byMatricule.get(String(incoming.matricule || "").toLowerCase());
+    const person = findProfileByMatricule(byMatricule, incoming.matricule);
     if (!person) {
       summary.unknown += 1;
       return;

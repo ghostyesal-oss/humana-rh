@@ -112,6 +112,25 @@ test("un e-mail vide est ignoré, la personne est quand même ajoutée", () => {
   assert.equal(planned[1].action, "skip");
 });
 
+test("le fichier ABS relie 213 025_MA au matricule 213025 et lit les dates jour/mois", () => {
+  const grid = [[
+    "ID", "Cutoff Date", "HR ID", "External ID", "Incident ID", "Incident Name", "Incident No.",
+    "Start Date", "End Date", "Start Time", "End Time", "Unit of Time ID", "Time Unit", "Units"
+  ], [
+    "D015334", "04/11/2026", "15334", "213 025_MA", "INC-213", "Permission manager", "1",
+    "04/11/2026", "05/11/2026", "", "", "4", "days", "8.000 000"
+  ]];
+  const rows = absencesFromGrid(grid);
+  assert.equal(rows[0].start, "2026-11-04");
+  assert.equal(rows[0].end, "2026-11-05");
+  assert.equal(rows[0].days, 8);
+  assert.equal(rows[0].incidentName, "Permission manager");
+  const plan = planAbsenceSync(rows, [{ id: "p-213", matricule: "213025" }], []);
+  assert.equal(plan.summary.insert, 1);
+  assert.equal(plan.summary.unknown, 0);
+  assert.equal(plan.planned[0].user_id, "p-213");
+});
+
 test("une absence est reliée au matricule et une ligne identique est ignorée", () => {
   const grid = [[
     "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
