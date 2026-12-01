@@ -112,6 +112,18 @@ test("un e-mail vide est ignoré, la personne est quand même ajoutée", () => {
   assert.equal(planned[1].action, "skip");
 });
 
+test("une ligne sans External ID est ajoutée avec le Person ID", () => {
+  const grid = [[
+    "Changes", "Person ID", "External ID", "Last Name", "First Name", "Job Name"
+  ], [
+    "New", "20252", "", "AIT OUAHAMMI", "WALID", "Data Analyst"
+  ]];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-01"), [], "2026-12-01");
+  assert.equal(summary.insert, 1);
+  assert.equal(planned[0].row.matricule, "20252");
+  assert.equal(planned[0].row.full_name, "WALID AIT OUAHAMMI");
+});
+
 test("la ligne AIT OUAHAMMI WALID corrige le compte qui a déjà son e-mail", () => {
   const grid = [[
     "Changes", "Person ID", "External ID", "Last Name", "First Name", "E-mail Address", "Job Name", "Department"

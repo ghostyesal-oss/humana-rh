@@ -74,6 +74,16 @@ function blankCell(value) {
   return !folded || ["-", "—", "n/a", "na", "null", "none", "vide", "#n/a"].includes(folded);
 }
 
+function cleanId(value) {
+  const text = String(value || "").replace(/\s+/g, "");
+  if (!text || /^\d{1,2}[/.]\d{1,2}[/.]\d{2,4}$/.test(text)) return "";
+  return text;
+}
+
+function personMatricule(raw) {
+  return cleanId(raw?.matricule) || cleanId(raw?.coreId);
+}
+
 function usableEmail(value) {
   const email = String(value || "").trim().toLowerCase();
   if (!email || !email.includes("@") || email.startsWith("@") || email.endsWith("@")) return "";
@@ -95,7 +105,7 @@ export function employeeFromCells(cells, keys, today) {
     if (blankCell(value) || raw[key]) return;
     raw[key] = value;
   });
-  const matricule = String(raw.matricule || "").replace(/\s+/g, "");
+  const matricule = personMatricule(raw);
   if (!matricule && !raw.email && !raw.lastName && !raw.fullName) return null;
   const fromParts = [raw.firstName, raw.lastName].filter(Boolean).join(" ").trim();
   return {
@@ -116,14 +126,14 @@ export function employeesFromGrid(grid, today = new Date().toISOString().slice(0
   let keys = [];
   for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
     const mapped = mapCoreHeaders(rows[index]);
-    if (mapped.includes("matricule")) {
+    if (mapped.includes("matricule") || mapped.includes("coreId")) {
       headerAt = index;
       keys = mapped;
       break;
     }
   }
   if (headerAt < 0) {
-    const error = new Error("Colonne External ID introuvable.");
+    const error = new Error("Colonne External ID ou Person ID introuvable.");
     error.status = 400;
     throw error;
   }
@@ -326,7 +336,7 @@ export function absenceFromCells(cells, keys) {
     if (blankCell(value) || raw[key]) return;
     raw[key] = value;
   });
-  const matricule = String(raw.matricule || "").replace(/\s+/g, "");
+  const matricule = personMatricule(raw);
   const start = parseHrDate(raw.startDate);
   const end = parseHrDate(raw.endDate) || start;
   if (!matricule || !start) return null;
@@ -354,7 +364,7 @@ export function absencesFromGrid(grid) {
   let keys = [];
   for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
     const mapped = mapCoreHeaders(rows[index]);
-    if (mapped.includes("matricule") && (mapped.includes("startDate") || mapped.includes("incidentName"))) {
+    if ((mapped.includes("matricule") || mapped.includes("coreId")) && (mapped.includes("startDate") || mapped.includes("incidentName"))) {
       headerAt = index;
       keys = mapped;
       break;
@@ -448,17 +458,17 @@ export function countAbsenceRows(grid) {
   let keys = [];
   for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
     const mapped = mapCoreHeaders(rows[index]);
-    if (mapped.includes("matricule")) {
+    if (mapped.includes("matricule") || mapped.includes("coreId")) {
       headerAt = index;
       keys = mapped;
       break;
     }
   }
   if (headerAt < 0) return 0;
-  return rows.slice(headerAt + 1).filter((cells) => {
-    const matricule = cells?.[keys.indexOf("matricule")];
-    return String(matricule || "").trim();
-  }).length;
+  return rows.slice(headerAt + 1).filter((cells) => personMatricule({
+    matricule: cells?.[keys.indexOf("matricule")],
+    coreId: cells?.[keys.indexOf("coreId")]
+  })).length;
 }
 
 export function planManagerLinks(links, existingRows) {
