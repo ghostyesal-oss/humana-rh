@@ -170,10 +170,39 @@ test("la ligne AIT OUAHAMMI WALID corrige le compte qui a déjà son e-mail", ()
     manager_id: null
   }];
   const { planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-01"), existing, "2026-12-01");
-  const update = planned.find((item) => item.action === "update");
-  assert.equal(update.id, "account");
+  const update = planned.find((item) => item.id === "account");
+  const release = planned.find((item) => item.id === "stub");
+  assert.ok(planned.indexOf(release) < planned.indexOf(update));
+  assert.equal(release.changed.matricule, null);
   assert.equal(update.changed.matricule, "20252");
-  assert.equal(update.changed.full_name, "WALID AIT OUAHAMMI");
+  assert.equal(update.changed.job_title, "Data Analyst");
+});
+
+test("un matricule déjà utilisé par un autre compte connecté n'est pas recopié", () => {
+  const grid = [[
+    "Changes", "Person ID", "External ID", "Last Name", "First Name", "Job Name"
+  ], [
+    "New", "20252", "20252", "AIT OUAHAMMI", "WALID", "Data Analyst"
+  ]];
+  const existing = [{
+    id: "account",
+    email: "walid.aitouahammi@cegid.com",
+    full_name: "Walid Ait Ouahammi",
+    matricule: "999",
+    job_title: "Data Analyst",
+    department: "Finance",
+    hired_at: null
+  }, {
+    id: "other",
+    email: "autre@cegid.com",
+    full_name: "Autre Personne",
+    matricule: "20252",
+    job_title: "Analyste",
+    department: "Finance",
+    hired_at: null
+  }];
+  const { planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-01"), existing, "2026-12-01");
+  assert.equal(planned.some((item) => item.changed?.matricule === "20252"), false);
 });
 
 test("le fichier ABS relie 213 025_MA au matricule 213025 et lit les dates jour/mois", () => {

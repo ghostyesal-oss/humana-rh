@@ -347,6 +347,31 @@ async function loadProfiles() {
   return rows;
 }
 
+function uniqueViolation(error, field) {
+  return error?.code === "23505" && new RegExp(field, "i").test(String(error?.constraint || error?.message || ""));
+}
+
+function rememberMatricule(ids, itemId, fields) {
+  const change = fields.find(([key]) => key === "matricule");
+  if (!change) return;
+  const key = String(change[1] || "").replace(/\s+/g, "").toLowerCase();
+  for (const [known, id] of ids) {
+    if (id === itemId) ids.delete(known);
+  }
+  if (key) ids.set(key, itemId);
+}
+
+async function releaseStubMatricule(matricule, keepId) {
+  await adminQuery(
+    `update public.profiles
+     set matricule = null, updated_at = now()
+     where id <> $1
+       and lower(replace(coalesce(matricule, ''), ' ', '')) = lower(replace($2, ' ', ''))
+       and (email is null or btrim(email) = '' or lower(email) like '%@import.humana.local')`,
+    [keepId, matricule]
+  );
+}
+
 async function applyPlan(plan, existing) {
   const ids = new Map();
   (existing || []).forEach((row) => {
@@ -373,26 +398,65 @@ async function applyPlan(plan, existing) {
           ]
         );
       } catch (error) {
-        const duplicateEmail = error?.code === "23505" && /email/i.test(String(error?.message || error?.constraint || ""));
-        if (!duplicateEmail) throw error;
-        created = await adminQuery(
-          `insert into public.profiles
-            (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
-           values (gen_random_uuid(), null, $1, 'employee', $2, $3, $4, $5, false)
-           returning id`,
-          [row.full_name, row.job_title || null, row.department || null, row.matricule, row.hired_at || null]
-        );
+        if (uniqueViolation(error, "matricule")) {
+          const found = await adminQuery(
+            `select id from public.profiles
+             where lower(replace(coalesce(matricule, ''), ' ', '')) = lower(replace($1, ' ', ''))
+             limit 1`,
+            [row.matricule]
+          );
+          if (!found.rows[0]) throw error;
+          item.id = found.rows[0].id;
+          ids.set(String(item.matricule || "").toLowerCase(), item.id);
+          continue;
+        }
+        if (!uniqueViolation(error, "email")) throw error;
+        try {
+          created = await adminQuery(
+            `insert into public.profiles
+              (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
+             values (gen_random_uuid(), null, $1, 'employee', $2, $3, $4, $5, false)
+             returning id`,
+            [row.full_name, row.job_title || null, row.department || null, row.matricule, row.hired_at || null]
+          );
+        } catch (retryError) {
+          if (!uniqueViolation(retryError, "matricule")) throw retryError;
+          const found = await adminQuery(
+            `select id from public.profiles
+             where lower(replace(coalesce(matricule, ''), ' ', '')) = lower(replace($1, ' ', ''))
+             limit 1`,
+            [row.matricule]
+          );
+          if (!found.rows[0]) throw retryError;
+          item.id = found.rows[0].id;
+          ids.set(String(item.matricule || "").toLowerCase(), item.id);
+          continue;
+        }
       }
       item.id = created.rows[0].id;
       ids.set(item.matricule.toLowerCase(), item.id);
     } else if (item.action === "update" && item.id && !String(item.id).startsWith("new:")) {
       const fields = Object.entries(item.changed || {}).filter(([key]) => key !== "manager_id");
       if (fields.length) {
+        const matriculeChange = fields.find(([key, value]) => key === "matricule" && value);
+        if (matriculeChange) await releaseStubMatricule(matriculeChange[1], item.id);
         const sets = fields.map(([key], index) => `"${key}" = $${index + 1}`);
-        await adminQuery(
-          `update public.profiles set ${sets.join(", ")}, updated_at = now() where id = $${fields.length + 1}`,
-          [...fields.map(([, value]) => value), item.id]
-        );
+        try {
+          await adminQuery(
+            `update public.profiles set ${sets.join(", ")}, updated_at = now() where id = $${fields.length + 1}`,
+            [...fields.map(([, value]) => value), item.id]
+          );
+          rememberMatricule(ids, item.id, fields);
+        } catch (error) {
+          if (!uniqueViolation(error, "matricule")) throw error;
+          const rest = fields.filter(([key]) => key !== "matricule");
+          if (!rest.length) continue;
+          const restSets = rest.map(([key], index) => `"${key}" = $${index + 1}`);
+          await adminQuery(
+            `update public.profiles set ${restSets.join(", ")}, updated_at = now() where id = $${rest.length + 1}`,
+            [...rest.map(([, value]) => value), item.id]
+          );
+        }
       }
     }
   }

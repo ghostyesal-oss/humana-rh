@@ -148,6 +148,15 @@ export function personNameKey(value) {
   return foldText(value).split(/[^a-z0-9]+/).filter((token) => token.length > 1).sort().join("|");
 }
 
+function matriculeKey(value) {
+  return String(value || "").replace(/\s+/g, "").toLowerCase();
+}
+
+function hasRealEmail(row) {
+  const email = String(row?.email || "").trim().toLowerCase();
+  return Boolean(email) && !email.endsWith("@import.humana.local");
+}
+
 export function identityChange(existing, incoming) {
   const changed = {};
   if (!existing) {
@@ -192,7 +201,7 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
       return email && !email.endsWith("@import.humana.local");
     });
     if (accounts.length === 1) return accounts[0];
-    const byNumber = byMatricule.get(String(incoming.matricule || "").toLowerCase());
+    const byNumber = byMatricule.get(matriculeKey(incoming.matricule));
     if (byNumber) return byNumber;
     return owners.length === 1 ? owners[0] : null;
   };
@@ -208,11 +217,50 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
       planned.push({ action: "skip", reason: "sortie", matricule: incoming.matricule });
       return;
     }
-    const changed = identityChange(current, incoming);
-    if (!current) {
+    let target = current;
+    const key = matriculeKey(incoming.matricule);
+    if (!target) {
+      const owner = byMatricule.get(key);
+      if (owner && !String(owner.id).startsWith("new:")) target = owner;
+      else if (owner) {
+        summary.skip += 1;
+        planned.push({ action: "skip", reason: "doublon", matricule: incoming.matricule });
+        return;
+      }
+    }
+    const changed = identityChange(target, incoming);
+    if (target && changed.matricule) {
+      const owner = byMatricule.get(key);
+      if (owner && owner.id !== target.id) {
+        if (!hasRealEmail(owner)) {
+          if (String(owner.id).startsWith("new:")) {
+            const prior = planned.find((item) => item.action === "insert" && item.row?.id === owner.id);
+            if (prior) {
+              prior.action = "skip";
+              prior.reason = "doublon";
+              summary.insert -= 1;
+              summary.skip += 1;
+            }
+          } else {
+            planned.push({
+              action: "update",
+              id: owner.id,
+              matricule: incoming.matricule,
+              changed: { matricule: null }
+            });
+            summary.update += 1;
+          }
+          owner.matricule = "";
+          if (byMatricule.get(key)?.id === owner.id) byMatricule.delete(key);
+        } else {
+          delete changed.matricule;
+        }
+      }
+    }
+    if (!target) {
       summary.insert += 1;
       const created = {
-        id: `new:${incoming.matricule.toLowerCase()}`,
+        id: `new:${key}`,
         matricule: incoming.matricule,
         full_name: incoming.full_name || incoming.matricule,
         email: incoming.email,
@@ -222,18 +270,19 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
         manager_id: null,
         role: "employee"
       };
-      byMatricule.set(incoming.matricule.toLowerCase(), created);
+      byMatricule.set(key, created);
       planned.push({ action: "insert", matricule: incoming.matricule, changed, row: created, managerMatricule: incoming.managerMatricule });
       return;
     }
     if (!Object.keys(changed).length) {
       summary.skip += 1;
-      planned.push({ action: "skip", reason: "inchangé", id: current.id, matricule: incoming.matricule, managerMatricule: incoming.managerMatricule });
+      planned.push({ action: "skip", reason: "inchangé", id: target.id, matricule: incoming.matricule, managerMatricule: incoming.managerMatricule });
       return;
     }
     summary.update += 1;
-    Object.assign(current, changed);
-    planned.push({ action: "update", id: current.id, matricule: incoming.matricule, changed, managerMatricule: incoming.managerMatricule });
+    Object.assign(target, changed);
+    if (changed.matricule) byMatricule.set(key, target);
+    planned.push({ action: "update", id: target.id, matricule: incoming.matricule, changed, managerMatricule: incoming.managerMatricule });
   });
   planned.forEach((item) => {
     if (!item.managerMatricule || item.reason === "sortie" || item.reason === "sans matricule") return;
