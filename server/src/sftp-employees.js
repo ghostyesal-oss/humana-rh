@@ -34,25 +34,25 @@ export function dateKey(value) {
 }
 
 function headerKey(raw, seen) {
-  const text = foldText(raw).replace(/[_]+/g, " ").replace(/\s+/g, " ");
-  if (!text || text === "changes") return "";
-  if (text === "manager hr id" || text === "manager person id") return "managerCoreId";
-  if (text === "hr id" || text === "person id") return "coreId";
-  if (text === "external id") {
+  const text = foldText(raw).replace(/[_]+/g, " ").replace(/\s+/g, " ").replace(/\.+$/g, "");
+  if (!text || text === "changes" || text === "cambios" || text === "tipo de registro" || text === "fecha de corte") return "";
+  if (text === "manager hr id" || text === "manager person id" || text === "id persona manager") return "managerCoreId";
+  if (text === "hr id" || text === "person id" || text === "id persona") return "coreId";
+  if (text === "external id" || text === "id externo") {
     if (seen.external) return "managerMatricule";
     seen.external = true;
     return "matricule";
   }
-  if (text === "manager external id") return "managerMatricule";
-  if (text === "last name") return "lastName";
-  if (text === "first name") return "firstName";
-  if (text === "full name") return "fullName";
-  if (text === "e-mail address" || text === "email" || text === "email address") return "email";
-  if (text === "job name") return "jobTitle";
-  if (text === "department") return "department";
-  if (text === "period init date") return "hiredAt";
-  if (text === "period end date") return "leftAt";
-  if (text === "status") return "status";
+  if (text === "manager external id" || text === "id externo manager") return "managerMatricule";
+  if (text === "last name" || text === "primer apellido" || text === "apellido" || text === "apellidos") return "lastName";
+  if (text === "first name" || text === "nombre") return "firstName";
+  if (text === "full name" || text === "nombre completo") return "fullName";
+  if (text === "e-mail address" || text === "email" || text === "email address" || text === "correo electronico" || text.startsWith("correo elect")) return "email";
+  if (text === "job name" || text === "nombre de puesto") return "jobTitle";
+  if (text === "department" || text === "departamento") return "department";
+  if (text === "period init date" || text === "inicio") return "hiredAt";
+  if (text === "period end date" || text === "fin") return "leftAt";
+  if (text === "status" || text === "estado") return "status";
   if (text === "incident id") return "incidentId";
   if (text === "incident name") return "incidentName";
   if (text === "start date") return "startDate";
@@ -92,7 +92,7 @@ function usableEmail(value) {
 
 function rowIsLeft(row, today) {
   const status = foldText(row.status);
-  if (["inactive", "inactif", "terminated", "sorti"].some((word) => status.split(" ").includes(word))) return true;
+  if (["inactive", "inactif", "inactivo", "terminated", "sorti"].some((word) => status.split(" ").includes(word))) return true;
   const left = parseHrDate(row.leftAt);
   return Boolean(left && left < today);
 }

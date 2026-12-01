@@ -112,6 +112,26 @@ test("un e-mail vide est ignoré, la personne est quand même ajoutée", () => {
   assert.equal(planned[1].action, "skip");
 });
 
+test("l'en-tête espagnol lit les mêmes colonnes que l'anglais", () => {
+  const grid = [[
+    "Tipo de registro", "Identificador", "Fecha de corte", "Cambios", "ID Persona", "ID Externo",
+    "Primer apellido", "Nombre", "Correo elect.", "Nombre de puesto", "Department", "Inicio", "Fin", "Status",
+    "Nombre sexo", "Division", "Sub Division", "Familia de puesto", "Perfil de puesto"
+  ], [
+    "New", "999", "01/12/2026", "", "20252", "",
+    "AIT OUAHAMMI", "WALID", "", "Data Analyst", "Finance", "12/05/2026", "01/01/4000", "Active",
+    "Male", "SHARED", "REPRISE", "Functional Services", "Finance"
+  ]];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-01"), [], "2026-12-01");
+  assert.equal(summary.insert, 1);
+  assert.equal(planned[0].row.matricule, "20252");
+  assert.equal(planned[0].row.full_name, "WALID AIT OUAHAMMI");
+  assert.equal(planned[0].row.job_title, "Data Analyst");
+  assert.equal(planned[0].row.department, "Finance");
+  assert.equal(planned[0].row.hired_at, "2026-05-12");
+  assert.equal(planned[0].row.left, false);
+});
+
 test("une ligne sans External ID est ajoutée avec le Person ID", () => {
   const grid = [[
     "Changes", "Person ID", "External ID", "Last Name", "First Name", "Job Name"
