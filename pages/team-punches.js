@@ -20,7 +20,6 @@
     const scopedProfiles = H.teamPunchFilters.userId
       ? profiles.filter((profile) => profile.id === H.teamPunchFilters.userId)
       : profiles;
-    const summary = H.summarizeTeamPunchesByUser(H.appData.teamPunches, scopedProfiles, range.start, range.end);
     const dailyRows = H.summarizeTeamPunchesByDay(H.appData.teamPunches, range.start, range.end);
     const showLocationHint = dailyRows.some((row) => row.hasStarted)
       && !dailyRows.some((row) => H.resolveDailyRowWorkLocation(row));
@@ -69,16 +68,7 @@
         </form>
       </details>
       ${H.renderPendingDelayInbox(dailyRows)}
-      <section class="team-punches-summary page-spacer">
-        ${summary.length
-          ? summary.map((item, index) => `
-            <article class="hours-card team-punch-summary-card">
-              <span>${H.escapeHtml(item.profile.full_name || "Collaborateur")}</span>
-              <strong>${H.formatDuration(item.workedMs)}</strong>
-              <small>${item.punchCount} pointage${item.punchCount > 1 ? "s" : ""}</small>
-            </article>`).join("")
-          : `<article class="card"><p class="empty-state">Aucun collaborateur dans votre périmètre.</p></article>`}
-      </section>
+      ${H.renderTeamPunchRoster(scopedProfiles, range)}
       ${H.renderTeamPunchDetailCard(dailyRows, { showLocationHint })}`;
   }
 

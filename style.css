@@ -1651,6 +1651,12 @@ button.brand:focus-visible {
 
 .primary:hover::after { transform: translateX(120%); }
 .primary:hover { background: var(--lime-hover); }
+.primary:disabled,
+.primary:disabled:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: var(--lime);
+}
 
 .outline-button {
   display: inline-flex;

@@ -1881,7 +1881,7 @@ function countPendingDelays() {
     ? teamPunchFilters
     : getDefaultTeamPunchRange();
   const dailyRows = summarizeTeamPunchesByDay(appData.teamPunches || [], range.start, range.end);
-  return pendingDelayItems(dailyRows).length;
+  return collectDelayInboxItems(dailyRows, range).length;
 }
 
 function formatDelayCell(userId, dayKey, delayMin, canManage) {
@@ -1937,8 +1937,63 @@ async function upsertDelayReview({ userId, dayKey, delayMin, status }) {
   appData.delayReviews = rows;
 }
 
+function arrivalCorrectionForDay(userId, dayKey) {
+  return getPunchCorrections()
+    .filter((item) => gtaItemUserId(item) === userId && String(gtaItemDate(item)).slice(0, 10) === dayKey)
+    .filter((item) => (item.punch_kind || item.punchKind) === "in")
+    .sort((left, right) => String(gtaItemCreated(right)).localeCompare(String(gtaItemCreated(left))))[0] || null;
+}
+
+function correctionStillPending(item) {
+  return String(item?.status || "").toLowerCase().includes("valider");
+}
+
+function collectDelayInboxItems(dailyRows, range) {
+  const items = pendingDelayItems(dailyRows).map((item) => ({
+    ...item,
+    request: arrivalCorrectionForDay(item.row.userId, item.row.dayKey)
+  }));
+  const seen = new Set(items.map((item) => `${item.row.userId}|${item.row.dayKey}`));
+  getPunchCorrections().forEach((request) => {
+    if ((request.punch_kind || request.punchKind) !== "in" || !correctionStillPending(request)) return;
+    const userId = gtaItemUserId(request);
+    const dayKey = String(gtaItemDate(request)).slice(0, 10);
+    if (!userId || !dayKey) return;
+    if (range?.start && range?.end && (dayKey < range.start || dayKey > range.end)) return;
+    if (!canRectifyCollaboratorPunches(userId) || delayReviewRecord(userId, dayKey)) return;
+    const key = `${userId}|${dayKey}`;
+    if (seen.has(key)) {
+      const existing = items.find((item) => `${item.row.userId}|${item.row.dayKey}` === key);
+      if (existing && !existing.request) existing.request = request;
+      return;
+    }
+    seen.add(key);
+    const profile = profileById(userId) || { id: userId, full_name: "Collaborateur" };
+    const dayRow = (dailyRows || []).find((row) => row.userId === userId && row.dayKey === dayKey);
+    const row = dayRow || { userId, name: profile.full_name, dayKey, startTime: null, punches: [] };
+    items.push({ row, profile, stats: analyzeWorkedDay(row, profile), request });
+  });
+  return items;
+}
+
+async function closeArrivalCorrection(userId, dayKey, status) {
+  const request = arrivalCorrectionForDay(userId, dayKey);
+  if (!request?.id || !correctionStillPending(request)) return;
+  if (usesDatabase()) {
+    await updateWithOptionalFields("punch_corrections", { status }, "id", request.id, []);
+  }
+  const next = getPunchCorrections().map((item) => (
+    String(item.id) === String(request.id) ? { ...item, status } : item
+  ));
+  if (usesDatabase()) appData.punchCorrections = next;
+  else saveGtaStore("punchCorrections", next);
+}
+
 function renderPendingDelayInbox(dailyRows) {
-  const pending = pendingDelayItems(dailyRows);
+  const range = teamPunchFilters.start && teamPunchFilters.end
+    ? teamPunchFilters
+    : getDefaultTeamPunchRange();
+  const pending = collectDelayInboxItems(dailyRows, range);
   const page = paginateList("delay-inbox", pending);
   return `
     <article class="card table-card page-spacer">
@@ -1946,15 +2001,17 @@ function renderPendingDelayInbox(dailyRows) {
         <h3>Retards à valider</h3>
         <span class="hierarchy-result-count">${pending.length} retard${pending.length > 1 ? "s" : ""}</span>
       </div>
-      <p class="hierarchy-meta">Validez le retard, rectifiez l'heure d'arrivée, ou ne faites rien : sans action, le retard reste compté dans EDS.</p>
+      <p class="hierarchy-meta">Une demande de rectification de l'entrée est un retard à rectifier. Validez-le s'il est réel, ou rectifiez l'heure d'arrivée.</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Collaborateur</th>
-              <th>Date</th>
-              <th>Arrivée</th>
-              <th>Heure max</th>
+              <th>Date de demande</th>
+              <th>Date à corriger</th>
+              <th>Heure d'arrivée prévue</th>
+              <th>Heure d'arrivée effective</th>
+              <th>Motif</th>
               <th>Retard</th>
               <th>Statut</th>
               <th></th>
@@ -1962,20 +2019,28 @@ function renderPendingDelayInbox(dailyRows) {
           </thead>
           <tbody>
             ${page.items.length
-              ? page.items.map(({ row, stats }) => `
+              ? page.items.map(({ row, stats }) => {
+                const request = arrivalCorrectionForDay(row.userId, row.dayKey);
+                const created = gtaItemCreated(request) || row.startTime || "";
+                const motif = request?.reason || "";
+                const planned = stats.shift?.start || "";
+                return `
                 <tr>
                   <td><strong>${escapeHtml(row.name)}</strong></td>
+                  <td>${created ? formatDate(created) : "—"}</td>
                   <td>${formatDate(row.dayKey)}</td>
+                  <td>${escapeHtml(planned || "—")}</td>
                   <td>${row.startTime ? formatTime(row.startTime) : "—"}</td>
-                  <td>${escapeHtml(String(stats.shift?.lateAfter || "").replace(":", "h") || "—")}</td>
+                  <td>${escapeHtml(motif || "—")}</td>
                   <td><strong>${stats.delayMin} min</strong></td>
-                  <td>${badge("A valider")}</td>
+                  <td>${badge(request?.status || "A valider")}</td>
                   <td class="delay-review-actions">
                     <button type="button" class="primary" data-delay-confirm data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}" data-delay-min="${stats.delayMin}">Valider</button>
                     <button type="button" class="outline-button punch-rectify-btn" data-punch-rectify data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}">Rectifier</button>
                   </td>
-                </tr>`).join("")
-              : `<tr><td colspan="7" class="empty-cell">Aucun retard à valider sur cette période.</td></tr>`}
+                </tr>`;
+              }).join("")
+              : `<tr><td colspan="9" class="empty-cell">Aucun retard à valider sur cette période.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -2153,6 +2218,7 @@ async function rectifyCollaboratorPunchDay({ userId, dayKey, times, reason }) {
       reason: motif
     });
   }
+  await closeArrivalCorrection(userId, dayKey, "Approuve");
   const refreshed = await loadPunchesForUserDay(userId, dayKey);
   const punches = refreshed.map((row) => ({
     type: row.punch_type || row.type,
@@ -2300,6 +2366,78 @@ function computeWorkedMsInRange(punches, startStr, endStr) {
   }
 
   return total;
+}
+
+function splitCollaboratorName(fullName) {
+  const parts = String(fullName || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return { prenom: "—", nom: "—" };
+  if (parts.length === 1) return { prenom: parts[0], nom: "—" };
+  return { prenom: parts[0], nom: parts.slice(1).join(" ") };
+}
+
+function collaboratorIsLogged(userId) {
+  const today = companyDateKey();
+  const punches = (appData.teamPunches || [])
+    .filter((row) => row.user_id === userId && companyDateKey(row.punched_at || row.time) === today)
+    .map((row) => ({ type: row.punch_type || row.type, time: row.punched_at || row.time }))
+    .sort((a, b) => new Date(a.time) - new Date(b.time));
+  const last = [...punches].reverse().find((punch) => punch.type && punch.type !== "status_change");
+  return Boolean(last && last.type !== "out");
+}
+
+function rectificationCountForUser(userId, start, end) {
+  return getPunchCorrections().filter((item) => {
+    const id = item.userId || item.user_id;
+    if (id !== userId) return false;
+    const day = String(item.date || item.punch_date || "").slice(0, 10);
+    if (start && end && day) return day >= start && day <= end;
+    return true;
+  }).length;
+}
+
+function renderTeamPunchRoster(profiles, range) {
+  const rows = profiles || [];
+  if (!rows.length) {
+    return `<article class="card"><p class="empty-state">Aucun collaborateur dans votre périmètre.</p></article>`;
+  }
+  const page = paginateList("team-roster", rows);
+  return `
+    <article class="card table-card page-spacer">
+      <div class="toolbar"><h3>Collaborateurs</h3></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Matricule</th>
+              <th>Manager</th>
+              <th>Nom</th>
+              <th>Prénom</th>
+              <th>BU</th>
+              <th>Logué</th>
+              <th>Demandes de rectification</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${page.items.map((profile) => {
+              const name = splitCollaboratorName(profile.full_name);
+              const logged = collaboratorIsLogged(profile.id);
+              const count = rectificationCountForUser(profile.id, range?.start, range?.end);
+              const manager = getManagerNameForProfile(profile.id) || "—";
+              return `<tr>
+                <td>${escapeHtml(getProfileMatricule(profile.id) || "—")}</td>
+                <td>${escapeHtml(manager)}</td>
+                <td>${escapeHtml(name.nom)}</td>
+                <td>${escapeHtml(name.prenom)}</td>
+                <td>${escapeHtml(profile.department || "—")}</td>
+                <td>${logged ? badge("Oui") : badge("Non")}</td>
+                <td>${count}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+      ${renderTablePager(page)}
+    </article>`;
 }
 
 function summarizeTeamPunchesByUser(punches, profiles, startStr, endStr) {
@@ -2504,6 +2642,8 @@ async function loadTeamPunches(filters) {
       return [];
     }
   }
+
+  if (!usesDatabase() || !supabaseClient) return appData.teamPunches || [];
 
   const baseRange = {
     start: resolved.start || getDefaultTeamPunchRange().start,
@@ -5668,17 +5808,10 @@ function visibleAbsenceCodes() {
 }
 
 function leaveTypeOptionsHtml() {
-  const grouped = new Map();
-  visibleAbsenceCodes().forEach((item) => {
-    if (!grouped.has(item.group)) grouped.set(item.group, []);
-    grouped.get(item.group).push(item);
-  });
-  return ["cp", "recup", "family", "event", "unpaid", "work", "time", "admin"]
-    .filter((group) => grouped.has(group))
-    .map((group) => `
-      <optgroup label="${ABSENCE_GROUP_LABELS[group]}">
-        ${grouped.get(group).map((item) => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.label)}</option>`).join("")}
-      </optgroup>`).join("");
+  return visibleAbsenceCodes()
+    .filter((item) => item.code === "RETARD" || item.code === "DEPART")
+    .map((item) => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.label)}</option>`)
+    .join("");
 }
 
 function addWorkingDaysKey(start, count, profile = appData.profile) {
@@ -6613,6 +6746,25 @@ function dayGreeting() {
 
 /* homePage() moved to pages/home.js */
 
+function punchClockOnDay(dayKey, kind) {
+  const rows = getPunches().filter((punch) => companyDateKey(punch.time) === dayKey);
+  const punch = pickPunchOfKind(rows, kind);
+  return punch ? formatTime(punch.time) : "";
+}
+
+function punchCorrectionContextText(dayKey, kind, requested) {
+  const shift = getActiveShift(appData.profile, dayKey || toDateKey(new Date()));
+  const asked = String(requested || "").trim();
+  const shown = (value) => value || "—";
+  if (kind === "in") {
+    return `Heure prévue : ${shown(shift.start)}. Heure de connexion : ${shown(punchClockOnDay(dayKey, "in"))}.`;
+  }
+  if (kind === "out") {
+    return `Heure prévue : ${shown(shift.end)}. Heure de sortie : ${shown(punchClockOnDay(dayKey, "out"))}.`;
+  }
+  return `Heure de départ : ${shown(punchClockOnDay(dayKey, "break_start"))}. Heure de reprise : ${shown(punchClockOnDay(dayKey, "break_end"))}. Heure demandée : ${shown(asked)}.`;
+}
+
 function renderGtaClockTools() {
   const used = correctionsThisMonth().length;
   const remaining = Math.max(0, PUNCH_CORRECTION_QUOTA - used);
@@ -6636,24 +6788,25 @@ function renderGtaClockTools() {
         <p class="hierarchy-meta">Quota : ${remaining}/${PUNCH_CORRECTION_QUOTA} demandes ce mois. Après validation du manager, l'heure d'entrée, de pause ou de sortie est réellement mise à jour (le retard EDS est recalculé).</p>
         <form id="punch-correction-form" class="feature-form">
           <label>Date <input type="date" name="date" value="${today}" required></label>
-          <label>Point a rectifier
+          <label>slot à rectifier
             <select name="punch_kind" required>
               ${PUNCH_KIND_OPTIONS.map((item) => `<option value="${item.value}">${item.label}</option>`).join("")}
             </select>
           </label>
+          <p id="punch-correction-context" class="hierarchy-meta"></p>
           <label>Heure demandée <input type="time" name="time" required></label>
-          <label>Motif <textarea name="reason" rows="2" required placeholder="Oubli de badge, pause non pointée..."></textarea></label>
+          <label>Motif <textarea name="reason" rows="2" required placeholder="commentaire..."></textarea></label>
           <button type="submit" class="primary" ${remaining ? "" : "disabled"}>Signaler l'anomalie</button>
         </form>
       </article>
       <article class="card form-card">
         ${cardHeading("Heures supplémentaires")}
-        <p class="hierarchy-meta">Sans validation préalable, les heures supplémentaires ne sont pas payées.</p>
+        <p class="hierarchy-meta">La validation des heures supplémentaires est suspendue. Personne ne peut déposer ni valider une demande pour le moment.</p>
         <form id="overtime-form" class="feature-form">
-          <label>Date <input type="date" name="date" value="${today}" required></label>
-          <label>Heures <input type="number" name="hours" min="0.5" step="0.5" value="1" required></label>
-          <label>Motif <textarea name="reason" rows="2" required></textarea></label>
-          <button type="submit" class="primary">Demander validation</button>
+          <label>Date <input type="date" name="date" value="${today}" disabled></label>
+          <label>Heures <input type="number" name="hours" min="0.5" step="0.5" value="1" disabled></label>
+          <label>Motif <textarea name="reason" rows="2" disabled></textarea></label>
+          <button type="submit" class="primary" disabled>Demander validation</button>
         </form>
       </article>
       <!-- Feuille de temps retirée — statut déplacé dans la topbar -->
@@ -6672,7 +6825,7 @@ function renderGtaStatusRows(items, emptyLabel, extraCell) {
       <td>${formatDate(gtaItemDate(item))}</td>
       <td>${escapeHtml(extraCell(item))}</td>
       <td>${badge(item.status)}</td>
-      <td>${canManageGtaItem(item) && String(item.status || "").toLowerCase().includes("valider")
+      <td>${item._kind !== "overtime" && canManageGtaItem(item) && String(item.status || "").toLowerCase().includes("valider")
         ? `<button type="button" class="primary gta-approve" data-gta-kind="${item._kind}" data-gta-id="${item.id}">Valider</button>
            <button type="button" class="outline-button gta-reject" data-gta-kind="${item._kind}" data-gta-id="${item.id}">Refuser</button>`
         : ""}</td>
@@ -12967,6 +13120,7 @@ async function withAction(handler) {
     renderApp();
     await withTimeout(handler(), 15000, "Action");
     if (usesDatabase()) await loadPageData(currentPage, { force: true });
+    appData.error = "";
   } catch (error) {
     appData.error = formatAppError(error);
   } finally {
@@ -13169,6 +13323,21 @@ function bindPageEvents() {
     saveGtaStore(key, rows);
   };
 
+  const syncPunchCorrectionContext = () => {
+    const form = document.querySelector("#punch-correction-form");
+    const target = document.querySelector("#punch-correction-context");
+    if (!form || !target) return;
+    const data = new FormData(form);
+    target.textContent = punchCorrectionContextText(
+      String(data.get("date") || ""),
+      String(data.get("punch_kind") || "in"),
+      String(data.get("time") || "")
+    );
+  };
+  document.querySelector("#punch-correction-form")?.addEventListener("change", syncPunchCorrectionContext);
+  document.querySelector("#punch-correction-form [name='time']")?.addEventListener("input", syncPunchCorrectionContext);
+  syncPunchCorrectionContext();
+
   document.querySelector("#punch-correction-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     if (correctionsThisMonth().length >= PUNCH_CORRECTION_QUOTA) {
@@ -13200,21 +13369,6 @@ function bindPageEvents() {
 
   document.querySelector("#overtime-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    withAction(async () => {
-      const payload = { date: data.get("date"), hours: Number(data.get("hours")), reason: data.get("reason"), status: "A valider" };
-      if (usesDatabase()) {
-        const { error } = await supabaseClient.from("overtime_requests").insert({
-          user_id: session.user.id,
-          work_date: payload.date,
-          hours: payload.hours,
-          reason: payload.reason,
-          status: payload.status
-        });
-        if (error) throw error;
-      } else saveLocalGta("overtimeRequests", payload);
-      currentPage = "pointeuse";
-    });
   });
 
   document.querySelector("#activity-form")?.addEventListener("submit", (event) => {
@@ -13239,7 +13393,7 @@ function bindPageEvents() {
 
   const settleGtaItem = (kind, itemId, refuse) => {
     const meta = GTA_KINDS[kind];
-    if (!meta) return;
+    if (!meta || kind === "overtime") return;
     withAction(async () => {
       const status = refuse ? "Refuse" : "Approuve";
       const reviewer = {
@@ -13455,6 +13609,7 @@ function bindPageEvents() {
       resetTablePage("team-punches");
       resetTablePage("team-status");
       resetTablePage("delay-inbox");
+      resetTablePage("team-roster");
       withAction(() => loadTeamPunches());
     });
   }
@@ -13654,6 +13809,7 @@ function bindPageEvents() {
       const delayMin = Number(button.dataset.delayMin) || 0;
       withAction(async () => {
         await upsertDelayReview({ userId, dayKey, delayMin, status: "Confirme" });
+        await closeArrivalCorrection(userId, dayKey, "Refuse");
         if (usesDatabase()) {
           dataStamp.gta = 0;
           dataStamp.teamPunches = 0;
@@ -14962,6 +15118,7 @@ window.humanaStartDemo = function () {
     resetTablePage,
     renderApp,
     renderTeamPunchDetailCard,
+    renderTeamPunchRoster,
     renderUnjustifiedAbsenceInbox,
     renderUserAccountSection,
     SHOW_DEFERRED_ADMIN_CARDS,
