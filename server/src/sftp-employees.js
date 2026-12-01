@@ -134,6 +134,10 @@ function sameText(left, right) {
   return foldText(left) === foldText(right);
 }
 
+export function personNameKey(value) {
+  return foldText(value).split(/[^a-z0-9]+/).filter((token) => token.length > 1).sort().join("|");
+}
+
 export function identityChange(existing, incoming) {
   const changed = {};
   if (!existing) {
@@ -145,27 +149,50 @@ export function identityChange(existing, incoming) {
   WATCHED.forEach((field) => {
     const next = incoming[field] || "";
     if (!next) return;
+    if (field === "email" && existing.email && !sameText(existing.email, next)) return;
     const previous = field === "hired_at" ? dateKey(existing.hired_at) : existing[field];
     if (!sameText(previous, next)) changed[field] = field === "hired_at" ? next : incoming[field];
   });
+  if (incoming.matricule && !sameText(existing.matricule, incoming.matricule)) changed.matricule = incoming.matricule;
   return changed;
 }
 
 export function planEmployeeSync(incomingRows, existingRows, today = new Date().toISOString().slice(0, 10)) {
   const byMatricule = new Map();
+  const byEmail = new Map();
+  const byName = new Map();
   (existingRows || []).forEach((row) => {
     const key = String(row.matricule || "").replace(/\s+/g, "").toLowerCase();
-    if (key) byMatricule.set(key, row);
+    if (key && !byMatricule.has(key)) byMatricule.set(key, row);
+    const email = String(row.email || "").trim().toLowerCase();
+    if (email && !email.endsWith("@import.humana.local") && !byEmail.has(email)) byEmail.set(email, row);
+    const name = personNameKey(row.full_name);
+    if (!name) return;
+    const owners = byName.get(name) || [];
+    owners.push(row);
+    byName.set(name, owners);
   });
   const planned = [];
   const summary = { read: incomingRows.length, insert: 0, update: 0, skip: 0, left: 0 };
+  const findCurrent = (incoming) => {
+    if (incoming.email && byEmail.has(incoming.email)) return byEmail.get(incoming.email);
+    const owners = byName.get(personNameKey(incoming.full_name)) || [];
+    const accounts = owners.filter((row) => {
+      const email = String(row.email || "").trim().toLowerCase();
+      return email && !email.endsWith("@import.humana.local");
+    });
+    if (accounts.length === 1) return accounts[0];
+    const byNumber = byMatricule.get(String(incoming.matricule || "").toLowerCase());
+    if (byNumber) return byNumber;
+    return owners.length === 1 ? owners[0] : null;
+  };
   incomingRows.forEach((incoming) => {
     if (!incoming.matricule) {
       summary.skip += 1;
       planned.push({ action: "skip", reason: "sans matricule" });
       return;
     }
-    const current = byMatricule.get(incoming.matricule.toLowerCase()) || null;
+    const current = findCurrent(incoming);
     if (incoming.left) {
       summary.left += 1;
       planned.push({ action: "skip", reason: "sortie", matricule: incoming.matricule });

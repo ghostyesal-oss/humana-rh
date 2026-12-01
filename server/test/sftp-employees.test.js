@@ -112,6 +112,38 @@ test("un e-mail vide est ignoré, la personne est quand même ajoutée", () => {
   assert.equal(planned[1].action, "skip");
 });
 
+test("la ligne AIT OUAHAMMI WALID corrige le compte qui a déjà son e-mail", () => {
+  const grid = [[
+    "Changes", "Person ID", "External ID", "Last Name", "First Name", "E-mail Address", "Job Name", "Department"
+  ], [
+    "New", "20252", "20252", "AIT OUAHAMMI", "WALID", "", "Data Analyst", "Finance"
+  ]];
+  const existing = [{
+    id: "account",
+    email: "walid.aitouahammi@cegid.com",
+    full_name: "Walid Ait Ouahammi",
+    matricule: "999",
+    job_title: "Collaborateur",
+    department: "General",
+    hired_at: null,
+    manager_id: null
+  }, {
+    id: "stub",
+    email: null,
+    full_name: "WALID AIT OUAHAMMI",
+    matricule: "20252",
+    job_title: "Data Analyst",
+    department: "Finance",
+    hired_at: null,
+    manager_id: null
+  }];
+  const { planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-01"), existing, "2026-12-01");
+  const update = planned.find((item) => item.action === "update");
+  assert.equal(update.id, "account");
+  assert.equal(update.changed.matricule, "20252");
+  assert.equal(update.changed.full_name, "WALID AIT OUAHAMMI");
+});
+
 test("le fichier ABS relie 213 025_MA au matricule 213025 et lit les dates jour/mois", () => {
   const grid = [[
     "ID", "Cutoff Date", "HR ID", "External ID", "Incident ID", "Incident Name", "Incident No.",

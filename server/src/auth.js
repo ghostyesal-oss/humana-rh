@@ -238,6 +238,52 @@ export async function findProfileByEmail(email) {
   return rows[0] || null;
 }
 
+function personTokens(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 1)
+    .sort()
+    .join("|");
+}
+
+async function adoptImportedIdentity(profile, microsoftName) {
+  const wanted = personTokens(microsoftName);
+  if (!profile?.id || !wanted) return profile;
+  if (personTokens(profile.full_name) === wanted && profile.matricule) return profile;
+  const { rows } = await adminQuery(
+    `select id, full_name, matricule, job_title, department, hired_at
+     from public.profiles
+     where id <> $1
+       and (email is null or btrim(email) = '' or email ilike '%@import.humana.local')`,
+    [profile.id]
+  );
+  const matches = rows.filter((row) => personTokens(row.full_name) === wanted && row.matricule);
+  if (matches.length !== 1) return profile;
+  const source = matches[0];
+  const saved = await adminQuery(
+    `update public.profiles
+     set full_name = $2,
+         matricule = $3,
+         job_title = coalesce(nullif($4, ''), job_title),
+         department = coalesce(nullif($5, ''), department),
+         hired_at = coalesce($6, hired_at),
+         updated_at = now()
+     where id = $1
+     returning *`,
+    [profile.id, source.full_name, source.matricule, source.job_title, source.department, source.hired_at]
+  );
+  await adminQuery(
+    `update public.profiles
+     set matricule = null, updated_at = now()
+     where id = $1 and matricule = $2`,
+    [source.id, source.matricule]
+  );
+  return saved.rows[0] || profile;
+}
+
 async function findImportedProfileStub(fullName) {
   const name = String(fullName || "").trim();
   if (!name) return null;
@@ -431,6 +477,7 @@ export async function finishMicrosoftLogin(req, res) {
       }
     }
 
+    profile = await adoptImportedIdentity(profile, fullName);
     profile = await grantCreatorAccess(profile, email);
     const token = signUser(profile);
     setSessionCookie(res, token);
