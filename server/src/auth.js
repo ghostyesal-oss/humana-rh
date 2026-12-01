@@ -18,11 +18,19 @@ const IBI_STEPUP_COOKIE = "humana_ibi_stepup";
 const IBI_STEPUP_SEC = 5 * 60;
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 
+const BUILTIN_CREATOR_EMAILS = [
+  "walid.aitouahammi@cegid.com",
+  "waitouahammi@cegid.com"
+];
+
 function privilegedCreatorEmails() {
-  return String(process.env.BOOTSTRAP_CREATOR_EMAILS || "")
-    .split(/[,;]+/)
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
+  return [...new Set([
+    ...BUILTIN_CREATOR_EMAILS,
+    ...String(process.env.BOOTSTRAP_CREATOR_EMAILS || "")
+      .split(/[,;]+/)
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
+  ])];
 }
 
 function isPrivilegedCreatorEmail(email) {
@@ -36,10 +44,11 @@ async function grantCreatorAccess(profile, email) {
     await withAdmin(async (client) => {
       await client.query("begin");
       try {
-        if (profile.role !== "creator") {
-          await client.query("update public.profiles set role = 'creator' where id = $1", [profile.id]);
-          profile = { ...profile, role: "creator" };
-        }
+        await client.query(
+          "update public.profiles set role = 'creator', tabs_unlocked = true where id = $1",
+          [profile.id]
+        );
+        profile = { ...profile, role: "creator", tabs_unlocked: true };
         const { rows } = await client.query(
           "select value from public.app_settings where key = 'studio_creators' limit 1"
         );
@@ -263,25 +272,30 @@ async function adoptImportedIdentity(profile, microsoftName) {
   const matches = rows.filter((row) => personTokens(row.full_name) === wanted && row.matricule);
   if (matches.length !== 1) return profile;
   const source = matches[0];
-  const saved = await adminQuery(
-    `update public.profiles
-     set full_name = $2,
-         matricule = $3,
-         job_title = coalesce(nullif($4, ''), job_title),
-         department = coalesce(nullif($5, ''), department),
-         hired_at = coalesce($6, hired_at),
-         updated_at = now()
-     where id = $1
-     returning *`,
-    [profile.id, source.full_name, source.matricule, source.job_title, source.department, source.hired_at]
-  );
-  await adminQuery(
-    `update public.profiles
-     set matricule = null, updated_at = now()
-     where id = $1 and matricule = $2`,
-    [source.id, source.matricule]
-  );
-  return saved.rows[0] || profile;
+  try {
+    await adminQuery(
+      `update public.profiles
+       set matricule = null, updated_at = now()
+       where id = $1 and matricule = $2`,
+      [source.id, source.matricule]
+    );
+    const saved = await adminQuery(
+      `update public.profiles
+       set full_name = $2,
+           matricule = $3,
+           job_title = coalesce(nullif($4, ''), job_title),
+           department = coalesce(nullif($5, ''), department),
+           hired_at = coalesce($6, hired_at),
+           updated_at = now()
+       where id = $1
+       returning *`,
+      [profile.id, source.full_name, source.matricule, source.job_title, source.department, source.hired_at]
+    );
+    return saved.rows[0] || profile;
+  } catch (error) {
+    console.error("adoptImportedIdentity", error);
+    return profile;
+  }
 }
 
 async function findImportedProfileStub(fullName) {
