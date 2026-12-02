@@ -32,6 +32,28 @@ const COLUMN_SQL = Object.freeze({
   tabs_unlocked: '"tabs_unlocked"',
   avatar_url: '"avatar_url"',
   phone: '"phone"',
+  birth_date: '"birth_date"',
+  birth_country: '"birth_country"',
+  birth_region: '"birth_region"',
+  birth_town_id: '"birth_town_id"',
+  birth_place: '"birth_place"',
+  nationality: '"nationality"',
+  marital_status: '"marital_status"',
+  identification_no: '"identification_no"',
+  identification_expires_at: '"identification_expires_at"',
+  document_type: '"document_type"',
+  cin_number: '"cin_number"',
+  address: '"address"',
+  city: '"city"',
+  address_country: '"address_country"',
+  personal_email: '"personal_email"',
+  contract_type: '"contract_type"',
+  seniority_date: '"seniority_date"',
+  job_category: '"job_category"',
+  fixed_gross_salary: '"fixed_gross_salary"',
+  variable_gross_salary: '"variable_gross_salary"',
+  cnss_number: '"cnss_number"',
+  mutuelle_number: '"mutuelle_number"',
   created_at: '"created_at"',
   updated_at: '"updated_at"',
   user_id: '"user_id"',
@@ -166,6 +188,13 @@ const HR_REQUEST_TABLES = new Set([
 const STATUS_FIELDS = new Set(["status", "workflow_step"]);
 
 const EMPLOYEE_PROFILE_FIELDS = new Set(["id", "email", "full_name", "avatar_url", "phone"]);
+const HR_ONLY_PROFILE_FIELDS = [
+  "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place",
+  "nationality", "marital_status", "identification_no", "identification_expires_at",
+  "document_type", "cin_number", "address", "city", "address_country", "personal_email",
+  "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
+  "cnss_number", "mutuelle_number"
+];
 const PUBLIC_APP_SETTING_KEYS = ["nav_visibility", "company_timezone", "gta_shifts", "plateau_plan"];
 // ibi_operators stays off this list: only an admin reads the addresses. Others get a yes/no from ibi_access.
 const EDS_PAYROLL_SETTING_KEY = "eds_payroll";
@@ -979,6 +1008,14 @@ async function executeQuery(user, body) {
     const adminDirectory = isHr(user) && (table === "profiles" || table === "profiles_directory");
     const result = adminDirectory ? await adminQuery(text, params) : await dbQuery(text, params);
     const data = await embedProfiles(result.rows, parsed.embed);
+    if (table === "profiles" && !isHr(user)) {
+      data.forEach((row) => {
+        if (!row) return;
+        HR_ONLY_PROFILE_FIELDS.forEach((key) => {
+          delete row[key];
+        });
+      });
+    }
     await auditRead(user, table, data);
     if (body.maybeSingle || body.single) {
       if (body.single && !data[0]) {

@@ -1706,7 +1706,29 @@ const PROFILE_ADMIN_FIELDS = [
   "updated_at",
   "leave_balance_cp",
   "leave_balance_rtt",
-  "leave_balance_recup"
+  "leave_balance_recup",
+  "birth_date",
+  "birth_country",
+  "birth_region",
+  "birth_town_id",
+  "birth_place",
+  "nationality",
+  "marital_status",
+  "identification_no",
+  "identification_expires_at",
+  "document_type",
+  "cin_number",
+  "address",
+  "city",
+  "address_country",
+  "personal_email",
+  "contract_type",
+  "seniority_date",
+  "job_category",
+  "fixed_gross_salary",
+  "variable_gross_salary",
+  "cnss_number",
+  "mutuelle_number"
 ];
 const HR_DOCUMENT_OPTIONAL_FIELDS = ["visibility"];
 const GTA_KINDS = {
@@ -3611,6 +3633,46 @@ function getFilteredAdminProfiles() {
   return list;
 }
 
+function ageFromBirth(value) {
+  const key = String(value || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return "";
+  const [year, month, day] = key.split("-").map(Number);
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const beforeBirthday = today.getMonth() + 1 < month || (today.getMonth() + 1 === month && today.getDate() < day);
+  if (beforeBirthday) age -= 1;
+  return age >= 0 && age < 120 ? String(age) : "";
+}
+
+function coreDossierLines(profile) {
+  if (!profile) return [];
+  const birth = profile.birth_date ? formatDate(String(profile.birth_date).slice(0, 10)) : "";
+  const age = ageFromBirth(profile.birth_date);
+  const lines = [
+    ["Date de naissance", birth ? `${birth}${age ? ` · ${age} ans` : ""}` : ""],
+    ["Pays de naissance", profile.birth_country],
+    ["Région", profile.birth_region],
+    ["Lieu de naissance", [profile.birth_place, profile.birth_town_id].filter(Boolean).join(" · ")],
+    ["Nationalité", profile.nationality],
+    ["Situation familiale", profile.marital_status],
+    ["Type de document", profile.document_type],
+    ["N° d'identification", profile.identification_no],
+    ["Expiration du document", profile.identification_expires_at ? formatDate(String(profile.identification_expires_at).slice(0, 10)) : ""],
+    ["CIN", profile.cin_number],
+    ["Adresse", [profile.address, profile.city, profile.address_country].filter(Boolean).join(", ")],
+    ["Téléphone", profile.phone],
+    ["E-mail personnel", profile.personal_email],
+    ["Contrat", profile.contract_type],
+    ["Date d'ancienneté", profile.seniority_date ? formatDate(String(profile.seniority_date).slice(0, 10)) : ""],
+    ["Catégorie d'emploi", profile.job_category],
+    ["Salaire brut fixe", profile.fixed_gross_salary == null || profile.fixed_gross_salary === "" ? "" : formatMad(profile.fixed_gross_salary)],
+    ["Salaire brut variable", profile.variable_gross_salary == null || profile.variable_gross_salary === "" ? "" : formatMad(profile.variable_gross_salary)],
+    ["CNSS", profile.cnss_number],
+    ["Mutuelle", profile.mutuelle_number]
+  ];
+  return lines.filter(([, value]) => String(value || "").trim());
+}
+
 function departureLabel(profile) {
   const status = profile?.employment_status || "active";
   const date = profile?.left_at ? formatDate(String(profile.left_at).slice(0, 10)) : "";
@@ -3718,6 +3780,11 @@ function renderUserAccountSection() {
             </label>
           </div>
           <p class="hierarchy-meta">Par défaut : CS / CES → jours fériés français, R&amp;D → jours fériés marocains (modifiable ici).</p>
+          ${editingProfile && coreDossierLines(editingProfile).length ? `
+            <p class="hierarchy-meta">Dossier Core RH, repris du fichier employés. Une case vide du fichier ne l'efface pas.</p>
+            <ul class="hierarchy-meta">
+              ${coreDossierLines(editingProfile).map(([label, value]) => `<li><strong>${escapeHtml(label)}.</strong> ${escapeHtml(value)}</li>`).join("")}
+            </ul>` : ""}
           <div class="admin-form-actions">
             <button type="submit" class="primary">${editing ? "Enregistrer" : "Ajouter"}</button>
             ${editing ? `<button type="button" id="admin-cancel-edit" class="outline-button">Annuler</button>` : ""}
@@ -3734,7 +3801,7 @@ function renderUserAccountSection() {
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
         <h3>Récupération Core RH</h3>
-        <p class="hierarchy-meta">Trois fichiers : employés (EMP), managers (MNG), absences (VAL_ABS). Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée : départ prévu, ou déjà partie, pour le calcul du STC. Ce bouton sert à un essai ou à un rattrapage.</p>
+        <p class="hierarchy-meta">Trois fichiers : employés (EMP), managers (MNG), absences (VAL_ABS). Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Le fichier employés garde aussi l'état civil, le contrat, l'adresse, le téléphone et les salaires bruts. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
         <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
         <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
       </article>
@@ -11934,7 +12001,7 @@ async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
   let fields = PROFILE_ADMIN_FIELDS.slice();
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason"]) {
+  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");

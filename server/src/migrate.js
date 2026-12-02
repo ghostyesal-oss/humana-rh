@@ -116,7 +116,29 @@ export async function ensureEmployeeDirectory() {
       add column if not exists tabs_unlocked boolean not null default true,
       add column if not exists left_at date,
       add column if not exists left_reason text,
-      add column if not exists employment_status text not null default 'active'
+      add column if not exists employment_status text not null default 'active',
+      add column if not exists birth_date date,
+      add column if not exists birth_country text,
+      add column if not exists birth_region text,
+      add column if not exists birth_town_id text,
+      add column if not exists birth_place text,
+      add column if not exists nationality text,
+      add column if not exists marital_status text,
+      add column if not exists identification_no text,
+      add column if not exists identification_expires_at date,
+      add column if not exists document_type text,
+      add column if not exists cin_number text,
+      add column if not exists address text,
+      add column if not exists city text,
+      add column if not exists address_country text,
+      add column if not exists personal_email text,
+      add column if not exists contract_type text,
+      add column if not exists seniority_date date,
+      add column if not exists job_category text,
+      add column if not exists fixed_gross_salary numeric,
+      add column if not exists variable_gross_salary numeric,
+      add column if not exists cnss_number text,
+      add column if not exists mutuelle_number text
   `);
   await adminQuery("alter table public.profiles drop constraint if exists profiles_employment_status_check");
   await adminQuery(`

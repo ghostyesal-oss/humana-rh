@@ -309,6 +309,56 @@ test("une personne inactive est conservée avec sa date de sortie", () => {
   assert.equal(planned[1].row.left_at, "2027-03-15");
 });
 
+test("les nouvelles colonnes EMP sont conservées, l'âge n'est pas stocké", () => {
+  const grid = [[
+    "External ID", "First Name", "Last Name", "Date of Birth", "AGE", "Country Name",
+    "Region/State Name", "Town of Birth ID", "Place of Birth", "Nationality Name",
+    "Marital Status Name", "Identification No.", "Expiration Date", "Document Type",
+    "CIN_NUMBER", "Address", "Town/City Name", "Country Name", "Full Phone No.",
+    "PERSONAL_EMAIL", "Contract Type", "Seniority Date", "Job Category Name",
+    "Fixed Gross Salary", "Variable Gross Salary", "CNSS_NUMBER", "Numéro Mutuelle"
+  ], [
+    "300", "Lina", "Alaoui", "12/03/1992", "34", "Maroc",
+    "Casablanca-Settat", "123", "Casablanca", "Marocaine",
+    "Célibataire", "AB123", "01/01/2030", "CIN",
+    "BK123456", "12 rue des Fleurs", "Casablanca", "Espagne", "+212600000000",
+    "lina.perso@exemple.fr", "CDI", "01/06/2018", "Cadre",
+    "35 000,50", "1000", "123456789", "MUT-9"
+  ]];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-02"), [], "2026-12-02");
+  const row = planned[0].row;
+  assert.equal(summary.insert, 1);
+  assert.equal(row.birth_date, "1992-03-12");
+  assert.equal(row.birth_country, "Maroc");
+  assert.equal(row.address_country, "Espagne");
+  assert.equal(row.city, "Casablanca");
+  assert.equal(row.cin_number, "BK123456");
+  assert.equal(row.personal_email, "lina.perso@exemple.fr");
+  assert.equal(row.fixed_gross_salary, 35000.5);
+  assert.equal(row.variable_gross_salary, 1000);
+  assert.equal(row.phone, "+212600000000");
+  assert.equal(row.seniority_date, "2018-06-01");
+  assert.equal(row.cnss_number, "123456789");
+  assert.equal(row.mutuelle_number, "MUT-9");
+  assert.equal(row.contract_type, "CDI");
+  assert.equal(row.age, undefined);
+});
+
+test("une case salaire vide n'efface pas le brut déjà connu", () => {
+  const grid = [["External ID", "Full Name", "Fixed Gross Salary"], ["300", "Lina Alaoui", ""]];
+  const existing = [{
+    id: "p-300",
+    matricule: "300",
+    full_name: "Lina Alaoui",
+    email: "lina@exemple.fr",
+    fixed_gross_salary: 35000.5,
+    employment_status: "active"
+  }];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-02"), existing, "2026-12-02");
+  assert.equal(summary.update, 0);
+  assert.equal(planned[0].action, "skip");
+});
+
 test("un collaborateur déjà en poste passe démissionnaire si le fichier le dit", () => {
   const grid = [[
     "External ID", "Full Name", "Status", "Period End Date"

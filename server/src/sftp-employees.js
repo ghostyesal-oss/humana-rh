@@ -1,4 +1,13 @@
-const WATCHED = ["full_name", "email", "job_title", "department", "hired_at"];
+const WATCHED = [
+  "full_name", "email", "job_title", "department", "hired_at", "phone",
+  "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place",
+  "nationality", "marital_status", "identification_no", "identification_expires_at",
+  "document_type", "cin_number", "address", "city", "address_country", "personal_email",
+  "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
+  "cnss_number", "mutuelle_number"
+];
+const DATE_FIELDS = new Set(["hired_at", "birth_date", "seniority_date", "identification_expires_at"]);
+const MONEY_FIELDS = new Set(["fixed_gross_salary", "variable_gross_salary"]);
 
 export function foldText(value) {
   return String(value || "")
@@ -34,7 +43,7 @@ export function dateKey(value) {
 }
 
 function headerKey(raw, seen) {
-  const text = foldText(raw).replace(/[_]+/g, " ").replace(/\s+/g, " ").replace(/\.+$/g, "");
+  const text = foldText(raw).replace(/[_/]+/g, " ").replace(/\s+/g, " ").replace(/\.+$/g, "");
   if (!text || text === "changes" || text === "cambios" || text === "tipo de registro" || text === "fecha de corte") return "";
   if (text === "manager hr id" || text === "manager person id" || text === "id persona manager") return "managerCoreId";
   if (text === "hr id" || text === "person id" || text === "id persona") return "coreId";
@@ -54,6 +63,39 @@ function headerKey(raw, seen) {
   if (text === "period end date" || text === "fin") return "leftAt";
   if (text === "nombre motivo fin" || text === "end reason" || text === "termination reason") return "leftReason";
   if (text === "status" || text === "estado") return "status";
+  if (text === "date of birth" || text === "fecha de nacimiento" || text === "date de naissance") return "birthDate";
+  if (text === "age") return "";
+  if (text === "country name" || text === "nombre pais" || text === "pays") {
+    if (seen.country || seen.address) return "addressCountry";
+    seen.country = true;
+    return "birthCountry";
+  }
+  if (text === "region state name" || text === "region") return "birthRegion";
+  if (text === "town of birth id") return "birthTownId";
+  if (text === "place of birth" || text === "lugar de nacimiento" || text === "lieu de naissance") return "birthPlace";
+  if (text === "nationality name" || text === "nationalite" || text === "nacionalidad") return "nationality";
+  if (text === "marital status name" || text === "situation familiale" || text === "estado civil") return "maritalStatus";
+  if (text === "identification no" || text === "identification number") return "identificationNo";
+  if (text === "expiration date" || text === "date expiration") return "identificationExpires";
+  if (text === "document type" || text === "type de document") return "documentType";
+  if (text === "cin number" || text === "cin") return "cinNumber";
+  if (text === "address" || text === "adresse") {
+    seen.address = true;
+    return "address";
+  }
+  if (text === "town city name" || text === "ville") {
+    seen.address = true;
+    return "city";
+  }
+  if (text === "full phone no" || text === "telephone" || text === "phone") return "phone";
+  if (text === "personal email" || text === "email personnel") return "personalEmail";
+  if (text === "contract type" || text === "type de contrat") return "contractType";
+  if (text === "seniority date" || text === "date d anciennete" || text === "date d'anciennete" || text === "date anciennete") return "seniorityDate";
+  if (text === "job category name" || text === "categorie") return "jobCategory";
+  if (text === "fixed gross salary" || text === "salario bruto fijo" || text === "salaire brut fixe") return "fixedGross";
+  if (text === "variable gross salary" || text === "salario bruto variable" || text === "salaire brut variable") return "variableGross";
+  if (text === "cnss number" || text === "cnss") return "cnssNumber";
+  if (text === "numero mutuelle" || text === "mutuelle") return "mutuelleNumber";
   if (text === "incident id") return "incidentId";
   if (text === "incident name") return "incidentName";
   if (text === "start date") return "startDate";
@@ -66,13 +108,37 @@ function headerKey(raw, seen) {
 }
 
 export function mapCoreHeaders(cells) {
-  const seen = { external: false };
+  const seen = { external: false, country: false, address: false };
   return (cells || []).map((cell) => headerKey(cell, seen));
 }
 
 function blankCell(value) {
   const folded = foldText(value);
   return !folded || ["-", "—", "n/a", "na", "null", "none", "vide", "#n/a"].includes(folded);
+}
+
+export function parseCivilDate(value) {
+  const text = String(value || "").trim();
+  if (!text || text === "-" || text === "—") return "";
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
+    const year = Number(text.slice(0, 4));
+    if (year < 1900 || year > 2200) return "";
+    return text.slice(0, 10);
+  }
+  const slash = text.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$/);
+  if (!slash) return "";
+  const year = Number(slash[3]);
+  if (year < 1900 || year > 2200) return "";
+  return `${slash[3]}-${slash[2].padStart(2, "0")}-${slash[1].padStart(2, "0")}`;
+}
+
+function parseMoney(value) {
+  if (blankCell(value)) return "";
+  let text = String(value).trim().replace(/\s/g, "");
+  if (text.includes(",") && text.includes(".")) text = text.replace(/\./g, "").replace(",", ".");
+  else if (text.includes(",")) text = text.replace(",", ".");
+  const amount = Number(text);
+  return Number.isFinite(amount) ? amount : "";
 }
 
 function cleanId(value) {
@@ -124,6 +190,29 @@ export function employeeFromCells(cells, keys, today) {
     job_title: raw.jobTitle || "",
     department: raw.department || "",
     hired_at: parseHrDate(raw.hiredAt),
+    phone: String(raw.phone || "").trim(),
+    birth_date: parseCivilDate(raw.birthDate),
+    birth_country: raw.birthCountry || "",
+    birth_region: raw.birthRegion || "",
+    birth_town_id: raw.birthTownId || "",
+    birth_place: raw.birthPlace || "",
+    nationality: raw.nationality || "",
+    marital_status: raw.maritalStatus || "",
+    identification_no: raw.identificationNo || "",
+    identification_expires_at: parseCivilDate(raw.identificationExpires),
+    document_type: raw.documentType || "",
+    cin_number: raw.cinNumber || "",
+    address: raw.address || "",
+    city: raw.city || "",
+    address_country: raw.addressCountry || "",
+    personal_email: usableEmail(raw.personalEmail),
+    contract_type: raw.contractType || "",
+    seniority_date: parseCivilDate(raw.seniorityDate),
+    job_category: raw.jobCategory || "",
+    fixed_gross_salary: parseMoney(raw.fixedGross),
+    variable_gross_salary: parseMoney(raw.variableGross),
+    cnss_number: raw.cnssNumber || "",
+    mutuelle_number: raw.mutuelleNumber || "",
     left_at: departure.left_at,
     employment_status: departure.employment_status,
     left_reason: String(raw.leftReason || "").trim(),
@@ -156,6 +245,16 @@ function sameText(left, right) {
   return foldText(left) === foldText(right);
 }
 
+function sameStored(field, previous, next) {
+  if (MONEY_FIELDS.has(field)) {
+    const left = Number(previous);
+    const right = Number(next);
+    return Number.isFinite(left) && Number.isFinite(right) && left === right;
+  }
+  if (DATE_FIELDS.has(field)) return dateKey(previous) === String(next || "").slice(0, 10);
+  return sameText(previous, next);
+}
+
 export function personNameKey(value) {
   return foldText(value).split(/[^a-z0-9]+/).filter((token) => token.length > 1).sort().join("|");
 }
@@ -173,16 +272,17 @@ export function identityChange(existing, incoming) {
   const changed = {};
   if (!existing) {
     WATCHED.forEach((field) => {
-      if (incoming[field]) changed[field] = incoming[field];
+      const value = incoming[field];
+      if (value == null || value === "") return;
+      changed[field] = value;
     });
     return changed;
   }
   WATCHED.forEach((field) => {
-    const next = incoming[field] || "";
-    if (!next) return;
+    const next = incoming[field];
+    if (next == null || next === "") return;
     if (field === "email" && existing.email && !sameText(existing.email, next)) return;
-    const previous = field === "hired_at" ? dateKey(existing.hired_at) : existing[field];
-    if (!sameText(previous, next)) changed[field] = field === "hired_at" ? next : incoming[field];
+    if (!sameStored(field, existing[field], next)) changed[field] = next;
   });
   if (incoming.matricule && !sameText(existing.matricule, incoming.matricule)) changed.matricule = incoming.matricule;
   const previousLeft = dateKey(existing.left_at);
@@ -287,6 +387,29 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
         left_at: incoming.left_at || null,
         employment_status: incoming.employment_status || "active",
         left_reason: incoming.left_reason || "",
+        phone: incoming.phone || "",
+        birth_date: incoming.birth_date || "",
+        birth_country: incoming.birth_country || "",
+        birth_region: incoming.birth_region || "",
+        birth_town_id: incoming.birth_town_id || "",
+        birth_place: incoming.birth_place || "",
+        nationality: incoming.nationality || "",
+        marital_status: incoming.marital_status || "",
+        identification_no: incoming.identification_no || "",
+        identification_expires_at: incoming.identification_expires_at || "",
+        document_type: incoming.document_type || "",
+        cin_number: incoming.cin_number || "",
+        address: incoming.address || "",
+        city: incoming.city || "",
+        address_country: incoming.address_country || "",
+        personal_email: incoming.personal_email || "",
+        contract_type: incoming.contract_type || "",
+        seniority_date: incoming.seniority_date || "",
+        job_category: incoming.job_category || "",
+        fixed_gross_salary: incoming.fixed_gross_salary === "" ? null : incoming.fixed_gross_salary,
+        variable_gross_salary: incoming.variable_gross_salary === "" ? null : incoming.variable_gross_salary,
+        cnss_number: incoming.cnss_number || "",
+        mutuelle_number: incoming.mutuelle_number || "",
         manager_id: null,
         role: "employee"
       };

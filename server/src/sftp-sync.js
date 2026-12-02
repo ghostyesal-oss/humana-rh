@@ -339,13 +339,46 @@ async function findEmployeeFolder(client, startDir) {
   return { dir: startDir || "Export", listed: [], seenText };
 }
 
+const IMPORTED_PROFILE_FIELDS = [
+  "email", "full_name", "job_title", "department", "matricule", "hired_at",
+  "left_at", "employment_status", "left_reason", "phone", "birth_date", "birth_country",
+  "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status",
+  "identification_no", "identification_expires_at", "document_type", "cin_number",
+  "address", "city", "address_country", "personal_email", "contract_type", "seniority_date",
+  "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"
+];
+
 async function loadProfiles() {
   const { rows } = await adminQuery(
     `select id, email, full_name, job_title, department, matricule, hired_at, manager_id,
-            left_at, employment_status, left_reason
+            left_at, employment_status, left_reason, phone, birth_date, birth_country,
+            birth_region, birth_town_id, birth_place, nationality, marital_status,
+            identification_no, identification_expires_at, document_type, cin_number,
+            address, city, address_country, personal_email, contract_type, seniority_date,
+            job_category, fixed_gross_salary, variable_gross_salary, cnss_number, mutuelle_number
      from public.profiles`
   );
   return rows;
+}
+
+function importedValue(row, key, dropEmail) {
+  if (key === "email") return dropEmail ? null : (row.email || null);
+  if (key === "employment_status") return row.employment_status || "active";
+  const value = row[key];
+  return value == null || value === "" ? null : value;
+}
+
+async function insertImportedProfile(row, dropEmail = false) {
+  const values = IMPORTED_PROFILE_FIELDS.map((key) => importedValue(row, key, dropEmail));
+  const columns = IMPORTED_PROFILE_FIELDS.map((key) => `"${key}"`).join(", ");
+  const placeholders = IMPORTED_PROFILE_FIELDS.map((_, index) => `$${index + 1}`).join(", ");
+  return adminQuery(
+    `insert into public.profiles
+      (id, role, tabs_unlocked, ${columns})
+     values (gen_random_uuid(), 'employee', false, ${placeholders})
+     returning id`,
+    values
+  );
 }
 
 function uniqueViolation(error, field) {
@@ -384,23 +417,7 @@ async function applyPlan(plan, existing) {
       const row = item.row;
       let created;
       try {
-        created = await adminQuery(
-          `insert into public.profiles
-            (id, email, full_name, role, job_title, department, matricule, hired_at, left_at, employment_status, left_reason, tabs_unlocked)
-           values (gen_random_uuid(), $1, $2, 'employee', $3, $4, $5, $6, $7, $8, $9, false)
-           returning id`,
-          [
-            row.email || null,
-            row.full_name,
-            row.job_title || null,
-            row.department || null,
-            row.matricule,
-            row.hired_at || null,
-            row.left_at || null,
-            row.employment_status || "active",
-            row.left_reason || null
-          ]
-        );
+        created = await insertImportedProfile(row);
       } catch (error) {
         if (uniqueViolation(error, "matricule")) {
           const found = await adminQuery(
@@ -416,22 +433,7 @@ async function applyPlan(plan, existing) {
         }
         if (!uniqueViolation(error, "email")) throw error;
         try {
-          created = await adminQuery(
-            `insert into public.profiles
-              (id, email, full_name, role, job_title, department, matricule, hired_at, left_at, employment_status, left_reason, tabs_unlocked)
-             values (gen_random_uuid(), null, $1, 'employee', $2, $3, $4, $5, $6, $7, $8, false)
-             returning id`,
-            [
-              row.full_name,
-              row.job_title || null,
-              row.department || null,
-              row.matricule,
-              row.hired_at || null,
-              row.left_at || null,
-              row.employment_status || "active",
-              row.left_reason || null
-            ]
-          );
+          created = await insertImportedProfile(row, true);
         } catch (retryError) {
           if (!uniqueViolation(retryError, "matricule")) throw retryError;
           const found = await adminQuery(
