@@ -442,7 +442,7 @@ async function releaseStubMatricule(matricule, keepId) {
     `update public.profiles
      set matricule = null, updated_at = now()
      where id <> $1
-       and lower(replace(coalesce(matricule, ''), ' ', '')) = lower(replace($2, ' ', ''))
+       and lower(replace(coalesce(matricule::text, ''), ' ', '')) = lower(replace($2, ' ', ''))
        and (email is null or btrim(email) = '' or lower(email) like '%@import.humana.local')`,
     [keepId, matricule]
   );
@@ -464,7 +464,7 @@ async function applyPlan(plan, existing) {
         if (uniqueViolation(error, "matricule")) {
           const found = await adminQuery(
             `select id from public.profiles
-             where lower(replace(coalesce(matricule, ''), ' ', '')) = lower(replace($1, ' ', ''))
+             where lower(replace(coalesce(matricule::text, ''), ' ', '')) = lower(replace($1, ' ', ''))
              limit 1`,
             [row.matricule]
           );
@@ -480,7 +480,7 @@ async function applyPlan(plan, existing) {
           if (!uniqueViolation(retryError, "matricule")) throw retryError;
           const found = await adminQuery(
             `select id from public.profiles
-             where lower(replace(coalesce(matricule, ''), ' ', '')) = lower(replace($1, ' ', ''))
+             where lower(replace(coalesce(matricule::text, ''), ' ', '')) = lower(replace($1, ' ', ''))
              limit 1`,
             [row.matricule]
           );

@@ -140,6 +140,7 @@ export async function ensureEmployeeDirectory() {
       add column if not exists cnss_number text,
       add column if not exists mutuelle_number text
   `);
+  await adminQuery("drop view if exists public.profiles_directory");
   await adminQuery(`
     do $$
     declare col record;
@@ -156,13 +157,17 @@ export async function ensureEmployeeDirectory() {
           and not a.attisdropped
           and t.typname in ('int2', 'int4', 'int8')
           and a.attname in (
-            'phone', 'birth_town_id', 'cin_number', 'cnss_number', 'mutuelle_number', 'identification_no'
+            'phone', 'matricule', 'birth_town_id', 'cin_number', 'cnss_number', 'mutuelle_number', 'identification_no'
           )
       loop
-        execute format(
-          'alter table public.profiles alter column %I type text using %I::text',
-          col.name, col.name
-        );
+        begin
+          execute format(
+            'alter table public.profiles alter column %I type text using %I::text',
+            col.name, col.name
+          );
+        exception when others then
+          raise notice 'profil colonne % : %', col.name, sqlerrm;
+        end;
       end loop;
       for col in
         select a.attname as name
@@ -177,10 +182,14 @@ export async function ensureEmployeeDirectory() {
           and t.typname in ('int2', 'int4', 'int8')
           and a.attname in ('fixed_gross_salary', 'variable_gross_salary')
       loop
-        execute format(
-          'alter table public.profiles alter column %I type numeric using %I::numeric',
-          col.name, col.name
-        );
+        begin
+          execute format(
+            'alter table public.profiles alter column %I type numeric using %I::numeric',
+            col.name, col.name
+          );
+        exception when others then
+          raise notice 'profil colonne % : %', col.name, sqlerrm;
+        end;
       end loop;
       for col in
         select a.attname as name
@@ -195,10 +204,14 @@ export async function ensureEmployeeDirectory() {
           and t.typname in ('int2', 'int4', 'int8')
           and a.attname in ('days', 'hours')
       loop
-        execute format(
-          'alter table public.leave_requests alter column %I type numeric using %I::numeric',
-          col.name, col.name
-        );
+        begin
+          execute format(
+            'alter table public.leave_requests alter column %I type numeric using %I::numeric',
+            col.name, col.name
+          );
+        exception when others then
+          raise notice 'absence colonne % : %', col.name, sqlerrm;
+        end;
       end loop;
     end $$
   `);
