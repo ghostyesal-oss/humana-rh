@@ -130,6 +130,7 @@ export async function ensureEmployeeDirectory() {
       add column if not exists birth_place text,
       add column if not exists nationality text,
       add column if not exists marital_status text,
+      add column if not exists gender text,
       add column if not exists identification_no text,
       add column if not exists identification_expires_at date,
       add column if not exists document_type text,

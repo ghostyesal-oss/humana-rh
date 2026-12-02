@@ -1718,6 +1718,7 @@ const PROFILE_ADMIN_FIELDS = [
   "birth_place",
   "nationality",
   "marital_status",
+  "gender",
   "identification_no",
   "identification_expires_at",
   "document_type",
@@ -3659,6 +3660,7 @@ function coreDossierLines(profile) {
     ["Lieu de naissance", [profile.birth_place, profile.birth_town_id].filter(Boolean).join(" · ")],
     ["Nationalité", profile.nationality],
     ["Situation familiale", profile.marital_status],
+    ["Sexe", profile.gender],
     ["Type de document", profile.document_type],
     ["N° d'identification", profile.identification_no],
     ["Expiration du document", profile.identification_expires_at ? formatDate(String(profile.identification_expires_at).slice(0, 10)) : ""],
@@ -12021,7 +12023,7 @@ async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
   let fields = PROFILE_ADMIN_FIELDS.slice();
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"]) {
+  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");

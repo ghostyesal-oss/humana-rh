@@ -246,6 +246,7 @@
       lieuNaissance: profile.birth_place,
       nationalite: profile.nationality,
       situationFamille: profile.marital_status,
+      sexe: profile.gender,
       immatriculation: profile.identification_no,
       dateExpiration: civilDate(profile.identification_expires_at),
       cin: profile.cin_number,
@@ -312,7 +313,11 @@
       subdivisionname: "subBu",
       jobfamilyname: "job",
       jobprofilename: "profile",
-      primepanier: "primePanier"
+      primepanier: "primePanier",
+      gender: "sexe",
+      gendername: "sexe",
+      nombresexo: "sexe",
+      sexo: "sexe"
     };
     if (aliases[token]) return aliases[token];
     const found = PAY_COLUMNS.find(([key, title]) => foldToken(title) === token || foldToken(key) === token);

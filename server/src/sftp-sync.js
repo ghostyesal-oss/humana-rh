@@ -359,7 +359,7 @@ const IMPORTED_PROFILE_FIELDS = [
   "email", "full_name", "job_title", "department", "division_name", "subdivision_name",
   "job_family", "job_profile", "matricule", "hired_at",
   "left_at", "employment_status", "left_reason", "phone", "birth_date", "birth_country",
-  "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status",
+  "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender",
   "identification_no", "identification_expires_at", "document_type", "cin_number",
   "address", "city", "address_country", "personal_email", "contract_type", "seniority_date",
   "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"
@@ -370,7 +370,7 @@ async function loadProfiles() {
     `select id, email, full_name, job_title, department, division_name, subdivision_name,
             job_family, job_profile, matricule, hired_at, manager_id,
             left_at, employment_status, left_reason, phone, birth_date, birth_country,
-            birth_region, birth_town_id, birth_place, nationality, marital_status,
+            birth_region, birth_town_id, birth_place, nationality, marital_status, gender,
             identification_no, identification_expires_at, document_type, cin_number,
             address, city, address_country, personal_email, contract_type, seniority_date,
             job_category, fixed_gross_salary, variable_gross_salary, cnss_number, mutuelle_number

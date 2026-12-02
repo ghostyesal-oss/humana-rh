@@ -43,6 +43,7 @@ const COLUMN_SQL = Object.freeze({
   birth_place: '"birth_place"',
   nationality: '"nationality"',
   marital_status: '"marital_status"',
+  gender: '"gender"',
   identification_no: '"identification_no"',
   identification_expires_at: '"identification_expires_at"',
   document_type: '"document_type"',
@@ -195,7 +196,7 @@ const STATUS_FIELDS = new Set(["status", "workflow_step"]);
 const EMPLOYEE_PROFILE_FIELDS = new Set(["id", "email", "full_name", "avatar_url", "phone"]);
 const HR_ONLY_PROFILE_FIELDS = [
   "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place",
-  "nationality", "marital_status", "identification_no", "identification_expires_at",
+  "nationality", "marital_status", "gender", "identification_no", "identification_expires_at",
   "document_type", "cin_number", "address", "city", "address_country", "personal_email",
   "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
   "cnss_number", "mutuelle_number"

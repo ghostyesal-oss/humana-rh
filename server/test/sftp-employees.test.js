@@ -130,6 +130,7 @@ test("l'en-tête espagnol lit les mêmes colonnes que l'anglais", () => {
   assert.equal(planned[0].row.full_name, "WALID AIT OUAHAMMI");
   assert.equal(planned[0].row.job_title, "Data Analyst");
   assert.equal(planned[0].row.department, "Finance");
+  assert.equal(planned[0].row.gender, "Male");
   assert.equal(planned[0].row.hired_at, "2026-05-12");
   assert.equal(planned[0].row.left, false);
 });

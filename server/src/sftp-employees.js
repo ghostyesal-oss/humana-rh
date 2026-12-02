@@ -2,7 +2,7 @@ const WATCHED = [
   "full_name", "email", "job_title", "department", "division_name", "subdivision_name",
   "job_family", "job_profile", "hired_at", "phone",
   "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place",
-  "nationality", "marital_status", "identification_no", "identification_expires_at",
+  "nationality", "marital_status", "gender", "identification_no", "identification_expires_at",
   "document_type", "cin_number", "address", "city", "address_country", "personal_email",
   "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
   "cnss_number", "mutuelle_number"
@@ -80,6 +80,7 @@ function headerKey(raw, seen) {
   if (text === "place of birth" || text === "lugar de nacimiento" || text === "lieu de naissance") return "birthPlace";
   if (text === "nationality name" || text === "nationalite" || text === "nacionalidad") return "nationality";
   if (text === "marital status name" || text === "situation familiale" || text === "estado civil") return "maritalStatus";
+  if (text === "gender" || text === "gender name" || text === "sexe" || text === "sexo" || text === "nombre sexo") return "gender";
   if (text === "identification no" || text === "identification number") return "identificationNo";
   if (text === "expiration date" || text === "date expiration") return "identificationExpires";
   if (text === "document type" || text === "type de document") return "documentType";
@@ -208,6 +209,7 @@ export function employeeFromCells(cells, keys, today) {
     birth_place: raw.birthPlace || "",
     nationality: raw.nationality || "",
     marital_status: raw.maritalStatus || "",
+    gender: raw.gender || "",
     identification_no: raw.identificationNo || "",
     identification_expires_at: parseCivilDate(raw.identificationExpires),
     document_type: raw.documentType || "",
@@ -409,6 +411,7 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
         birth_place: incoming.birth_place || "",
         nationality: incoming.nationality || "",
         marital_status: incoming.marital_status || "",
+        gender: incoming.gender || "",
         identification_no: incoming.identification_no || "",
         identification_expires_at: incoming.identification_expires_at || "",
         document_type: incoming.document_type || "",
