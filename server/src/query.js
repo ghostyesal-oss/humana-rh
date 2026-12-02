@@ -20,6 +20,10 @@ const COLUMN_SQL = Object.freeze({
   role: '"role"',
   job_title: '"job_title"',
   department: '"department"',
+  division_name: '"division_name"',
+  subdivision_name: '"subdivision_name"',
+  job_family: '"job_family"',
+  job_profile: '"job_profile"',
   manager_id: '"manager_id"',
   matricule: '"matricule"',
   shift_code: '"shift_code"',
@@ -144,7 +148,8 @@ const COLUMN_SQL = Object.freeze({
 });
 
 const DIRECTORY_COLUMNS = [
-  "id", "email", "full_name", "job_title", "department", "role", "manager_id",
+  "id", "email", "full_name", "job_title", "department", "division_name", "subdivision_name",
+  "job_family", "job_profile", "role", "manager_id",
   "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar",
   "tabs_unlocked", "left_at", "employment_status", "left_reason"
 ];

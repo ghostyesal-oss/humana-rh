@@ -226,10 +226,12 @@
     const nom = parts.length ? parts[parts.length - 1] : "";
     const manager = visibleProfiles().find((item) => item.id === profile.manager_id);
     const known = {
-      bu: profile.department,
+      bu: profile.division_name,
+      subBu: profile.subdivision_name,
+      job: profile.job_family,
+      profile: profile.job_profile,
       cegidId: profile.matricule,
       email: profile.email,
-      job: profile.job_title,
       jobTitle: profile.job_title,
       categorieProf: profile.job_category,
       manager: manager?.full_name,

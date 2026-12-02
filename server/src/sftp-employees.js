@@ -1,5 +1,6 @@
 const WATCHED = [
-  "full_name", "email", "job_title", "department", "hired_at", "phone",
+  "full_name", "email", "job_title", "department", "division_name", "subdivision_name",
+  "job_family", "job_profile", "hired_at", "phone",
   "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place",
   "nationality", "marital_status", "identification_no", "identification_expires_at",
   "document_type", "cin_number", "address", "city", "address_country", "personal_email",
@@ -59,6 +60,10 @@ function headerKey(raw, seen) {
   if (text === "e-mail address" || text === "email" || text === "email address" || text === "correo electronico" || text.startsWith("correo elect")) return "email";
   if (text === "job name" || text === "nombre de puesto") return "jobTitle";
   if (text === "department" || text === "departamento") return "department";
+  if (text === "subdivision name" || text === "sub division name" || text === "sub division" || text === "subdivision") return "subdivisionName";
+  if (text === "division name" || text === "division") return "divisionName";
+  if (text === "jobfamily name" || text === "job family name" || text === "job family" || text === "familia de puesto") return "jobFamily";
+  if (text === "jobprofile name" || text === "job profile name" || text === "job profile" || text === "perfil de puesto") return "jobProfile";
   if (text === "period init date" || text === "inicio") return "hiredAt";
   if (text === "period end date" || text === "fin") return "leftAt";
   if (text === "nombre motivo fin" || text === "end reason" || text === "termination reason") return "leftReason";
@@ -190,6 +195,10 @@ export function employeeFromCells(cells, keys, today) {
     email: usableEmail(raw.email),
     job_title: raw.jobTitle || "",
     department: raw.department || "",
+    division_name: raw.divisionName || "",
+    subdivision_name: raw.subdivisionName || "",
+    job_family: raw.jobFamily || "",
+    job_profile: raw.jobProfile || "",
     hired_at: parseHrDate(raw.hiredAt),
     phone: String(raw.phone || "").trim(),
     birth_date: parseCivilDate(raw.birthDate),
@@ -384,6 +393,10 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
         email: incoming.email,
         job_title: incoming.job_title,
         department: incoming.department,
+        division_name: incoming.division_name || "",
+        subdivision_name: incoming.subdivision_name || "",
+        job_family: incoming.job_family || "",
+        job_profile: incoming.job_profile || "",
         hired_at: incoming.hired_at || null,
         left_at: incoming.left_at || null,
         employment_status: incoming.employment_status || "active",

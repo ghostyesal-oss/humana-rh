@@ -21,9 +21,11 @@ test("External ID est le matricule, le second est le manager, Department n'est p
   const keys = mapCoreHeaders(headers);
   assert.equal(keys[2], "matricule");
   assert.equal(keys[8], "department");
-  assert.equal(keys[9], "");
-  assert.equal(keys[10], "");
+  assert.equal(keys[9], "divisionName");
+  assert.equal(keys[10], "subdivisionName");
   assert.equal(keys[15], "managerMatricule");
+  const org = mapCoreHeaders(["Division Name", "SubDivision Name", "JobFamily Name", "JobProfile Name", "Familia de puesto", "Perfil de puesto"]);
+  assert.deepEqual(org, ["divisionName", "subdivisionName", "jobFamily", "jobProfile", "jobFamily", "jobProfile"]);
 });
 
 test("une ligne identique est ignorée, une ligne modifiée est mise à jour", () => {

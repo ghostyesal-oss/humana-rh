@@ -1686,6 +1686,10 @@ const PROFILE_DIRECTORY_FIELDS = [
   "full_name",
   "job_title",
   "department",
+  "division_name",
+  "subdivision_name",
+  "job_family",
+  "job_profile",
   "role",
   "manager_id",
   "shift_code",
@@ -2454,7 +2458,7 @@ function renderTeamPunchRoster(profiles, range) {
                 <td>${escapeHtml(manager)}</td>
                 <td>${escapeHtml(name.nom)}</td>
                 <td>${escapeHtml(name.prenom)}</td>
-                <td>${escapeHtml(profile.department || "—")}</td>
+                <td>${escapeHtml(profile.division_name || "—")}</td>
                 <td>${logged ? badge("Oui") : badge("Non")}</td>
                 <td>${count}</td>
               </tr>`;
@@ -11821,7 +11825,7 @@ async function fetchOrgDirectoryRows() {
     .from("profiles_directory")
     .select(fields.join(","))
     .order("full_name");
-  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason"]) {
+  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile"]) {
     if (directoryRes.error && errorMentionsAny(directoryRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       directoryRes = await supabaseClient
@@ -12017,7 +12021,7 @@ async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
   let fields = PROFILE_ADMIN_FIELDS.slice();
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"]) {
+  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");

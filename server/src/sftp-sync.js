@@ -356,7 +356,8 @@ async function findEmployeeFolder(client, startDir) {
 }
 
 const IMPORTED_PROFILE_FIELDS = [
-  "email", "full_name", "job_title", "department", "matricule", "hired_at",
+  "email", "full_name", "job_title", "department", "division_name", "subdivision_name",
+  "job_family", "job_profile", "matricule", "hired_at",
   "left_at", "employment_status", "left_reason", "phone", "birth_date", "birth_country",
   "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status",
   "identification_no", "identification_expires_at", "document_type", "cin_number",
@@ -366,7 +367,8 @@ const IMPORTED_PROFILE_FIELDS = [
 
 async function loadProfiles() {
   const { rows } = await adminQuery(
-    `select id, email, full_name, job_title, department, matricule, hired_at, manager_id,
+    `select id, email, full_name, job_title, department, division_name, subdivision_name,
+            job_family, job_profile, matricule, hired_at, manager_id,
             left_at, employment_status, left_reason, phone, birth_date, birth_country,
             birth_region, birth_town_id, birth_place, nationality, marital_status,
             identification_no, identification_expires_at, document_type, cin_number,
