@@ -160,7 +160,7 @@ export async function ensureEmployeeDirectory() {
           )
       loop
         execute format(
-          'alter table public.profiles alter column %I type text using nullif(btrim(%I::text), '''')',
+          'alter table public.profiles alter column %I type text using %I::text',
           col.name, col.name
         );
       end loop;
@@ -178,7 +178,7 @@ export async function ensureEmployeeDirectory() {
           and a.attname in ('fixed_gross_salary', 'variable_gross_salary')
       loop
         execute format(
-          'alter table public.profiles alter column %I type numeric using nullif(btrim(%I::text), '''')::numeric',
+          'alter table public.profiles alter column %I type numeric using %I::numeric',
           col.name, col.name
         );
       end loop;
@@ -196,7 +196,7 @@ export async function ensureEmployeeDirectory() {
           and a.attname in ('days', 'hours')
       loop
         execute format(
-          'alter table public.leave_requests alter column %I type numeric using nullif(btrim(%I::text), '''')::numeric',
+          'alter table public.leave_requests alter column %I type numeric using %I::numeric',
           col.name, col.name
         );
       end loop;
@@ -220,10 +220,11 @@ export async function ensureEmployeeDirectory() {
       add column if not exists type text,
       add column if not exists core_incident_id text
   `);
+  await adminQuery("drop index if exists public.leave_requests_user_core_incident_idx");
   await adminQuery(`
     create unique index if not exists leave_requests_user_core_incident_idx
       on public.leave_requests (user_id, core_incident_id)
-      where core_incident_id is not null and core_incident_id <> ''
+      where core_incident_id is not null and btrim(core_incident_id::text) <> ''
   `);
   await adminQuery(`
     do $$

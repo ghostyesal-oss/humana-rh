@@ -1,5 +1,5 @@
 import zlib from "node:zlib";
-import { adminQuery } from "./db.js";
+import { adminQuery as runAdminQuery } from "./db.js";
 import { ensureEmployeeDirectory } from "./migrate.js";
 import { logJson } from "./obs.js";
 import {
@@ -12,6 +12,16 @@ import {
   planManagerLinks,
   remoteEmployeePath
 } from "./sftp-employees.js";
+
+async function adminQuery(text, params) {
+  const values = (params || []).map((value) => (value === "" ? null : value));
+  try {
+    return params ? await runAdminQuery(text, values) : await runAdminQuery(text);
+  } catch (error) {
+    error.syncSql = String(text || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    throw error;
+  }
+}
 
 const MAX_BYTES = 15 * 1024 * 1024;
 let running = null;
@@ -258,6 +268,11 @@ function safeMessage(error) {
   if (code === "ECONNREFUSED" || code === "ETIMEDOUT") return "Le serveur de fichiers ne répond pas.";
   if (/authentication|auth fail|all configured authentication/i.test(message)) {
     return "Identifiant ou mot de passe refusé.";
+  }
+  if (/invalid input syntax for type integer/i.test(message)) {
+    const where = [error?.table, error?.column, error?.where].filter(Boolean).join(", ");
+    const sql = error?.syncSql ? ` Requête : ${error.syncSql}` : "";
+    return `Une case vide est refusée par une colonne entière${where ? ` (${where})` : ""}.${sql}`.slice(0, 240);
   }
   const column = message.match(/column "([^"]+)"/i);
   if (column && /does not exist/i.test(message)) return `Colonne manquante : ${column[1]}.`;
