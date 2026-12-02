@@ -145,7 +145,7 @@ if (typeof window !== "undefined" && !window.__humanaPopstateBound) {
 }
 let bootstrapInFlight = null;
 let hierarchySearch = "";
-const collapsedOrgNodes = new Set();
+const expandedOrgNodes = new Set();
 let teamPunchFilters = { start: "", end: "", userId: "", scope: "all", detailView: "punches" };
 let globalFilters = { start: "", end: "", scope: "all" };
 let dataRangeContext = "";
@@ -6598,7 +6598,7 @@ function profileMatchesSearch(profile, query) {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
-  const haystack = normalize(`${profile.full_name} ${profile.email} ${profile.job_title} ${profile.department} ${profile.role}`);
+  const haystack = normalize(`${profile.full_name} ${profile.email} ${profile.matricule} ${profile.job_title} ${profile.job_family} ${profile.division_name} ${profile.department} ${profile.role}`);
   return haystack.includes(normalize(query));
 }
 
@@ -7629,28 +7629,94 @@ function getManagerChain(profiles, userId) {
   return chain;
 }
 
+function renderOrgVignette(profile, options = {}) {
+  const {
+    isMe = false,
+    hasTeam = false,
+    teamCount = 0,
+    collapsed = false
+  } = options;
+  const name = splitCollaboratorName(profile.full_name);
+  const matricule = profile.matricule == null || profile.matricule === "" ? "—" : String(profile.matricule);
+  const job = profile.job_title || profile.job_family || "—";
+  const bu = profile.division_name || "—";
+  const toggle = hasTeam
+    ? `<button type="button" class="org-expand org-vignette-toggle" data-org-toggle="${profile.id}" aria-expanded="${collapsed ? "false" : "true"}">
+        <span class="org-team-count">${teamCount}</span>
+        <span>${collapsed ? "Développer" : "Réduire"}</span>
+      </button>`
+    : "";
+
+  return `
+    <article class="org-vignette ${isMe ? "is-me" : ""} ${hasTeam ? "has-team" : ""}">
+      <div class="org-vignette-name">
+        <strong>${escapeHtml(name.nom)}</strong>
+        <span>${escapeHtml(name.prenom)}</span>
+      </div>
+      <dl class="org-vignette-facts">
+        <div><dt>Matricule</dt><dd>${escapeHtml(matricule)}</dd></div>
+        <div><dt>Job</dt><dd>${escapeHtml(job)}</dd></div>
+        <div><dt>BU</dt><dd>${escapeHtml(bu)}</dd></div>
+      </dl>
+      ${toggle}
+    </article>`;
+}
+
 function renderOrgNode(node, options = {}) {
-  const { forceExpand = false, depth = 0 } = options;
+  const { depth = 0 } = options;
   const isMe = node.id === session?.user?.id;
   const hasChildren = node.children.length > 0;
-  const isCollapsed = !forceExpand && collapsedOrgNodes.has(node.id);
-  const childOptions = { ...options, depth: depth + 1 };
+  const isCollapsed = hasChildren && !expandedOrgNodes.has(node.id);
 
   return `
     <div class="org-branch ${isCollapsed ? "is-collapsed" : ""}" data-org-id="${node.id}" data-depth="${depth}">
       <div class="org-node">
-        ${renderProfilePyramidCard(node, node.index, {
+        ${renderOrgVignette(node, {
           isMe,
           hasTeam: hasChildren,
           teamCount: node.children.length,
-          toggleId: node.id,
           collapsed: isCollapsed
         })}
       </div>
-      ${hasChildren
-        ? `<div class="org-children">${node.children.map((child) => renderOrgNode(child, childOptions)).join("")}</div>`
+      ${hasChildren && !isCollapsed
+        ? `<div class="org-children">${node.children.map((child) => renderOrgNode(child, { depth: depth + 1 })).join("")}</div>`
         : ""}
     </div>`;
+}
+
+function expandVisibleOrgLevel(nodes) {
+  (nodes || []).forEach((node) => {
+    if (!node.children?.length) return;
+    if (expandedOrgNodes.has(node.id)) expandVisibleOrgLevel(node.children);
+    else expandedOrgNodes.add(node.id);
+  });
+}
+
+function openOrgSearchPath(nodes, query) {
+  (nodes || []).forEach((node) => {
+    if (!node.children?.length) return;
+    if (profileMatchesSearch(node, query)) return;
+    expandedOrgNodes.add(node.id);
+    openOrgSearchPath(node.children, query);
+  });
+}
+
+function refreshOrgTree() {
+  const tree = document.querySelector("#org-tree");
+  const count = document.querySelector("#hierarchy-result-count");
+  if (!tree || !count) return;
+  const profiles = appData.orgProfiles || [];
+  const fullTree = buildOrgTree(profiles);
+  const query = hierarchySearch.trim();
+  const displayTree = query ? filterOrgTree(fullTree, query) : fullTree;
+  const visibleCount = countOrgNodes(displayTree);
+  count.textContent = query
+    ? `${visibleCount} resultat${visibleCount > 1 ? "s" : ""}`
+    : `${profiles.length} collaborateurs`;
+  tree.innerHTML = displayTree.length
+    ? displayTree.map((node) => renderOrgNode(node)).join("")
+    : `<p class="empty-state">Aucun collaborateur ne correspond à votre recherche.</p>`;
+  bindHierarchyOrgEvents();
 }
 
 /* hierarchyPage() moved to pages/hierarchy.js */
@@ -13248,20 +13314,30 @@ function bindHierarchyOrgEvents() {
     button.dataset.humanaBound = "1";
     button.addEventListener("click", () => {
       const nodeId = button.dataset.orgToggle;
-      const branch = button.closest(".org-branch");
-      const expanded = button.getAttribute("aria-expanded") === "true";
-
-      if (expanded) {
-        collapsedOrgNodes.add(nodeId);
-        branch?.classList.add("is-collapsed");
-        button.setAttribute("aria-expanded", "false");
-      } else {
-        collapsedOrgNodes.delete(nodeId);
-        branch?.classList.remove("is-collapsed");
-        button.setAttribute("aria-expanded", "true");
-      }
+      if (expandedOrgNodes.has(nodeId)) expandedOrgNodes.delete(nodeId);
+      else expandedOrgNodes.add(nodeId);
+      refreshOrgTree();
     });
   });
+  const collapseAll = document.querySelector("#org-collapse-all");
+  if (collapseAll && !collapseAll.dataset.humanaBound) {
+    collapseAll.dataset.humanaBound = "1";
+    collapseAll.addEventListener("click", () => {
+      expandedOrgNodes.clear();
+      refreshOrgTree();
+    });
+  }
+  const expandLevel = document.querySelector("#org-expand-level");
+  if (expandLevel && !expandLevel.dataset.humanaBound) {
+    expandLevel.dataset.humanaBound = "1";
+    expandLevel.addEventListener("click", () => {
+      const profiles = appData.orgProfiles || [];
+      const query = hierarchySearch.trim();
+      const fullTree = buildOrgTree(profiles);
+      expandVisibleOrgLevel(query ? filterOrgTree(fullTree, query) : fullTree);
+      refreshOrgTree();
+    });
+  }
 }
 
 function bindTablePan() {
@@ -13681,13 +13757,15 @@ function bindPageEvents() {
       const fullTree = buildOrgTree(profiles);
       const query = hierarchySearch.trim();
       const displayTree = query ? filterOrgTree(fullTree, query) : fullTree;
+      expandedOrgNodes.clear();
+      if (query) openOrgSearchPath(displayTree, query);
       const visibleCount = countOrgNodes(displayTree);
 
       count.textContent = query
         ? `${visibleCount} resultat${visibleCount > 1 ? "s" : ""}`
         : `${profiles.length} collaborateurs`;
       tree.innerHTML = displayTree.length
-        ? displayTree.map((node) => renderOrgNode(node, { forceExpand: Boolean(query) })).join("")
+        ? displayTree.map((node) => renderOrgNode(node)).join("")
         : `<p class="empty-state">Aucun collaborateur ne correspond à votre recherche.</p>`;
       bindHierarchyOrgEvents();
     });
@@ -15220,6 +15298,7 @@ window.humanaStartDemo = function () {
     renderJournalStatus,
     renderLeaveCalendar,
     renderOrgNode,
+    renderOrgVignette,
     renderPendingDelayInbox,
     renderPlanningAssignPanel,
     renderPlanningGaps,

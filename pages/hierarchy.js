@@ -44,9 +44,9 @@
           ${H.cardHeading("Mon équipe directe")}
           <div class="team-grid">
             ${directReports.length
-              ? directReports.map((profile, index) => `
+              ? directReports.map((profile) => `
                 <div class="team-card-wrap">
-                  ${H.renderProfilePyramidCard(profile, index, { isMe: profile.id === H.session.user.id })}
+                  ${H.renderOrgVignette(profile, { isMe: profile.id === H.session.user.id })}
                 </div>`).join("")
               : `<p class="empty-inline">Aucun collaborateur rattaché pour le moment.</p>`}
           </div>
@@ -62,14 +62,19 @@
           <input
             type="search"
             id="hierarchy-search"
-            placeholder="Rechercher par nom, poste, service..."
+            placeholder="Nom, prénom, matricule, job, BU"
             value="${H.escapeHtml(searchQuery)}"
             autocomplete="off"
           >
         </label>
+        <div class="org-tree-actions">
+          <button type="button" class="outline-button" id="org-expand-level">Développer un niveau</button>
+          <button type="button" class="outline-button" id="org-collapse-all">Tout réduire</button>
+        </div>
+        <p class="hierarchy-meta">Le schéma est replié. Développez une vignette pour afficher uniquement son équipe.</p>
         <div class="org-tree" id="org-tree">
           ${displayTree.length
-            ? displayTree.map((node) => H.renderOrgNode(node, { forceExpand: searching })).join("")
+            ? displayTree.map((node) => H.renderOrgNode(node)).join("")
             : `<p class="empty-state">Aucun collaborateur ne correspond à votre recherche.</p>`}
         </div>
         <p class="hierarchy-meta">${H.isAdmin() ? "Les administrateurs peuvent modifier la hiérarchie dans Administration." : "Contactez un administrateur pour modifier la hiérarchie."}</p>
