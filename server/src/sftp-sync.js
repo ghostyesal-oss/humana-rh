@@ -361,21 +361,47 @@ async function loadProfiles() {
   return rows;
 }
 
-function importedValue(row, key, dropEmail) {
-  if (key === "email") return dropEmail ? null : (row.email || null);
-  if (key === "employment_status") return row.employment_status || "active";
-  const value = row[key];
-  return value == null || value === "" ? null : value;
+const PROFILE_DATE_FIELDS = new Set([
+  "hired_at", "left_at", "birth_date", "seniority_date", "identification_expires_at"
+]);
+const PROFILE_MONEY_FIELDS = new Set(["fixed_gross_salary", "variable_gross_salary"]);
+
+function profileBind(key, value, dropEmail = false) {
+  if (key === "email" && dropEmail) return null;
+  if (key === "employment_status") return value || "active";
+  if (value == null) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : null;
+  const text = String(value).replace(/\u00a0/g, " ").trim();
+  if (!text) return null;
+  if (PROFILE_MONEY_FIELDS.has(key)) {
+    const amount = Number(text.replace(/\s/g, "").replace(",", "."));
+    return Number.isFinite(amount) ? String(amount) : null;
+  }
+  return text;
+}
+
+function blankNumber(value, fallback) {
+  const text = String(value ?? "").replace(/\u00a0/g, " ").trim();
+  if (!text) return fallback;
+  const amount = Number(text.replace(/\s/g, "").replace(",", "."));
+  return Number.isFinite(amount) ? amount : fallback;
+}
+
+function profileSqlExpr(key, index) {
+  const slot = `NULLIF($${index}::text, '')`;
+  if (PROFILE_DATE_FIELDS.has(key)) return `${slot}::date`;
+  if (PROFILE_MONEY_FIELDS.has(key)) return `${slot}::numeric`;
+  return slot;
 }
 
 async function insertImportedProfile(row, dropEmail = false) {
-  const values = IMPORTED_PROFILE_FIELDS.map((key) => importedValue(row, key, dropEmail));
+  const values = IMPORTED_PROFILE_FIELDS.map((key) => profileBind(key, row[key], dropEmail));
   const columns = IMPORTED_PROFILE_FIELDS.map((key) => `"${key}"`).join(", ");
-  const placeholders = IMPORTED_PROFILE_FIELDS.map((_, index) => `$${index + 1}`).join(", ");
+  const expressions = IMPORTED_PROFILE_FIELDS.map((key, index) => profileSqlExpr(key, index + 1)).join(", ");
   return adminQuery(
     `insert into public.profiles
       (id, role, tabs_unlocked, ${columns})
-     values (gen_random_uuid(), 'employee', false, ${placeholders})
+     values (gen_random_uuid(), 'employee', false, ${expressions})
      returning id`,
     values
   );
@@ -455,21 +481,21 @@ async function applyPlan(plan, existing) {
       if (fields.length) {
         const matriculeChange = fields.find(([key, value]) => key === "matricule" && value);
         if (matriculeChange) await releaseStubMatricule(matriculeChange[1], item.id);
-        const sets = fields.map(([key], index) => `"${key}" = $${index + 1}`);
+        const sets = fields.map(([key], index) => `"${key}" = ${profileSqlExpr(key, index + 1)}`);
         try {
           await adminQuery(
             `update public.profiles set ${sets.join(", ")}, updated_at = now() where id = $${fields.length + 1}`,
-            [...fields.map(([, value]) => value), item.id]
+            [...fields.map(([key, value]) => profileBind(key, value)), item.id]
           );
           rememberMatricule(ids, item.id, fields);
         } catch (error) {
           if (!uniqueViolation(error, "matricule")) throw error;
           const rest = fields.filter(([key]) => key !== "matricule");
           if (!rest.length) continue;
-          const restSets = rest.map(([key], index) => `"${key}" = $${index + 1}`);
+          const restSets = rest.map(([key], index) => `"${key}" = ${profileSqlExpr(key, index + 1)}`);
           await adminQuery(
             `update public.profiles set ${restSets.join(", ")}, updated_at = now() where id = $${rest.length + 1}`,
-            [...rest.map(([, value]) => value), item.id]
+            [...rest.map(([key, value]) => profileBind(key, value)), item.id]
           );
         }
       }
@@ -575,15 +601,40 @@ async function doRun(trigger) {
           await adminQuery(
             `insert into public.leave_requests
               (id, user_id, leave_type, type, start_date, end_date, days, hours, unit, motif, status, workflow_step, core_incident_id)
-             values (gen_random_uuid(), $1, $2, $2, $3, $4, $5, $6, $7, $2, 'Validé', 1, $8)`,
-            [item.user_id, item.leave_type, item.start_date, item.end_date, Number(item.days) || 1, Number(item.hours) || 0, item.unit || "days", item.core_incident_id]
+             values (
+               gen_random_uuid(), $1, $2, $2,
+               NULLIF($3::text, '')::date, NULLIF($4::text, '')::date,
+               COALESCE(NULLIF($5::text, '')::numeric, 1), COALESCE(NULLIF($6::text, '')::numeric, 0),
+               $7, $2, 'Validé', 1, NULLIF($8::text, '')
+             )`,
+            [
+              item.user_id,
+              item.leave_type,
+              item.start_date || null,
+              item.end_date || null,
+              blankNumber(item.days, 1) || 1,
+              blankNumber(item.hours, 0),
+              item.unit || "days",
+              item.core_incident_id || null
+            ]
           );
         } else if (item.action === "update") {
           await adminQuery(
             `update public.leave_requests
-             set leave_type = $2, type = $2, start_date = $3, end_date = $4, days = $5, hours = $6, unit = $7, motif = $2
+             set leave_type = $2, type = $2,
+                 start_date = NULLIF($3::text, '')::date, end_date = NULLIF($4::text, '')::date,
+                 days = COALESCE(NULLIF($5::text, '')::numeric, 1), hours = COALESCE(NULLIF($6::text, '')::numeric, 0),
+                 unit = $7, motif = $2
              where id = $1`,
-            [item.id, item.leave_type, item.start_date, item.end_date, Number(item.days) || 1, Number(item.hours) || 0, item.unit || "days"]
+            [
+              item.id,
+              item.leave_type,
+              item.start_date || null,
+              item.end_date || null,
+              blankNumber(item.days, 1) || 1,
+              blankNumber(item.hours, 0),
+              item.unit || "days"
+            ]
           );
         }
       }

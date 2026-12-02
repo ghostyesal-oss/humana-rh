@@ -133,12 +133,13 @@ export function parseCivilDate(value) {
 }
 
 function parseMoney(value) {
-  if (blankCell(value)) return "";
-  let text = String(value).trim().replace(/\s/g, "");
+  if (blankCell(value)) return null;
+  let text = String(value).replace(/\u00a0/g, " ").trim().replace(/\s/g, "");
+  if (!text) return null;
   if (text.includes(",") && text.includes(".")) text = text.replace(/\./g, "").replace(",", ".");
   else if (text.includes(",")) text = text.replace(",", ".");
   const amount = Number(text);
-  return Number.isFinite(amount) ? amount : "";
+  return Number.isFinite(amount) ? amount : null;
 }
 
 function cleanId(value) {

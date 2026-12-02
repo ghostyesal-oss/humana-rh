@@ -140,6 +140,68 @@ export async function ensureEmployeeDirectory() {
       add column if not exists cnss_number text,
       add column if not exists mutuelle_number text
   `);
+  await adminQuery(`
+    do $$
+    declare col record;
+    begin
+      for col in
+        select a.attname as name
+        from pg_attribute a
+        join pg_class c on c.oid = a.attrelid
+        join pg_namespace n on n.oid = c.relnamespace
+        join pg_type t on t.oid = a.atttypid
+        where n.nspname = 'public'
+          and c.relname = 'profiles'
+          and a.attnum > 0
+          and not a.attisdropped
+          and t.typname in ('int2', 'int4', 'int8')
+          and a.attname in (
+            'phone', 'birth_town_id', 'cin_number', 'cnss_number', 'mutuelle_number', 'identification_no'
+          )
+      loop
+        execute format(
+          'alter table public.profiles alter column %I type text using nullif(btrim(%I::text), '''')',
+          col.name, col.name
+        );
+      end loop;
+      for col in
+        select a.attname as name
+        from pg_attribute a
+        join pg_class c on c.oid = a.attrelid
+        join pg_namespace n on n.oid = c.relnamespace
+        join pg_type t on t.oid = a.atttypid
+        where n.nspname = 'public'
+          and c.relname = 'profiles'
+          and a.attnum > 0
+          and not a.attisdropped
+          and t.typname in ('int2', 'int4', 'int8')
+          and a.attname in ('fixed_gross_salary', 'variable_gross_salary')
+      loop
+        execute format(
+          'alter table public.profiles alter column %I type numeric using nullif(btrim(%I::text), '''')::numeric',
+          col.name, col.name
+        );
+      end loop;
+      for col in
+        select a.attname as name
+        from pg_attribute a
+        join pg_class c on c.oid = a.attrelid
+        join pg_namespace n on n.oid = c.relnamespace
+        join pg_type t on t.oid = a.atttypid
+        where n.nspname = 'public'
+          and c.relname = 'leave_requests'
+          and a.attnum > 0
+          and not a.attisdropped
+          and t.typname in ('int2', 'int4', 'int8')
+          and a.attname in ('days', 'hours')
+      loop
+        execute format(
+          'alter table public.leave_requests alter column %I type numeric using nullif(btrim(%I::text), '''')::numeric',
+          col.name, col.name
+        );
+      end loop;
+    end $$
+  `);
   await adminQuery("alter table public.profiles drop constraint if exists profiles_employment_status_check");
   await adminQuery(`
     alter table public.profiles
