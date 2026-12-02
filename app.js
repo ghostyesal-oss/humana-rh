@@ -3801,7 +3801,7 @@ function renderUserAccountSection() {
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
         <h3>Récupération Core RH</h3>
-        <p class="hierarchy-meta">Trois fichiers : employés (EMP), managers (MNG), absences (VAL_ABS). Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Le fichier employés garde aussi l'état civil, le contrat, l'adresse, le téléphone et les salaires bruts. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
+        <p class="hierarchy-meta">Trois fichiers .csv seulement : employés (EMP), managers (MNG), absences (VAL_ABS). Les .csv.asc et les autres extensions sont ignorés. Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Le fichier employés garde aussi l'état civil, le contrat, l'adresse, le téléphone et les salaires bruts. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
         <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
         <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
       </article>

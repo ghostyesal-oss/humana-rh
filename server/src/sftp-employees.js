@@ -461,8 +461,8 @@ export function remoteEmployeePath(dir, file) {
 }
 
 export function fileKind(name) {
-  const upper = String(name || "").toUpperCase();
-  if (!/\.(CSV|XLSX|TXT)$/.test(upper)) return "";
+  const upper = String(name || "").trim().toUpperCase();
+  if (!upper.endsWith(".CSV")) return "";
   if (upper.includes("VAL_ABS") || upper.includes("_ABS_") || upper.includes("_ABS.")) return "absences";
   if (upper.includes("_MNG_") || upper.includes("_MNG.")) return "managers";
   if (upper.includes("_EMP_") || upper.includes("_EMP.")) return "employees";

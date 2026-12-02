@@ -5,6 +5,7 @@ import { logJson } from "./obs.js";
 import {
   absencesFromGrid,
   employeesFromGrid,
+  fileKind,
   filesInOrder,
   planAbsenceSync,
   planEmployeeSync,
@@ -532,9 +533,10 @@ async function doRun(trigger) {
     const located = await findEmployeeFolder(client, config.dir);
     const listed = located.listed;
     const folder = located.dir;
-    const employeeNames = config.file ? [config.file] : filesInOrder(listed, "employees");
-    const managerNames = config.managersFile ? [config.managersFile] : filesInOrder(listed, "managers");
-    const absenceNames = config.absencesFile ? [config.absencesFile] : filesInOrder(listed, "absences");
+    const namedCsv = (name, kind) => (fileKind(name) === kind ? [name] : []);
+    const employeeNames = config.file ? namedCsv(config.file, "employees") : filesInOrder(listed, "employees");
+    const managerNames = config.managersFile ? namedCsv(config.managersFile, "managers") : filesInOrder(listed, "managers");
+    const absenceNames = config.absencesFile ? namedCsv(config.absencesFile, "absences") : filesInOrder(listed, "absences");
     if (!employeeNames.length) {
       const detail = located.seenText.join(" ; ") || config.dir;
       const error = new Error(`Aucun fichier employés (EMP). ${detail}`.slice(0, 230));
