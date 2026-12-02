@@ -11836,7 +11836,8 @@ const PAGE_COLLECTIONS = {
   reports: ["org", "leave", "teamLeave", "teamPunches", "planningEntries", "edsPayroll"],
   global: ["org", "teamPunches", "planningEntries", "leave", "teamLeave"],
   planning: ["org", "teamPunches", "planningEntries", "leave", "teamLeave"],
-  privacy: ["punches", "leave", "attestations", "documents"]
+  privacy: ["punches", "leave", "attestations", "documents"],
+  bank: ["orgFull"]
 };
 
 function cacheFresh(key, ttl = DATA_TTL_MS) {

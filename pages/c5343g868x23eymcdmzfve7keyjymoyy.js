@@ -165,6 +165,38 @@
     return text || "—";
   }
 
+  function civilDate(value) {
+    const match = String(value || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
+  }
+
+  function ageFromBirth(value) {
+    const match = String(value || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return "";
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const today = new Date();
+    let age = today.getFullYear() - year;
+    const beforeBirthday = today.getMonth() + 1 < month || (today.getMonth() + 1 === month && today.getDate() < day);
+    if (beforeBirthday) age -= 1;
+    return age >= 0 && age < 120 ? String(age) : "";
+  }
+
+  function moneyCell(value) {
+    if (value == null || String(value).trim() === "") return "";
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return "";
+    return amount.toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
+  function situationLabel(profile) {
+    const status = profile.employment_status || "active";
+    if (status === "leaving") return "Départ prévu";
+    if (status === "departed") return "Démissionnaire";
+    return profile.full_name ? "Actif" : "";
+  }
+
   function payCells(profile) {
     const parts = String(profile.full_name || "").trim().split(/\s+/).filter(Boolean);
     const prenom = parts.length > 1 ? parts.slice(0, -1).join(" ") : "";
@@ -176,14 +208,34 @@
       email: profile.email,
       job: profile.job_title,
       jobTitle: profile.job_title,
+      categorieProf: profile.job_category,
       manager: manager?.full_name,
       matriculeManager: manager?.matricule,
       matriculeRh: profile.matricule,
       nom,
       nomPrenom: profile.full_name,
       prenom,
-      dateRecrutement: profile.hired_at,
-      statut: profile.full_name ? "Actif" : ""
+      statut: situationLabel(profile),
+      dateNaissance: civilDate(profile.birth_date),
+      age: ageFromBirth(profile.birth_date),
+      lieuNaissance: profile.birth_place,
+      nationalite: profile.nationality,
+      situationFamille: profile.marital_status,
+      immatriculation: profile.identification_no,
+      dateExpiration: civilDate(profile.identification_expires_at),
+      cin: profile.cin_number,
+      adresse: profile.address,
+      ville: profile.city,
+      pays: profile.address_country,
+      telephone: profile.phone,
+      typeContrat: profile.contract_type,
+      dateRecrutement: civilDate(profile.hired_at),
+      dateDepart: civilDate(profile.left_at),
+      motifDepart: profile.left_reason,
+      dateAnciennete: civilDate(profile.seniority_date),
+      salaireBase: moneyCell(profile.fixed_gross_salary),
+      cnss: profile.cnss_number,
+      matriculeMutuelle: profile.mutuelle_number
     };
     const extra = extraMap()[profile.id] || {};
     PAY_COLUMNS.forEach(([key]) => {
