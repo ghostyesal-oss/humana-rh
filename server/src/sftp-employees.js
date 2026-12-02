@@ -52,6 +52,7 @@ function headerKey(raw, seen) {
   if (text === "department" || text === "departamento") return "department";
   if (text === "period init date" || text === "inicio") return "hiredAt";
   if (text === "period end date" || text === "fin") return "leftAt";
+  if (text === "nombre motivo fin" || text === "end reason" || text === "termination reason") return "leftReason";
   if (text === "status" || text === "estado") return "status";
   if (text === "incident id") return "incidentId";
   if (text === "incident name") return "incidentName";
@@ -90,11 +91,18 @@ function usableEmail(value) {
   return email;
 }
 
-function rowIsLeft(row, today) {
+function departureOf(row, today) {
+  const leftAt = parseHrDate(row.leftAt);
   const status = foldText(row.status);
-  if (["inactive", "inactif", "inactivo", "terminated", "sorti"].some((word) => status.split(" ").includes(word))) return true;
-  const left = parseHrDate(row.leftAt);
-  return Boolean(left && left < today);
+  const inactive = ["inactive", "inactif", "inactivo", "terminated", "sorti", "demissionnaire", "licencie"]
+    .some((word) => status.split(" ").includes(word));
+  if (leftAt && leftAt >= today) {
+    return { left_at: leftAt, employment_status: "leaving", left: false };
+  }
+  if (inactive || (leftAt && leftAt < today)) {
+    return { left_at: leftAt, employment_status: "departed", left: true };
+  }
+  return { left_at: "", employment_status: "active", left: false };
 }
 
 export function employeeFromCells(cells, keys, today) {
@@ -108,6 +116,7 @@ export function employeeFromCells(cells, keys, today) {
   const matricule = personMatricule(raw);
   if (!matricule && !raw.email && !raw.lastName && !raw.fullName) return null;
   const fromParts = [raw.firstName, raw.lastName].filter(Boolean).join(" ").trim();
+  const departure = departureOf(raw, today);
   return {
     matricule,
     full_name: fromParts || raw.fullName || "",
@@ -115,8 +124,11 @@ export function employeeFromCells(cells, keys, today) {
     job_title: raw.jobTitle || "",
     department: raw.department || "",
     hired_at: parseHrDate(raw.hiredAt),
+    left_at: departure.left_at,
+    employment_status: departure.employment_status,
+    left_reason: String(raw.leftReason || "").trim(),
     managerMatricule: String(raw.managerMatricule || "").replace(/\s+/g, ""),
-    left: rowIsLeft(raw, today)
+    left: departure.left
   };
 }
 
@@ -173,6 +185,13 @@ export function identityChange(existing, incoming) {
     if (!sameText(previous, next)) changed[field] = field === "hired_at" ? next : incoming[field];
   });
   if (incoming.matricule && !sameText(existing.matricule, incoming.matricule)) changed.matricule = incoming.matricule;
+  const previousLeft = dateKey(existing.left_at);
+  const nextLeft = incoming.left_at || "";
+  if (previousLeft !== nextLeft) changed.left_at = nextLeft || null;
+  const previousStatus = existing.employment_status || "active";
+  const nextStatus = incoming.employment_status || "active";
+  if (!sameText(previousStatus, nextStatus)) changed.employment_status = nextStatus;
+  if (incoming.left_reason && !sameText(existing.left_reason, incoming.left_reason)) changed.left_reason = incoming.left_reason;
   return changed;
 }
 
@@ -211,12 +230,10 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
       planned.push({ action: "skip", reason: "sans matricule" });
       return;
     }
-    const current = findCurrent(incoming);
-    if (incoming.left) {
+    if (incoming.employment_status === "departed" || incoming.employment_status === "leaving") {
       summary.left += 1;
-      planned.push({ action: "skip", reason: "sortie", matricule: incoming.matricule });
-      return;
     }
+    const current = findCurrent(incoming);
     let target = current;
     const key = matriculeKey(incoming.matricule);
     if (!target) {
@@ -267,6 +284,9 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
         job_title: incoming.job_title,
         department: incoming.department,
         hired_at: incoming.hired_at || null,
+        left_at: incoming.left_at || null,
+        employment_status: incoming.employment_status || "active",
+        left_reason: incoming.left_reason || "",
         manager_id: null,
         role: "employee"
       };

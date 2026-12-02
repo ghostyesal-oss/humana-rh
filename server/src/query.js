@@ -24,6 +24,9 @@ const COLUMN_SQL = Object.freeze({
   matricule: '"matricule"',
   shift_code: '"shift_code"',
   hired_at: '"hired_at"',
+  left_at: '"left_at"',
+  employment_status: '"employment_status"',
+  left_reason: '"left_reason"',
   leave_grade: '"leave_grade"',
   holiday_calendar: '"holiday_calendar"',
   tabs_unlocked: '"tabs_unlocked"',
@@ -121,7 +124,7 @@ const COLUMN_SQL = Object.freeze({
 const DIRECTORY_COLUMNS = [
   "id", "email", "full_name", "job_title", "department", "role", "manager_id",
   "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar",
-  "tabs_unlocked"
+  "tabs_unlocked", "left_at", "employment_status", "left_reason"
 ];
 
 const ADMIN_WRITE_TABLES = new Set([

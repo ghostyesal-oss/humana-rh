@@ -341,7 +341,8 @@ async function findEmployeeFolder(client, startDir) {
 
 async function loadProfiles() {
   const { rows } = await adminQuery(
-    `select id, email, full_name, job_title, department, matricule, hired_at, manager_id
+    `select id, email, full_name, job_title, department, matricule, hired_at, manager_id,
+            left_at, employment_status, left_reason
      from public.profiles`
   );
   return rows;
@@ -385,8 +386,8 @@ async function applyPlan(plan, existing) {
       try {
         created = await adminQuery(
           `insert into public.profiles
-            (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
-           values (gen_random_uuid(), $1, $2, 'employee', $3, $4, $5, $6, false)
+            (id, email, full_name, role, job_title, department, matricule, hired_at, left_at, employment_status, left_reason, tabs_unlocked)
+           values (gen_random_uuid(), $1, $2, 'employee', $3, $4, $5, $6, $7, $8, $9, false)
            returning id`,
           [
             row.email || null,
@@ -394,7 +395,10 @@ async function applyPlan(plan, existing) {
             row.job_title || null,
             row.department || null,
             row.matricule,
-            row.hired_at || null
+            row.hired_at || null,
+            row.left_at || null,
+            row.employment_status || "active",
+            row.left_reason || null
           ]
         );
       } catch (error) {
@@ -414,10 +418,19 @@ async function applyPlan(plan, existing) {
         try {
           created = await adminQuery(
             `insert into public.profiles
-              (id, email, full_name, role, job_title, department, matricule, hired_at, tabs_unlocked)
-             values (gen_random_uuid(), null, $1, 'employee', $2, $3, $4, $5, false)
+              (id, email, full_name, role, job_title, department, matricule, hired_at, left_at, employment_status, left_reason, tabs_unlocked)
+             values (gen_random_uuid(), null, $1, 'employee', $2, $3, $4, $5, $6, $7, $8, false)
              returning id`,
-            [row.full_name, row.job_title || null, row.department || null, row.matricule, row.hired_at || null]
+            [
+              row.full_name,
+              row.job_title || null,
+              row.department || null,
+              row.matricule,
+              row.hired_at || null,
+              row.left_at || null,
+              row.employment_status || "active",
+              row.left_reason || null
+            ]
           );
         } catch (retryError) {
           if (!uniqueViolation(retryError, "matricule")) throw retryError;
@@ -585,7 +598,7 @@ async function doRun(trigger) {
     at: new Date().toISOString(),
     trigger,
     ok: true,
-    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées. Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue.`,
+    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées, ${summary.left} départs conservés (prévu ou déjà parti). Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue.`,
     summary,
     file: summary.files.join(", ")
   };

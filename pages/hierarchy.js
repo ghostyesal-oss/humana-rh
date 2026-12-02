@@ -54,7 +54,7 @@
       </section>
       <article class="card page-spacer hierarchy-org-card">
         <div class="card-heading hierarchy-org-heading">
-          <h3>Organigramme</h3>
+          <h3>Arborescence</h3>
           <span class="hierarchy-result-count" id="hierarchy-result-count">${searching ? `${visibleCount} resultat${visibleCount > 1 ? "s" : ""}` : `${profiles.length} collaborateurs`}</span>
         </div>
         <label class="hierarchy-search" for="hierarchy-search">

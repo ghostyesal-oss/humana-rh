@@ -184,7 +184,8 @@ const adminUserFilters = {
   department: "",
   leaveGrade: "",
   holidayCalendar: "",
-  shiftCode: ""
+  shiftCode: "",
+  situation: ""
 };
 const filterPanelOpen = { journal: false, teamPunches: false, global: false, admin: false };
 
@@ -1692,7 +1693,10 @@ const PROFILE_DIRECTORY_FIELDS = [
   "holiday_calendar",
   "matricule",
   "hired_at",
-  "tabs_unlocked"
+  "tabs_unlocked",
+  "left_at",
+  "employment_status",
+  "left_reason"
 ];
 const PROFILE_ADMIN_FIELDS = [
   ...PROFILE_DIRECTORY_FIELDS,
@@ -3567,6 +3571,7 @@ function hasAdminUserFilters() {
     || adminUserFilters.leaveGrade
     || adminUserFilters.holidayCalendar
     || adminUserFilters.shiftCode
+    || adminUserFilters.situation
   );
 }
 
@@ -3600,7 +3605,19 @@ function getFilteredAdminProfiles() {
   if (adminUserFilters.shiftCode) {
     list = list.filter((profile) => String(profile.shift_code || "cs").toLowerCase() === adminUserFilters.shiftCode);
   }
+  if (adminUserFilters.situation) {
+    list = list.filter((profile) => (profile.employment_status || "active") === adminUserFilters.situation);
+  }
   return list;
+}
+
+function departureLabel(profile) {
+  const status = profile?.employment_status || "active";
+  const date = profile?.left_at ? formatDate(String(profile.left_at).slice(0, 10)) : "";
+  const reason = profile?.left_reason ? ` · ${profile.left_reason}` : "";
+  if (status === "departed") return `Démissionnaire${date ? ` · ${date}` : ""}${reason}`;
+  if (status === "leaving") return `Départ prévu${date ? ` · ${date}` : ""}${reason}`;
+  return "";
 }
 
 function renderAdminUserRows(profiles) {
@@ -3609,7 +3626,7 @@ function renderAdminUserRows(profiles) {
   }
   return profiles.map((profile) => `
     <tr>
-      <td><strong>${escapeHtml(profile.full_name)}</strong><br><small>${escapeHtml(profile.job_title || "")}${profile.matricule ? ` · ${escapeHtml(profile.matricule)}` : ""}</small></td>
+      <td><strong>${escapeHtml(profile.full_name)}</strong><br><small>${escapeHtml(profile.job_title || "")}${profile.matricule ? ` · ${escapeHtml(profile.matricule)}` : ""}</small>${departureLabel(profile) ? `<br><small>${escapeHtml(departureLabel(profile))}</small>` : ""}</td>
       <td>${escapeHtml(profile.email || "—")}</td>
       <td>${badge(roleLabels[profile.role] || profile.role)}${profile.tabs_unlocked === false ? `<br><small>Première connexion — Accueil et Pointeuse</small>` : ""}</td>
       <td>${escapeHtml(managerName(profile.manager_id))}</td>
@@ -3717,13 +3734,13 @@ function renderUserAccountSection() {
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
         <h3>Récupération Core RH</h3>
-        <p class="hierarchy-meta">Trois fichiers : employés (EMP), managers (MNG), absences (VAL_ABS). Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Ce bouton sert à un essai ou à un rattrapage.</p>
+        <p class="hierarchy-meta">Trois fichiers : employés (EMP), managers (MNG), absences (VAL_ABS). Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée : départ prévu, ou déjà partie, pour le calcul du STC. Ce bouton sert à un essai ou à un rattrapage.</p>
         <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
         <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
       </article>
       <article class="card table-card admin-user-list">
         <div class="toolbar">
-          <h3>Utilisateurs actifs <span id="admin-user-count" class="admin-user-count">${userPage.total} / ${appData.orgProfiles.length}</span></h3>
+          <h3>Utilisateurs <span id="admin-user-count" class="admin-user-count">${userPage.total} / ${appData.orgProfiles.length}</span></h3>
           <label class="admin-user-search">
             Rechercher
             <input type="search" id="admin-user-search" value="${escapeHtml(adminUserQuery)}" placeholder="Nom, matricule, e-mail…">
@@ -3829,6 +3846,13 @@ function renderAdminUserFilterPanel() {
         <div class="form-row">
           ${adminFilterSelect("holidayCalendar", "Jours fériés", holidayCalendarOptions(adminUserFilters.holidayCalendar, { emptyLabel: "Tous" }))}
           ${adminFilterSelect("shiftCode", "Vacation", shiftFilter)}
+        </div>
+        <div class="form-row">
+          ${adminFilterSelect("situation", "Situation", `
+            <option value="">Toutes</option>
+            <option value="active"${adminUserFilters.situation === "active" ? " selected" : ""}>En poste</option>
+            <option value="leaving"${adminUserFilters.situation === "leaving" ? " selected" : ""}>Départ prévu</option>
+            <option value="departed"${adminUserFilters.situation === "departed" ? " selected" : ""}>Démissionnaire</option>`)}
         </div>
       </div>
     </details>`;
@@ -11715,7 +11739,7 @@ async function fetchOrgDirectoryRows() {
     .from("profiles_directory")
     .select(fields.join(","))
     .order("full_name");
-  for (const optional of ["holiday_calendar", "tabs_unlocked"]) {
+  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason"]) {
     if (directoryRes.error && errorMentionsAny(directoryRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       directoryRes = await supabaseClient
@@ -11910,7 +11934,7 @@ async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
   let fields = PROFILE_ADMIN_FIELDS.slice();
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["holiday_calendar", "tabs_unlocked"]) {
+  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");

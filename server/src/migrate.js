@@ -106,13 +106,23 @@ export async function runMigrations() {
 
 const DIRECTORY_FIELDS = [
   "id", "email", "full_name", "job_title", "department", "role", "manager_id",
-  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar", "tabs_unlocked"
+  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar", "tabs_unlocked",
+  "left_at", "employment_status", "left_reason"
 ];
 
 export async function ensureEmployeeDirectory() {
   await adminQuery(`
     alter table public.profiles
-      add column if not exists tabs_unlocked boolean not null default true
+      add column if not exists tabs_unlocked boolean not null default true,
+      add column if not exists left_at date,
+      add column if not exists left_reason text,
+      add column if not exists employment_status text not null default 'active'
+  `);
+  await adminQuery("alter table public.profiles drop constraint if exists profiles_employment_status_check");
+  await adminQuery(`
+    alter table public.profiles
+      add constraint profiles_employment_status_check
+      check (employment_status in ('active', 'leaving', 'departed'))
   `);
   await adminQuery(`
     alter table public.profiles

@@ -291,14 +291,41 @@ test("le fichier managers ne change pas un lien déjà juste", () => {
   assert.equal(changed.planned[0].managerId, "p-boss");
 });
 
-test("une personne déjà sortie n'est pas créée", () => {
+test("une personne inactive est conservée avec sa date de sortie", () => {
+  const grid = [[
+    "External ID", "Full Name", "Status", "Period End Date", "Nombre motivo fin."
+  ], [
+    "200", "Ancien Collègue", "Inactive", "01/01/2020", "Démission"
+  ], [
+    "201", "Futur Départ", "Active", "15/03/2027", ""
+  ]];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-02"), [], "2026-12-02");
+  assert.equal(summary.insert, 2);
+  assert.equal(summary.left, 2);
+  assert.equal(planned[0].row.employment_status, "departed");
+  assert.equal(planned[0].row.left_at, "2020-01-01");
+  assert.equal(planned[0].row.left_reason, "Démission");
+  assert.equal(planned[1].row.employment_status, "leaving");
+  assert.equal(planned[1].row.left_at, "2027-03-15");
+});
+
+test("un collaborateur déjà en poste passe démissionnaire si le fichier le dit", () => {
   const grid = [[
     "External ID", "Full Name", "Status", "Period End Date"
   ], [
-    "200", "Ancien Collègue", "Inactive", "2020-01-01"
+    "200", "Ancien Collègue", "Inactive", "2026-11-30"
   ]];
-  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-11-30"), [], "2026-11-30");
-  assert.equal(summary.insert, 0);
+  const existing = [{
+    id: "p-200",
+    matricule: "200",
+    full_name: "Ancien Collègue",
+    email: "ancien@exemple.fr",
+    employment_status: "active",
+    left_at: null
+  }];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-02"), existing, "2026-12-02");
+  assert.equal(summary.update, 1);
   assert.equal(summary.left, 1);
-  assert.equal(planned[0].reason, "sortie");
+  assert.equal(planned[0].changed.employment_status, "departed");
+  assert.equal(planned[0].changed.left_at, "2026-11-30");
 });
