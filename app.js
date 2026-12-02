@@ -7756,6 +7756,13 @@ function edsQty(value) {
   return Math.round(n * 100) / 100;
 }
 
+function edsPayrollOrRecovered(saved, recovered) {
+  if (saved != null && String(saved).trim() !== "") return saved;
+  if (recovered == null || String(recovered).trim() === "") return "";
+  const amount = Number(recovered);
+  return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : "";
+}
+
 function edsDescription(items) {
   return items.map((item) => {
     const when = item.start ? formatDate(item.start) : "";
@@ -8494,7 +8501,15 @@ function buildEdsRows() {
     const names = splitFullName(profile.full_name);
     const hired = getHiredAt(profile);
     const hiredKey = hired ? String(hired).slice(0, 10) : "";
-    const statut = hiredKey && hiredKey > range.end ? "Non entré" : "Actif";
+    const employment = profile.employment_status || "active";
+    const statut = employment === "departed"
+      ? "Démissionnaire"
+      : employment === "leaving"
+        ? "Départ prévu"
+        : hiredKey && hiredKey > range.end
+          ? "Non entré"
+          : "Actif";
+    const seniority = profile.seniority_date || hired;
     const shift = getProfileShift(profile);
     const cpBalance = accruedLeaveDays(profile);
     const absenceDays = unjust.qty + just.qty + accident.qty + cp.qty + special.qty + unpaid.qty + maternity.qty + recup.qty;
@@ -8509,10 +8524,10 @@ function buildEdsRows() {
       prenom: names.first,
       matricule: getProfileMatricule(profile.id),
       departement: profile.department || "",
-      dateAnciennete: hired ? formatDate(hired) : "",
-      profil: shift.label || profile.job_title || "",
+      dateAnciennete: seniority ? formatDate(seniority) : "",
+      profil: profile.job_title || shift.label || "",
       dateEntree: hired ? formatDate(hired) : "",
-      dateSortie: "",
+      dateSortie: profile.left_at ? formatDate(profile.left_at) : "",
       departAnticipe: earlyHours,
       departAnticipeDesc: [earlyLeave.desc, earlyDays.join(" | ")].filter(Boolean).join(" | "),
       retard: retardHours,
@@ -8566,7 +8581,7 @@ function buildEdsRows() {
         chifaa: saved.chifaa ?? 0,
         retraiteSal: saved.retraiteSal ?? "",
         retraitePat: saved.retraitePat ?? "",
-        salaireBrut: saved.salaireBrut ?? "",
+        salaireBrut: edsPayrollOrRecovered(saved.salaireBrut, profile.fixed_gross_salary),
         salaireNet: saved.salaireNet ?? "",
         primesFixesPror: saved.primesFixesPror ?? 0,
         variablePror: saved.variablePror ?? 0,
@@ -11833,7 +11848,7 @@ const PAGE_COLLECTIONS = {
   creator: ["settings"],
   journal: ["org", "journal"],
   "team-punches": ["org", "teamPunches", "gta", "planningEntries"],
-  reports: ["org", "leave", "teamLeave", "teamPunches", "planningEntries", "edsPayroll"],
+  reports: ["orgFull", "leave", "teamLeave", "teamPunches", "planningEntries", "edsPayroll"],
   global: ["org", "teamPunches", "planningEntries", "leave", "teamLeave"],
   planning: ["org", "teamPunches", "planningEntries", "leave", "teamLeave"],
   privacy: ["punches", "leave", "attestations", "documents"],

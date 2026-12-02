@@ -7294,6 +7294,30 @@ small { font-size: 11px; }
   white-space: nowrap;
 }
 
+.canva-pay-table .canva-pay-editable {
+  background: #fff4df;
+}
+
+.canva-pay-table thead .canva-pay-editable {
+  background: #f3d7a4;
+  color: #6b4a12;
+}
+
+[data-theme="dark"] .canva-pay-table .canva-pay-editable {
+  background: rgba(214, 164, 74, 0.16);
+}
+
+[data-theme="dark"] .canva-pay-table thead .canva-pay-editable {
+  background: rgba(214, 164, 74, 0.32);
+  color: #f8e7c4;
+}
+
+.canva-pay-action {
+  position: sticky;
+  right: 0;
+  background: var(--surface, #fff);
+}
+
 .canva-board.table-card {
   padding: 22px 24px 28px;
   overflow: visible;

@@ -86,14 +86,10 @@
     ["lieuNaissance", "LIEU NAISSANCE"],
     ["nationalite", "NATIONALITE"],
     ["situationFamille", "SITUATION FAMILLE"],
-    ["situationConjoint", "SITUATION CONJOINT (E) TRAVAIL"],
-    ["nombreEnfants", "NOMBRE ENFANTS"],
-    ["nombreDeductions", "NOMBRE DEDUCTIONS"],
     ["immatriculation", "N°D'IMMATRICULATION / N°PASSEPORT / CARTE DE SÉJOUR"],
     ["dateExpiration", "DATE D'EXPIRATION"],
     ["cin", "N°CIN"],
     ["dateExpirationCin", "DATE D'EXPIRATION C.I.N"],
-    ["certifResidence", "Certif de Résidence"],
     ["adresse", "ADRESSE"],
     ["ville", "VILLE"],
     ["pays", "PAYS"],
@@ -105,7 +101,6 @@
     ["dateDepart", "DATE DEPART"],
     ["natureDepart", "NATURE DE DEPART"],
     ["motifDepart", "MOTIF DE DEPART"],
-    ["respectPreavis", "RESPECT PREAVIS"],
     ["dateAnciennete", "DATE ANCIENNETE"],
     ["categorieProf", "CATEGORIE PROF"],
     ["nominationCegid", "NOMINATION CEGID"],
@@ -115,8 +110,26 @@
     ["direction", "DIRECTION"],
     ["matriculeManager", "Matricule Manager"],
     ["manager", "Manager"],
+    ["salaireBrut", "Salaire Brut"],
+    ["modePaiement", "MODE PAIEMENT"],
+    ["banque", "BANQUE"],
+    ["agence", "AGENCE"],
+    ["noCompte", "NO COMPTE"],
+    ["cnss", "N°CNSS"],
+    ["matriculeMutuelle", "Matricule Mutuelle"],
+    ["codeSwift", "CODE SWIFT"],
+    ["bu", "BU"],
+    ["subBu", "SUB BU"],
+    ["job", "JOB"],
+    ["profile", "PROFILE"],
+    ["situationConjoint", "SITUATION CONJOINT (E) TRAVAIL"],
+    ["nombreEnfants", "NOMBRE ENFANTS"],
+    ["nombreDeductions", "NOMBRE DEDUCTIONS"],
+    ["certifResidence", "Certif de Résidence"],
+    ["respectPreavis", "RESPECT PREAVIS"],
     ["salaireBase", "SALAIRE DE BASE"],
     ["primeTransport", "PRIME TRANSPORT"],
+    ["primePanier", "PRIME PANIER"],
     ["salaireNet", "SALAIRE NET"],
     ["statutCfc", "STATUT CFC"],
     ["primeProdCibleNet", "Prime Prod cible NET"],
@@ -125,21 +138,31 @@
     ["primeOtbBrut", "Prime OTB BRUT"],
     ["primeLangue", "Prime langue"],
     ["primeLangueBrut", "Prime langue BRUT"],
-    ["salaireBrut", "Salaire Brut"],
-    ["modePaiement", "MODE PAIEMENT"],
-    ["banque", "BANQUE"],
-    ["agence", "AGENCE"],
-    ["noCompte", "NO COMPTE"],
-    ["cnss", "N°CNSS"],
     ["retraitePp", "N°Retraite PP"],
-    ["retraitePs", "N°Retraite PS"],
-    ["matriculeMutuelle", "Matricule Mutuelle"],
-    ["codeSwift", "CODE SWIFT"],
-    ["bu", "BU"],
-    ["subBu", "SUB BU"],
-    ["job", "JOB"],
-    ["profile", "PROFILE"]
+    ["retraitePs", "N°Retraite PS"]
   ];
+
+  const EDITABLE_PAY_KEYS = new Set([
+    "situationConjoint",
+    "nombreEnfants",
+    "nombreDeductions",
+    "certifResidence",
+    "respectPreavis",
+    "salaireBase",
+    "primeTransport",
+    "primePanier",
+    "salaireNet",
+    "statutCfc",
+    "primeProdCibleNet",
+    "primeProdCibleBrut",
+    "primeProjetBrut",
+    "primeOtbBrut",
+    "primeLangue",
+    "primeLangueBrut",
+    "retraitePp",
+    "retraitePs"
+  ]);
+  let editingPayId = "";
 
   function visibleProfiles() {
     return H.appData.orgProfiles || [];
@@ -197,7 +220,7 @@
     return profile.full_name ? "Actif" : "";
   }
 
-  function payCells(profile) {
+  function payRecord(profile) {
     const parts = String(profile.full_name || "").trim().split(/\s+/).filter(Boolean);
     const prenom = parts.length > 1 ? parts.slice(0, -1).join(" ") : "";
     const nom = parts.length ? parts[parts.length - 1] : "";
@@ -242,6 +265,11 @@
       const value = String(extra[key] || "").trim();
       if (value && value !== "—") known[key] = value;
     });
+    return known;
+  }
+
+  function payCells(profile) {
+    const known = payRecord(profile);
     return PAY_COLUMNS.map(([key]) => shown(known[key]));
   }
 
@@ -277,6 +305,14 @@
   function headerKey(label) {
     const token = foldToken(label);
     if (!token) return "";
+    const aliases = {
+      divisionname: "bu",
+      subdivisionname: "subBu",
+      jobfamilyname: "job",
+      jobprofilename: "profile",
+      primepanier: "primePanier"
+    };
+    if (aliases[token]) return aliases[token];
     const found = PAY_COLUMNS.find(([key, title]) => foldToken(title) === token || foldToken(key) === token);
     return found ? found[0] : "";
   }
@@ -463,6 +499,42 @@ ${sheets}
     );
   }
 
+  function payEditForm() {
+    if (!editingPayId) return "";
+    const profile = visibleProfiles().find((item) => item.id === editingPayId);
+    if (!profile) return "";
+    const known = payRecord(profile);
+    const fields = PAY_COLUMNS.filter(([key]) => EDITABLE_PAY_KEYS.has(key));
+    return `
+      <form id="pay-edit-form" class="feature-form page-spacer" data-profile-id="${H.escapeHtml(profile.id)}">
+        <p class="hierarchy-meta">Modifier les colonnes en surbrillance pour ${H.escapeHtml(profile.full_name || "ce collaborateur")}.</p>
+        <div class="form-row">
+          ${fields.map(([key, label]) => `
+            <label>${H.escapeHtml(label)}
+              <input name="${H.escapeHtml(key)}" value="${H.escapeHtml(known[key] && known[key] !== "—" ? known[key] : "")}">
+            </label>`).join("")}
+        </div>
+        <div class="team-punches-actions">
+          <button type="submit" class="primary">Enregistrer</button>
+          <button type="button" class="outline-button" id="pay-edit-cancel">Annuler</button>
+        </div>
+      </form>`;
+  }
+
+  function savePayEdit(profileId, form) {
+    const data = new FormData(form);
+    const next = { ...extraMap() };
+    const row = { ...(next[profileId] || {}) };
+    EDITABLE_PAY_KEYS.forEach((key) => {
+      const value = String(data.get(key) || "").trim();
+      if (value) row[key] = value;
+      else delete row[key];
+    });
+    if (Object.keys(row).length) next[profileId] = row;
+    else delete next[profileId];
+    saveExtra(next);
+  }
+
   function payTable() {
     const list = payRows();
     const page = H.paginateList("pay", list);
@@ -487,14 +559,15 @@ ${sheets}
         <div class="table-wrap">
           <table class="canva-pay-table">
             <thead>
-              <tr>${PAY_COLUMNS.map(([, label]) => `<th>${H.escapeHtml(label)}</th>`).join("")}</tr>
+              <tr>${PAY_COLUMNS.map(([key, label]) => `<th${EDITABLE_PAY_KEYS.has(key) ? ' class="canva-pay-editable"' : ""}>${H.escapeHtml(label)}</th>`).join("")}<th>Action</th></tr>
             </thead>
             <tbody>
               ${page.items.length ? page.items.map((profile) => `
-                <tr>${payCells(profile).map((cell) => `<td>${H.escapeHtml(cell)}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${PAY_COLUMNS.length}" class="empty-cell">Aucune ligne de paie.</td></tr>`}
+                <tr>${payCells(profile).map((cell, index) => `<td${EDITABLE_PAY_KEYS.has(PAY_COLUMNS[index][0]) ? ' class="canva-pay-editable"' : ""}>${H.escapeHtml(cell)}</td>`).join("")}<td class="canva-pay-action"><button type="button" class="outline-button" data-pay-edit="${H.escapeHtml(profile.id)}">Modifier</button></td></tr>`).join("") : `<tr><td colspan="${PAY_COLUMNS.length + 1}" class="empty-cell">Aucune ligne de paie.</td></tr>`}
             </tbody>
           </table>
         </div>
+        ${payEditForm()}
         ${H.renderTablePager(page)}
       </article>`;
   }
@@ -711,6 +784,12 @@ ${sheets}
         H.resetTablePage("pay");
         H.renderApp();
       }
+      if (event.target?.id === "pay-edit-form") {
+        event.preventDefault();
+        savePayEdit(event.target.dataset.profileId, event.target);
+        editingPayId = "";
+        H.renderApp();
+      }
       if (event.target?.id === "bank-filter") {
         event.preventDefault();
         const data = new FormData(event.target);
@@ -753,6 +832,7 @@ ${sheets}
       if (tab) {
         tableView = tab.dataset.canvaTable === "pay" ? "pay" : "ibi";
         if (tableView !== "ibi") editingId = "";
+        if (tableView !== "pay") editingPayId = "";
         H.renderApp();
         return;
       }
@@ -772,6 +852,19 @@ ${sheets}
       if (event.target?.id === "pay-filter-reset") {
         filters.query = "";
         H.resetTablePage("pay");
+        H.renderApp();
+        return;
+      }
+      const payEdit = event.target.closest?.("[data-pay-edit]");
+      if (payEdit) {
+        editingPayId = payEdit.dataset.payEdit || "";
+        tableView = "pay";
+        H.renderApp();
+        document.querySelector("#pay-edit-form")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if (event.target?.id === "pay-edit-cancel") {
+        editingPayId = "";
         H.renderApp();
         return;
       }
