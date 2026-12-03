@@ -343,15 +343,15 @@ function parseSelect(select) {
 }
 
 function isAdmin(user) {
-  return user?.role === "admin" || user?.role === "creator";
+  return user?.role === "admin" || user?.role === "admin_auto" || user?.role === "creator";
 }
 
 function isHr(user) {
-  return isAdmin(user) || user?.role === "rh";
+  return isAdmin(user) || user?.role === "rh" || user?.role === "assistant_rh";
 }
 
 function isManager(user) {
-  return isHr(user) || user?.role === "manager";
+  return isHr(user) || user?.role === "manager" || user?.role === "traffic";
 }
 
 async function reportIds(userId) {
@@ -521,6 +521,7 @@ async function conflictRowExists(fromSql, row, conflictCols) {
 
 async function prepareWriteRows(table, user, rows) {
   const attestationBatchUsed = Object.create(null);
+  const actor = REQUEST_TABLES.has(table) ? await loadActorAccess(user) : null;
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     if (table === "push_subscriptions") {
@@ -552,7 +553,12 @@ async function prepareWriteRows(table, user, rows) {
         await assertAttestationInsert(owner, type, attestationBatchUsed[batchKey] || 0);
         attestationBatchUsed[batchKey] = (attestationBatchUsed[batchKey] || 0) + 1;
       }
-      if (privileged) continue;
+      const ownAuto = actor?.role === "admin_auto" && owner === user.sub;
+      if (ownAuto) {
+        row.status = table === "punch_corrections" || table === "overtime_requests" ? "Approuve" : "Validé";
+        if (Object.prototype.hasOwnProperty.call(row, "workflow_step")) row.workflow_step = 99;
+      }
+      if (privileged || ownAuto) continue;
       if (row.user_id && row.user_id !== user.sub) {
         throw denied("Impossible de créer une demande pour un autre collaborateur.");
       }
@@ -585,19 +591,21 @@ async function loadActorAccess(user) {
 function actorCanWrite(actor, moduleId) {
   if (!actor || actor.bypass || actor.role === "creator") return true;
   if (actor.module_access) return Boolean(actor.module_access[moduleId]?.write);
-  if (actor.role === "admin") return true;
+  if (actor.role === "admin" || actor.role === "admin_auto") return true;
   if (moduleId === "pointeuse" || moduleId === "leave" || moduleId === "attestations") return true;
   if (moduleId === "planning" || moduleId === "team-punches") {
-    return actor.role === "manager" || actor.role === "rh";
+    return actor.role === "manager" || actor.role === "traffic" || actor.role === "rh" || actor.role === "assistant_rh";
   }
-  if (moduleId === "reports" || moduleId === "admin") return actor.role === "rh";
+  if (moduleId === "reports" || moduleId === "admin") {
+    return actor.role === "rh" || actor.role === "assistant_rh";
+  }
   return false;
 }
 
 function canManageDirectory(user, actor) {
-  if (user?.role === "creator") return true;
+  if (user?.role === "creator" || actor?.role === "creator") return true;
   if (actor?.module_access) return actorCanWrite(actor, "admin");
-  return isAdmin(user) || user?.role === "rh";
+  return isAdmin(user) || isHr(user) || actor?.role === "rh" || actor?.role === "assistant_rh";
 }
 
 function canWriteReports(user, actor) {
@@ -670,8 +678,8 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     }
   }
 
-  if (table === "profiles" && canManageDirectory(user, actor) && user?.role !== "admin" && user?.role !== "creator") {
-    const assignable = new Set(["employee", "support", "manager", "rh", "admin"]);
+  if (table === "profiles" && canManageDirectory(user, actor) && !isAdmin(user)) {
+    const assignable = new Set(["employee", "support", "manager", "traffic", "rh", "assistant_rh", "admin", "admin_auto"]);
     for (const row of rows) {
       if (row?.role === "creator" || (row?.role && !assignable.has(row.role))) {
         throw denied("Rôle refusé.");
@@ -695,10 +703,10 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     for (const row of existing) {
       if (row.id === user.sub) throw denied("Vous ne pouvez pas supprimer votre propre compte.");
     }
-    const removingAdmins = existing.filter((row) => row.role === "admin" || row.role === "creator").length;
+    const removingAdmins = existing.filter((row) => row.role === "admin" || row.role === "admin_auto" || row.role === "creator").length;
     if (removingAdmins) {
       const { rows } = await dbQuery(
-        "select count(*)::int as total from public.profiles where role in ('admin', 'creator')"
+        "select count(*)::int as total from public.profiles where role in ('admin', 'admin_auto', 'creator')"
       );
       if (Number(rows[0]?.total || 0) - removingAdmins < 1) {
         throw denied("Impossible de supprimer le dernier administrateur.");
@@ -822,7 +830,8 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
       const privileged = HR_REQUEST_TABLES.has(table)
         ? await canApproveHrTarget(user, row.user_id || user.sub)
         : await canApproveTarget(user, row.user_id || user.sub);
-      if (!privileged && !isPendingStatus(row.status)) {
+      const ownAuto = actor?.role === "admin_auto" && (row.user_id || user.sub) === user.sub;
+      if (!privileged && !ownAuto && !isPendingStatus(row.status)) {
         throw denied("Impossible de créer une demande déjà validée.");
       }
     }

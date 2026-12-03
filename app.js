@@ -309,15 +309,18 @@ let appData = {
 };
 
 const roleLabels = {
-  admin: "Administrateur",
-  rh: "RH",
+  employee: "Standard (Collaborateur)",
   manager: "Manager",
+  traffic: "Traffic manager",
+  assistant_rh: "Assistant RH",
+  admin: "Administrateur",
+  admin_auto: "Administrateur (auto validation)",
+  rh: "RH",
   support: "Support",
-  employee: "Collaborateur",
   creator: "Créateur"
 };
 
-const ASSIGNABLE_ROLES = ["employee", "support", "manager", "rh", "admin"];
+const ASSIGNABLE_ROLES = ["employee", "manager", "traffic", "assistant_rh", "admin", "admin_auto"];
 
 const SHOW_DEFERRED_ADMIN_CARDS = false;
 
@@ -376,17 +379,21 @@ const MODULE_ACCESS = [
 
 function moduleTemplateForRole(role) {
   const value = String(role || "employee").toLowerCase();
-  const audience = value === "admin" || value === "creator" || value === "rh"
+  const audience = ["admin", "admin_auto", "creator", "rh", "assistant_rh"].includes(value)
     ? "admin"
-    : value === "manager" ? "manager" : "employee";
+    : (value === "manager" || value === "traffic") ? "manager" : "employee";
   const nav = getDefaultNavVisibility();
+  const allWrites = MODULE_ACCESS.filter((mod) => mod.write).map((mod) => mod.id);
   const writes = {
     employee: ["pointeuse", "leave", "attestations"],
     support: ["pointeuse", "leave", "attestations"],
     manager: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
+    traffic: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
     rh: ["pointeuse", "leave", "attestations", "planning", "team-punches", "reports", "events", "admin"],
-    admin: MODULE_ACCESS.filter((mod) => mod.write).map((mod) => mod.id),
-    creator: MODULE_ACCESS.filter((mod) => mod.write).map((mod) => mod.id)
+    assistant_rh: ["pointeuse", "leave", "attestations", "planning", "team-punches", "reports", "events", "admin"],
+    admin: allWrites,
+    admin_auto: allWrites,
+    creator: allWrites
   };
   const allowed = new Set(writes[value] || writes.employee);
   const access = {};
@@ -425,7 +432,7 @@ function explicitModuleAccess(profile) {
 function moduleAccessForForm(profile) {
   const explicit = explicitModuleAccess(profile);
   if (explicit) return explicit;
-  if (profile && profile.tabs_unlocked === false && profile.role !== "admin" && profile.role !== "creator") {
+  if (profile && profile.tabs_unlocked === false && !isAdministratorRole(profile.role)) {
     return firstLoginModuleAccess();
   }
   return moduleTemplateForRole(profile?.role || "employee");
@@ -447,11 +454,13 @@ function readModuleAccessForm(data) {
 
 function legacyModuleWrite(role, pageId) {
   const value = String(role || "employee").toLowerCase();
-  if (value === "creator" || value === "admin") return true;
+  if (value === "creator" || value === "admin" || value === "admin_auto") return true;
   if (pageId === "pointeuse" || pageId === "leave" || pageId === "attestations") return true;
-  if (pageId === "planning" || pageId === "team-punches") return value === "manager" || value === "rh";
-  if (pageId === "reports") return value === "rh" || payrollEmails().includes(currentUserEmail());
-  if (pageId === "admin") return value === "rh";
+  if (pageId === "planning" || pageId === "team-punches") {
+    return ["manager", "traffic", "rh", "assistant_rh"].includes(value);
+  }
+  if (pageId === "reports") return value === "rh" || value === "assistant_rh" || payrollEmails().includes(currentUserEmail());
+  if (pageId === "admin") return value === "rh" || value === "assistant_rh";
   return false;
 }
 
@@ -1180,10 +1189,7 @@ function avatarForProfile(profile, index = 0, extraClass = "") {
 function profileRoleLabel(profile) {
   const parts = [];
   if (profile.department) parts.push(profile.department);
-  if (profile.role === "creator") parts.push("Créateur");
-  else if (profile.role === "admin") parts.push("Admin");
-  else if (profile.role === "manager") parts.push("Manager");
-  else if (profile.role === "support") parts.push("Support");
+  if (roleLabels[profile.role]) parts.push(roleLabels[profile.role]);
   return parts.join(" · ");
 }
 
@@ -1251,14 +1257,21 @@ function isCreator() {
   return Boolean(email && getStudioCreatorEmails().includes(email));
 }
 
+function isAdministratorRole(role) {
+  return role === "admin" || role === "admin_auto" || role === "creator";
+}
+
+function isAutoValidationRole(role = appData.profile?.role) {
+  return role === "admin_auto";
+}
+
 function isAdmin() {
-  const role = appData.profile?.role;
-  return role === "admin" || role === "creator";
+  return isAdministratorRole(appData.profile?.role);
 }
 
 function isRhRole(role) {
   const value = String(role || "").toLowerCase();
-  return value === "rh" || value === "admin" || value === "creator";
+  return value === "rh" || value === "assistant_rh" || value === "admin" || value === "admin_auto" || value === "creator";
 }
 
 function isHr() {
@@ -1287,11 +1300,14 @@ function isStudioCreatorEmail(email) {
 
 function renderUserRolePills() {
   const pills = [];
-  if (appData.profile?.role === "rh" || (isHr() && !isAdmin() && !isCreator())) {
+  const role = appData.profile?.role;
+  if (role === "assistant_rh") pills.push(`<span class="admin-pill">Assistant RH</span>`);
+  else if (role === "rh" || (isHr() && !isAdmin() && !isCreator())) {
     pills.push(`<span class="admin-pill">RH</span>`);
   }
-  if (appData.profile?.role === "support") pills.push(`<span class="admin-pill">Support</span>`);
-  if (appData.profile?.role === "manager") pills.push(`<span class="admin-pill">Manager</span>`);
+  if (role === "support") pills.push(`<span class="admin-pill">Support</span>`);
+  if (role === "traffic") pills.push(`<span class="admin-pill">Traffic manager</span>`);
+  if (role === "manager") pills.push(`<span class="admin-pill">Manager</span>`);
   if (isAdmin()) pills.push(`<span class="admin-pill">Admin</span>`);
   if (isCreator()) pills.push(`<span class="creator-pill">Créateur</span>`);
   return pills.join("");
@@ -1299,8 +1315,8 @@ function renderUserRolePills() {
 
 function getNavAudienceRole() {
   const role = appData.profile?.role || "employee";
-  if (role === "admin" || role === "creator" || role === "rh") return "admin";
-  if (role === "manager" || hasDirectReports()) return "manager";
+  if (["admin", "admin_auto", "creator", "rh", "assistant_rh"].includes(role)) return "admin";
+  if (role === "manager" || role === "traffic" || hasDirectReports()) return "manager";
   return "employee";
 }
 
@@ -3566,7 +3582,7 @@ function managerOptions(selectedId = "", excludeId = "") {
 }
 
 function roleOptions(selectedRole = "employee") {
-  const roles = selectedRole === "creator" ? ["creator", ...ASSIGNABLE_ROLES] : ASSIGNABLE_ROLES;
+  const roles = [...ASSIGNABLE_ROLES];
   return roles.map((role) => {
     const selected = role === selectedRole ? " selected" : "";
     return `<option value="${role}"${selected}>${roleLabels[role] || role}</option>`;
@@ -3809,8 +3825,8 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
     return;
   }
   if (profileId) {
-    if (profileId === session.user.id && payload.role !== "admin" && appData.profile?.role === "admin") {
-      const adminCount = appData.orgProfiles.filter((profile) => profile.role === "admin").length;
+    if (profileId === session.user.id && !isAdministratorRole(payload.role) && isAdministratorRole(appData.profile?.role)) {
+      const adminCount = countAdmins();
       if (adminCount <= 1) {
         throw new Error("Vous êtes le dernier administrateur. Ajoutez un autre admin avant de modifier votre rôle.");
       }
@@ -4298,12 +4314,12 @@ function parseAdminAssignPatch(data) {
 }
 
 function countAdmins() {
-  return (appData.orgProfiles || []).filter((profile) => profile.role === "admin" || profile.role === "creator").length;
+  return (appData.orgProfiles || []).filter((profile) => isAdministratorRole(profile.role)).length;
 }
 
 function canDeleteAdminProfile(profile) {
   if (!profile?.id || profile.id === session?.user?.id) return false;
-  if (profile.role === "admin" || profile.role === "creator") return countAdmins() > 1;
+  if (isAdministratorRole(profile.role)) return countAdmins() > 1;
   return true;
 }
 
@@ -4338,9 +4354,11 @@ async function persistAdminAssign(profiles, patch) {
     const next = { ...patch };
     if (next.manager_id === profile.id) delete next.manager_id;
     if (next.role) {
-      if (profile.role === "creator" || (profile.role === "admin" && next.role !== "admin" && remainingAdmins <= 1)) {
+      const wasAdmin = isAdministratorRole(profile.role);
+      const staysAdmin = isAdministratorRole(next.role);
+      if (profile.role === "creator" || (wasAdmin && !staysAdmin && remainingAdmins <= 1)) {
         delete next.role;
-      } else if (profile.role === "admin" && next.role !== "admin") {
+      } else if (wasAdmin && !staysAdmin) {
         remainingAdmins -= 1;
       }
     }
@@ -4740,7 +4758,7 @@ function isCadreForAdvance(profile = appData.profile) {
   if (isDirecteurLike(profile)) return true;
   if (["manager", "codir"].includes(String(profile?.leave_grade || "").toLowerCase())) return true;
   const role = String(profile?.role || "").toLowerCase();
-  return role === "manager" || role === "admin" || role === "creator";
+  return role === "manager" || role === "admin" || role === "admin_auto" || role === "creator";
 }
 
 function minAdvanceMonths(profile = appData.profile) {
@@ -13247,7 +13265,7 @@ function getLeaveGrade(profile = appData.profile) {
   if (LEAVE_ACCRUAL[explicit]) return explicit;
   const title = String(profile?.job_title || "").toLowerCase();
   if (title.includes("codir") || title.includes("directeur")) return "codir";
-  if (profile?.role === "manager" || profile?.role === "admin" || profile?.role === "creator") return "manager";
+  if (["manager", "traffic", "admin", "admin_auto", "creator"].includes(profile?.role)) return "manager";
   return "employee";
 }
 
@@ -14019,7 +14037,7 @@ function bindPageEvents() {
         time: requestedTimeValue(data),
         punchKind: data.get("punch_kind") || "in",
         reason: data.get("reason"),
-        status: "A valider"
+        status: isAutoValidationRole() ? "Approuve" : "A valider"
       };
       if (usesDatabase()) {
         await insertPunchCorrectionRow({
@@ -14786,8 +14804,8 @@ function bindPageEvents() {
         motif: def?.label || type,
         attachmentName: data.get("file")?.name || "",
         comment: data.get("comment") || "",
-        workflowStep: 1,
-        status: `A valider — ${first?.role || "Manager N+1"}`,
+        workflowStep: isAutoValidationRole() ? 99 : 1,
+        status: isAutoValidationRole() ? "Validé" : `A valider — ${first?.role || "Manager N+1"}`,
         userId: session?.user?.id
       };
 
@@ -14803,7 +14821,7 @@ function bindPageEvents() {
           half_day: payload.halfDay || null,
           motif: payload.motif || null,
           attachment_name: payload.attachmentName || null,
-          workflow_step: 1,
+          workflow_step: payload.workflowStep,
           comment: payload.comment,
           status: payload.status
         });
@@ -14846,7 +14864,7 @@ function bindPageEvents() {
         amount,
         reason: String(data.get("reason") || "").trim(),
         requestedDate: String(data.get("requested_date") || "") || null,
-        status: "A valider"
+        status: isAutoValidationRole() ? "Validé" : "A valider"
       };
 
       if (usesDatabase()) {
@@ -14907,7 +14925,7 @@ function bindPageEvents() {
             user_id: session.user.id,
             document_type: type,
             reason,
-            status: "A valider"
+            status: isAutoValidationRole() ? "Validé" : "A valider"
           }))
         );
         if (error) throw error;
@@ -14965,7 +14983,7 @@ function bindPageEvents() {
             user_id: session.user.id,
             document_type: type,
             reason,
-            status: "A valider"
+            status: isAutoValidationRole() ? "Validé" : "A valider"
           }))
         );
         if (error) throw error;

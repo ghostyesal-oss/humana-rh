@@ -482,7 +482,7 @@ export async function finishMicrosoftLogin(req, res) {
           role,
           row?.job_title || (privileged ? "Administrateur" : "Collaborateur"),
           row?.department || "General",
-          privileged || role === "admin" || role === "creator"
+          privileged || ["admin", "admin_auto", "creator", "rh", "assistant_rh"].includes(role)
         ]
       );
       profile = created.rows[0];
