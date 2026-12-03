@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { adminQuery, withAdmin, withUser } from "./db.js";
 import { assertJwtSecret } from "./jwt-secret.js";
+import { noteActiveUser } from "./obs.js";
 import {
   jwtMaxAgeMs,
   jwtTtl,
@@ -327,6 +328,7 @@ export function requireAuth(req, res, next) {
         email: profile.email || payload.email,
         epoch: Number(profile.session_epoch) || 1
       };
+      noteActiveUser(payload.sub);
       next();
     })
     .catch((error) => next(error));

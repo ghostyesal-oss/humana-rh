@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import express from "express";
 import cookieParser from "cookie-parser";
 import cors from "cors";
@@ -28,7 +29,14 @@ import { listBankAccounts, readBankAccount, saveBankAccount } from "./bank-accou
 import { ensureBankSchema } from "./bank-db.js";
 import { runMigrations } from "./migrate.js";
 import { logSensitiveAccess, purgeAuditLog, query } from "./db.js";
-import { buildHealth, installProcessHandlers, logJson, requestLogger } from "./obs.js";
+import {
+  buildHealth,
+  installProcessHandlers,
+  logJson,
+  noteActiveUser,
+  prometheusMetrics,
+  requestLogger
+} from "./obs.js";
 import { publicSftpStatus, runEmployeeSync, startEmployeeSchedule } from "./sftp-sync.js";
 installProcessHandlers();
 
@@ -152,6 +160,19 @@ app.get("/api/health", async (_req, res) => {
   res.status(payload.ok ? 200 : 503).json(payload);
 });
 
+// Supervision (Prometheus) : désactivé tant que METRICS_TOKEN n'est pas défini.
+app.get("/api/metrics", (req, res) => {
+  const expected = String(process.env.METRICS_TOKEN || "");
+  if (expected.length < 24) return res.status(404).json({ error: "Not found" });
+  const header = String(req.headers.authorization || "");
+  const given = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  if (!crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: "Unauthorized" });
+  res.set("Cache-Control", "no-store");
+  res.type("text/plain; version=0.0.4; charset=utf-8").send(prometheusMetrics());
+});
+
 app.get("/api/auth/microsoft", authLimiter, startMicrosoftLogin);
 app.get("/api/auth/microsoft/callback", authLimiter, finishMicrosoftLogin);
 
@@ -172,6 +193,7 @@ app.get("/api/auth/session", async (req, res) => {
   if (!sessionMatchesProfile(user, profile)) {
     return res.json({ data: { session: null }, error: null });
   }
+  noteActiveUser(user.sub);
   res.json({ data: { session: sessionPayload(user, profile) }, error: null });
 });
 

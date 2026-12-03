@@ -47,6 +47,64 @@ export function noteRequest(status, ms) {
   if (Number.isFinite(ms)) pushLatency(Math.max(0, Math.round(ms)));
 }
 
+/* ---------- Utilisateurs connectés (activité récente, en mémoire) ---------- */
+
+const ACTIVE_WINDOWS_MS = { "1m": 60_000, "5m": 300_000, "15m": 900_000 };
+const ACTIVE_RETENTION_MS = 15 * 60_000;
+const MAX_TRACKED_USERS = 20_000;
+const activeUsers = new Map();
+
+/** Enregistre qu'un utilisateur authentifié vient d'être actif (id uniquement, aucune donnée perso). */
+export function noteActiveUser(userId) {
+  const id = String(userId || "");
+  if (!id) return;
+  activeUsers.delete(id);
+  activeUsers.set(id, Date.now());
+  if (activeUsers.size > MAX_TRACKED_USERS) {
+    const oldest = activeUsers.keys().next().value;
+    activeUsers.delete(oldest);
+  }
+}
+
+export function activeUsersSnapshot(now = Date.now()) {
+  const counts = Object.fromEntries(Object.keys(ACTIVE_WINDOWS_MS).map((key) => [key, 0]));
+  for (const [id, seenAt] of activeUsers) {
+    const age = now - seenAt;
+    if (age > ACTIVE_RETENTION_MS) {
+      activeUsers.delete(id);
+      continue;
+    }
+    for (const [key, windowMs] of Object.entries(ACTIVE_WINDOWS_MS)) {
+      if (age <= windowMs) counts[key] += 1;
+    }
+  }
+  return counts;
+}
+
+/** Format texte Prometheus. */
+export function prometheusMetrics() {
+  const snap = metricsSnapshot();
+  const active = activeUsersSnapshot();
+  const lines = [
+    "# HELP humana_utilisateurs_connectes Utilisateurs authentifiés distincts actifs sur la fenêtre.",
+    "# TYPE humana_utilisateurs_connectes gauge",
+    ...Object.entries(active).map(([window, n]) => `humana_utilisateurs_connectes{fenetre="${window}"} ${n}`),
+    "# HELP humana_api_requetes_total Requêtes traitées par l'API depuis le démarrage.",
+    "# TYPE humana_api_requetes_total counter",
+    `humana_api_requetes_total ${snap.requests}`,
+    "# HELP humana_api_erreurs_5xx_total Réponses 5xx depuis le démarrage.",
+    "# TYPE humana_api_erreurs_5xx_total counter",
+    `humana_api_erreurs_5xx_total ${snap.errors5xx}`,
+    "# HELP humana_api_latence_ms Latence API (200 dernières requêtes).",
+    "# TYPE humana_api_latence_ms gauge",
+    `humana_api_latence_ms{quantile="0.5"} ${snap.latencyMs.p50}`,
+    `humana_api_latence_ms{quantile="0.95"} ${snap.latencyMs.p95}`,
+    "# TYPE humana_api_uptime_seconds gauge",
+    `humana_api_uptime_seconds ${snap.uptimeSec}`
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
 export function metricsSnapshot() {
   return {
     uptimeSec: Math.max(0, Math.round((Date.now() - startedAt) / 1000)),
