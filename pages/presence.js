@@ -1,4 +1,4 @@
-/* Page "presence" : semaine de présence des directeurs. */
+/* Page "presence" : semaine de présence des administrateurs. */
 (function (H) {
   "use strict";
 
@@ -88,6 +88,7 @@
       return `<article class="card error-card"><p class="error-message">La présence direction n'est pas encore disponible. Redémarrez l'API pour appliquer la mise à jour.</p></article>`;
     }
 
+    const canEdit = H.canWriteModule("presence");
     const roster = board.roster.slice().sort((left, right) => {
       if (left.id === selfId) return -1;
       if (right.id === selfId) return 1;
@@ -113,15 +114,15 @@
           const dateKey = keyOf(date);
           const mode = modeOf(board.rows, profile.id, dateKey);
           const selected = dateKey === focus ? " is-selected" : "";
-          const label = `${profile.full_name || "Directeur"}, ${dayTitle(date)}, ${modeLabel(mode)}`;
-          if (!mine) {
+          const label = `${profile.full_name || "Administrateur"}, ${dayTitle(date)}, ${modeLabel(mode)}`;
+          if (!mine || !canEdit) {
             return `<td class="${selected}"><span class="presence-cell is-${mode || "empty"}" aria-label="${H.escapeHtml(label)}">${shortLabel(mode)}</span></td>`;
           }
           return `<td class="${selected}"><button type="button" class="presence-cell is-${mode || "empty"}" data-presence-cycle="${dateKey}" aria-label="${H.escapeHtml(label)}">${shortLabel(mode)}</button></td>`;
         }).join("");
-        return `<tr class="${mine ? "is-self" : ""}"><th><div class="presence-person">${H.avatarForProfile(profile, index)}<span><strong>${H.escapeHtml(profile.full_name || "Directeur")}</strong><small>${H.escapeHtml(meta || "Direction")}${mine ? " · Vous" : ""}</small></span></div></th>${cells}</tr>`;
+        return `<tr class="${mine ? "is-self" : ""}"><th><div class="presence-person">${H.avatarForProfile(profile, index)}<span><strong>${H.escapeHtml(profile.full_name || "Administrateur")}</strong><small>${H.escapeHtml(meta || "Administration")}${mine ? " · Vous" : ""}</small></span></div></th>${cells}</tr>`;
       }).join("")
-      : `<tr><td colspan="6" class="presence-empty">Aucun directeur actif n'est identifié. Le grade CODIR, ou un intitulé Directeur / Directrice, ouvre cette vue.</td></tr>`;
+      : `<tr><td colspan="6" class="presence-empty">Aucun administrateur actif n'est identifié.</td></tr>`;
 
     return `
       <section class="presence-page">
@@ -132,10 +133,10 @@
             <button type="button" class="outline-button" data-presence-today>Aujourd'hui</button>
           </div>
           <p class="presence-range"><strong>${H.escapeHtml(startLabel)} – ${H.escapeHtml(endLabel)}</strong><span>Lundi au vendredi</span></p>
-          <div class="presence-actions">
+          ${canEdit ? `<div class="presence-actions">
             <button type="button" class="primary" data-presence-week="onsite">Ma semaine sur site</button>
             <button type="button" class="outline-button" data-presence-week="remote">Ma semaine en télétravail</button>
-          </div>
+          </div>` : ""}
         </div>
         <div class="presence-kpis">
           <article class="presence-kpi is-site"><span>Sur site</span><strong>${onsite.length}</strong><p>${H.escapeHtml(namesOf(onsite))}</p><small>${H.escapeHtml(dayTitle(focusDate))}</small></article>
@@ -144,11 +145,11 @@
         </div>
         <div class="presence-board">
           <table>
-            <thead><tr><th>Direction</th>${head}</tr></thead>
+            <thead><tr><th>Administrateur</th>${head}</tr></thead>
             <tbody>${body}</tbody>
           </table>
         </div>
-        <form class="presence-range-form" id="presence-range-form">
+        ${canEdit ? `<form class="presence-range-form" id="presence-range-form">
           <div>
             <strong>Autre période</strong>
             <p>Les samedis et dimanches ne sont pas inscrits.</p>
@@ -158,7 +159,7 @@
           <button type="submit" class="primary" name="mode" value="onsite">Sur site</button>
           <button type="submit" class="outline-button" name="mode" value="remote">Télétravail</button>
         </form>
-        <p class="presence-hint">Cliquez un jour de votre ligne : Site, puis Télétravail, puis vide. Les autres lignes sont en lecture seule.</p>
+        <p class="presence-hint">Cliquez un jour de votre ligne : Site, puis Télétravail, puis vide. Les autres lignes sont en lecture seule.</p>` : `<p class="presence-hint">Lecture seule. L'écriture se donne dans Administration, module Présence direction.</p>`}
       </section>`;
   }
 

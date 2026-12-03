@@ -335,6 +335,7 @@ const NAV_VISIBILITY_PAGES = [
   { id: "planning", label: "Planning" },
   { id: "events", label: "Événements" },
   { id: "hierarchy", label: "Hiérarchie" },
+  { id: "presence", label: "Présence direction" },
   { id: "journal", label: "Journal" },
   { id: "admin", label: "Administration" }
 ];
@@ -357,6 +358,7 @@ function getDefaultNavVisibility() {
     planning: { admin: true, manager: true, employee: false },
     events: { admin: true, manager: true, employee: true },
     hierarchy: { admin: true, manager: true, employee: true },
+    presence: { admin: true, manager: false, employee: false },
     journal: { admin: true, manager: false, employee: false },
     admin: { admin: true, manager: false, employee: false }
   };
@@ -368,6 +370,7 @@ const MODULE_ACCESS = [
   { id: "leave", label: "Congés", write: "Créer une demande" },
   { id: "attestations", label: "Demande RH", write: "Envoyer une demande" },
   { id: "hierarchy", label: "Hiérarchie" },
+  { id: "presence", label: "Présence direction", write: "Indiquer sa présence" },
   { id: "events", label: "Événements", write: "Publier" },
   { id: "planning", label: "Planning", write: "Importer ou modifier" },
   { id: "team-punches", label: "Pointages équipe", write: "Valider et rectifier" },
@@ -419,9 +422,11 @@ function firstLoginModuleAccess() {
 function explicitModuleAccess(profile) {
   const raw = profile?.module_access;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const presenceFallback = moduleTemplateForRole(profile?.role || "employee").presence || {};
   const access = {};
   MODULE_ACCESS.forEach((mod) => {
-    const item = raw[mod.id] || {};
+    const hasOwn = Object.prototype.hasOwnProperty.call(raw, mod.id);
+    const item = hasOwn ? (raw[mod.id] || {}) : (mod.id === "presence" ? presenceFallback : {});
     const write = Boolean(mod.write) && Boolean(item.write);
     const read = mod.read === "always" || write || Boolean(item.read);
     access[mod.id] = { read, write };
@@ -526,7 +531,7 @@ const pages = {
   planning: ["Planning", "Grille d'équipe, journal et écarts par département."],
   events: ["Événements", "Annonces, réunions et temps forts partagés par les administrateurs."],
   hierarchy: ["Hiérarchie", "Votre manager, votre équipe et l'organigramme."],
-  presence: ["Présence direction", "Qui est sur site, et qui est en télétravail."],
+  presence: ["Présence direction", "Les administrateurs indiquent qui est sur site et qui est en télétravail."],
   plateau: ["Plateau", "Plan des étages et affectation des places."],
   bank: ["Informations bancaires", ""],
   "team-punches": ["Pointages équipe", "Admin : tous les collaborateurs. Manager : son équipe directe."],
@@ -1681,7 +1686,7 @@ function canViewPrivacy() {
 
 function canAccessPage(pageId) {
   if (pageId === "plateau") return false;
-  if (pageId === "presence") return isDirecteurLike(appData.profile);
+
   if (hasFirstLoginTabs()) return pageId === "home" || pageId === "pointeuse";
   if (pageId === "privacy") return canViewPrivacy();
   if (pageId === "creator") return isCreator();
@@ -3299,27 +3304,31 @@ function isCurrentCollaborator(profile) {
 
 function directorRosterFromProfiles(profiles) {
   return (profiles || [])
-    .filter((profile) => isDirecteurLike(profile) && isCurrentCollaborator(profile))
+    .filter((profile) => isAdministratorRole(profile.role) && isCurrentCollaborator(profile))
     .sort((left, right) => String(left.full_name || "").localeCompare(String(right.full_name || ""), "fr"));
 }
 
-function directorBoard() {
+function placeSelfOnPresenceRoster(roster) {
   const self = appData.profile;
-  if (!isDirecteurLike(self)) return { roster: [], rows: [], missing: false };
+  const next = (roster || []).slice();
+  if (canWriteModule("presence") && self?.id && isCurrentCollaborator(self) && !next.some((profile) => profile.id === self.id)) next.unshift(self);
+  return next;
+}
+
+function directorBoard() {
+  if (!canAccessPage("presence")) return { roster: [], rows: [], missing: false };
   if (!usesDatabase()) {
-    const roster = directorRosterFromProfiles(appData.orgProfiles);
-    if (self?.id && !roster.some((profile) => profile.id === self.id)) roster.unshift(self);
-    return { roster, rows: loadStore("directorPresence", []), missing: false };
+    return { roster: placeSelfOnPresenceRoster(directorRosterFromProfiles(appData.orgProfiles)), rows: loadStore("directorPresence", []), missing: false };
   }
   return {
-    roster: directorRosterFromProfiles(appData.directorRoster || []),
+    roster: placeSelfOnPresenceRoster(directorRosterFromProfiles(appData.directorRoster || [])),
     rows: Array.isArray(appData.directorPresence) ? appData.directorPresence : [],
     missing: Boolean(appData.directorBoardMissing)
   };
 }
 
 async function loadDirectorBoard() {
-  if (!isDirecteurLike(appData.profile)) {
+  if (!canAccessPage("presence")) {
     appData.directorRoster = [];
     appData.directorPresence = [];
     appData.directorBoardMissing = false;
@@ -3333,7 +3342,7 @@ async function loadDirectorBoard() {
   }
   const rosterRes = await supabaseClient
     .from("director_directory")
-    .select("id,full_name,job_title,department,division_name,leave_grade,email")
+    .select("id,full_name,job_title,department,division_name,leave_grade,email,role")
     .order("full_name")
     .limit(200);
   const presenceRes = await supabaseClient
@@ -3357,7 +3366,7 @@ async function loadDirectorBoard() {
 
 async function setDirectorPresence(input) {
   const userId = session?.user?.id;
-  if (!userId || !isDirecteurLike(appData.profile)) throw new Error("Réservé aux directeurs.");
+  if (!userId || !canWriteModule("presence")) throw new Error("Droit d'écriture manquant sur Présence direction.");
   const mode = input?.mode === "onsite" || input?.mode === "remote" ? input.mode : "";
   const dates = [...new Set((Array.isArray(input?.dates) ? input.dates : [input?.date])
     .map((value) => String(value || "").slice(0, 10))

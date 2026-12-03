@@ -1,4 +1,4 @@
--- Présence direction : sur site ou télétravail, visible entre directeurs uniquement.
+-- Présence direction : sur site ou télétravail, visible entre administrateurs uniquement.
 
 create table if not exists public.director_presence (
   id uuid primary key default gen_random_uuid(),
@@ -23,22 +23,22 @@ drop policy if exists director_presence_update on public.director_presence;
 drop policy if exists director_presence_delete on public.director_presence;
 
 create policy director_presence_select on public.director_presence
-  for select using (public.humana_is_director());
+  for select using (public.humana_is_admin());
 
 create policy director_presence_insert on public.director_presence
-  for insert with check (public.humana_is_director() and user_id = auth.uid());
+  for insert with check (public.humana_is_admin() and user_id = auth.uid());
 
 create policy director_presence_update on public.director_presence
-  for update using (public.humana_is_director() and user_id = auth.uid())
-  with check (public.humana_is_director() and user_id = auth.uid());
+  for update using (public.humana_is_admin() and user_id = auth.uid())
+  with check (public.humana_is_admin() and user_id = auth.uid());
 
 create policy director_presence_delete on public.director_presence
-  for delete using (public.humana_is_director() and user_id = auth.uid());
+  for delete using (public.humana_is_admin() and user_id = auth.uid());
 
 grant select, insert, update, delete on public.director_presence to humana_app;
 
--- Vue en security definer : un directeur voit les autres directeurs,
--- sans ouvrir le reste de l'annuaire. humana_is_director() lit auth.uid().
+-- Vue en security definer : un administrateur voit les autres administrateurs,
+-- sans ouvrir le reste de l'annuaire. humana_is_admin() lit auth.uid().
 create or replace view public.director_directory
 with (security_invoker = false) as
 select
@@ -48,17 +48,13 @@ select
   job_title,
   department,
   division_name,
-  leave_grade
+  leave_grade,
+  role
 from public.profiles
-where public.humana_is_director()
+where public.humana_is_admin()
+  and role in ('admin', 'admin_auto', 'creator')
   and coalesce(employment_status, 'active') <> 'departed'
-  and (left_at is null or left_at > current_date)
-  and (
-    leave_grade = 'codir'
-    or lower(coalesce(job_title, '')) like '%directeur%'
-    or lower(coalesce(job_title, '')) like '%directrice%'
-    or lower(coalesce(job_title, '')) like '%codir%'
-  );
+  and (left_at is null or left_at > current_date);
 
 revoke all on public.director_directory from public;
 grant select on public.director_directory to humana_app;

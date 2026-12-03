@@ -388,13 +388,36 @@ async function canReviewTeamTarget(user, actor, targetUserId) {
   return reports.includes(targetUserId);
 }
 
-async function callerIsDirector(user) {
-  if (!user?.sub) return false;
+function presenceAudience(role) {
+  const value = String(role || "employee").toLowerCase();
+  if (["admin", "admin_auto", "creator", "rh", "assistant_rh"].includes(value)) return "admin";
+  if (value === "manager" || value === "traffic") return "manager";
+  return "employee";
+}
+
+async function callerPresenceAccess(user) {
+  if (!user?.sub) return { read: false, write: false };
+  const actor = await loadActorAccess(user);
+  const role = actor?.role || user.role;
+  const stored = actor?.module_access;
+  const privileged = isAdmin(user) || role === "admin" || role === "admin_auto" || role === "creator";
+  if (stored && Object.prototype.hasOwnProperty.call(stored, "presence")) {
+    const item = stored.presence || {};
+    const write = Boolean(item.write);
+    return { read: write || Boolean(item.read), write };
+  }
+  if (stored) return privileged ? { read: true, write: true } : { read: false, write: false };
+  let audience = presenceAudience(role);
+  if (audience === "employee" && (await reportIds(user.sub)).length) audience = "manager";
   const { rows } = await dbQuery(
-    "select leave_grade, job_title from public.profiles where id = $1 limit 1",
-    [user.sub]
+    "select value from public.app_settings where key = 'nav_visibility' limit 1",
+    []
   );
-  return isDirectorProfile(rows[0]);
+  const nav = rows[0]?.value?.presence;
+  const read = nav && Object.prototype.hasOwnProperty.call(nav, audience)
+    ? nav[audience] !== false
+    : audience === "admin";
+  return { read: Boolean(read), write: Boolean(read) && privileged };
 }
 
 function isDirectorProfile(profile) {
@@ -425,7 +448,7 @@ async function teamScopeIds(user) {
 
 async function applyReadScope(table, user, filters) {
   if (table === "director_presence" || table === "director_directory") {
-    if (!(await callerIsDirector(user))) throw denied("Réservé aux directeurs.");
+    if (!(await callerPresenceAccess(user)).read) throw denied("Droit de lecture manquant sur Présence direction.");
     return filters;
   }
   const admin = isAdmin(user);
@@ -674,7 +697,7 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
 
   if (table === "director_directory") throw denied("Accès refusé.");
   if (table === "director_presence") {
-    if (!(await callerIsDirector(user))) throw denied("Réservé aux directeurs.");
+    if (!(await callerPresenceAccess(user)).write) throw denied("Droit d'écriture manquant sur Présence direction.");
     if (op === "insert" || op === "upsert") {
       for (const row of rows) {
         if (!row || row.user_id !== user.sub) throw denied("Vous ne pouvez indiquer que votre propre présence.");
