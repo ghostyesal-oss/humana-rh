@@ -1845,7 +1845,13 @@ function gtaItemUserId(item) {
 }
 
 function gtaItemDate(item) {
-  return item?.date || item?.punch_date || item?.work_date || "";
+  const raw = item?.date || item?.punch_date || item?.work_date || "";
+  if (!raw) return "";
+  const text = raw instanceof Date ? raw.toISOString() : String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  if (/^\d{4}-\d{2}-\d{2}T00:00:00(?:\.000)?Z$/.test(text)) return text.slice(0, 10);
+  const key = companyDateKey(text);
+  return /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : text.slice(0, 10);
 }
 
 function gtaItemCreated(item) {
@@ -5081,19 +5087,23 @@ function formatDayCorrectionSummary(userId, dayKey) {
   const source = approved.length ? approved : items;
   const who = source.map((item) => {
     const reviewerId = item.reviewed_by || item.reviewedBy;
+    if (reviewerId && reviewerId === session?.user?.id) return getUserName();
     if (reviewerId) return profileById(reviewerId)?.full_name || item.reviewedByName || "Valideur";
     if (item.reviewedByName) return item.reviewedByName;
     if (approved.length) return getUserName();
     return `Demande : ${profileById(gtaItemUserId(item))?.full_name || "collaborateur"}`;
   }).filter((value, index, list) => value && list.indexOf(value) === index).join(", ");
-  const motif = source.map((item) => {
+  const hours = source.map((item) => {
     const kind = formatPunchKind(item.punch_kind || item.punchKind || item.kind || "");
     const time = String(item.time || item.requested_time || "").slice(0, 5);
-    const reason = item.reason || "Sans motif";
-    return `${kind}${time ? ` ${time}` : ""} — ${reason}`;
-  }).join(" | ");
+    return [kind, time].filter(Boolean).join(" ");
+  }).filter(Boolean).join(" | ");
+  const motif = source.map((item) => String(item.reason || "").trim()).filter(Boolean)
+    .filter((value, index, list) => list.indexOf(value) === index)
+    .join(" | ");
+  const state = approved.length ? "Oui" : (pending.length ? "En attente" : "Non");
   return {
-    rectified: approved.length ? "Oui" : (pending.length ? "En attente" : "Non"),
+    rectified: hours ? `${state} · ${hours}` : state,
     who: who || "—",
     motif: motif || "—"
   };
