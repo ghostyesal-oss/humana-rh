@@ -3516,9 +3516,8 @@ async function loadHrAlerts(userId) {
 }
 
 function birthdayChip(fullName) {
-  return `<span class="birthday-person" tabindex="0">
+  return `<span class="birthday-person" title="${escapeHtml(fullName)}">
     <span class="birthday-initials">${escapeHtml(birthdayInitials(fullName))}</span>
-    <span class="birthday-pop" role="tooltip">${escapeHtml(fullName)}</span>
   </span>`;
 }
 

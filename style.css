@@ -1848,16 +1848,6 @@ button.brand:focus-visible {
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  transition: transform 0.25s ease, box-shadow 0.25s ease;
-}
-
-.card:hover,
-.stat-card:hover,
-.hours-card:hover,
-.balance-card:hover,
-.home-widget:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(2, 35, 65, 0.12);
 }
 
 .card { padding: var(--s3) var(--s4); }
@@ -1906,11 +1896,6 @@ button.brand:focus-visible {
   overflow: visible;
   position: relative;
   z-index: 4;
-}
-
-.page-spacer.card.punch-history-card:hover,
-.card:has(.day-timeline):hover {
-  transform: none;
 }
 
 .home-widget:nth-child(3),
@@ -3635,7 +3620,6 @@ tbody tr:hover td { background: var(--surface-2); }
     0 1px 0 rgba(255, 255, 255, 0.8) inset,
     0 6px 14px rgba(0, 22, 44, 0.07);
   text-align: left;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .org-pyramid-card {
@@ -3653,12 +3637,6 @@ tbody tr:hover td { background: var(--surface-2); }
     0 12px 28px rgba(0, 70, 254, 0.1),
     inset 0 1px 0 rgba(255, 255, 255, 0.5);
   text-align: center;
-  transform: translateZ(0);
-  transform-style: preserve-3d;
-  transition:
-    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.35s ease,
-    border-color 0.25s ease;
 }
 
 .hierarchy-org-card .org-pyramid-card::before {
@@ -3672,14 +3650,6 @@ tbody tr:hover td { background: var(--surface-2); }
 
 .hierarchy-org-card .org-pyramid-card::after {
   display: none;
-}
-
-.hierarchy-org-card .org-pyramid-card:hover {
-  transform: none;
-  border-color: rgba(0, 70, 254, 0.34);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.85) inset,
-    0 8px 18px rgba(0, 70, 254, 0.14);
 }
 
 .hierarchy-org-card .org-pyramid-card.has-team {
@@ -3708,19 +3678,6 @@ tbody tr:hover td { background: var(--surface-2); }
   border-radius: inherit;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0%, transparent 55%);
   pointer-events: none;
-}
-
-.org-pyramid-card:hover {
-  transform: translateY(-6px) rotateX(3deg) translateZ(14px);
-  border-color: rgba(0, 70, 254, 0.3);
-  box-shadow:
-    0 8px 16px rgba(0, 22, 44, 0.1),
-    0 22px 44px rgba(0, 70, 254, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55);
-}
-
-.org-branch[data-depth="0"] .org-pyramid-card:hover {
-  transform: translateY(-8px) rotateX(3deg) translateZ(24px);
 }
 
 .org-pyramid-card.has-team {
@@ -3781,7 +3738,6 @@ tbody tr:hover td { background: var(--surface-2); }
   box-shadow:
     0 4px 12px rgba(0, 22, 44, 0.14),
     inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  transform: translateZ(10px);
 }
 
 .hierarchy-org-card .org-branch[data-depth="0"] .avatar.org-avatar {
@@ -3891,10 +3847,8 @@ tbody tr:hover td { background: var(--surface-2); }
   width: auto;
 }
 
-.hierarchy-org-card .org-branch .org-pyramid-card,
-.hierarchy-org-card .org-branch .org-pyramid-card:hover {
+.hierarchy-org-card .org-branch .org-pyramid-card {
   width: min(460px, 72vw);
-  transform: none;
 }
 
 .team-grid {
@@ -3921,7 +3875,6 @@ tbody tr:hover td { background: var(--surface-2); }
 
 .hierarchy-org-card {
   overflow: visible;
-  perspective: 1200px;
   border: 1px solid rgba(0, 70, 254, 0.12);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent 120px),
@@ -4262,13 +4215,6 @@ tbody tr:hover td { background: var(--surface-2); }
     0 2px 4px rgba(0, 22, 44, 0.05),
     0 8px 20px rgba(0, 22, 44, 0.06),
     inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  transform: translateZ(0);
-  transform-style: preserve-3d;
-  transition:
-    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.35s ease,
-    border-color 0.25s ease,
-    background 0.25s ease;
 }
 
 .chain-item::before,
@@ -4280,17 +4226,6 @@ tbody tr:hover td { background: var(--surface-2); }
   border-radius: inherit;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.28) 0%, transparent 52%);
   pointer-events: none;
-}
-
-.chain-item:hover,
-.team-item:hover,
-.org-card:hover {
-  transform: translateY(-4px) rotateX(2deg) translateZ(10px);
-  border-color: rgba(0, 70, 254, 0.28);
-  box-shadow:
-    0 6px 12px rgba(0, 22, 44, 0.08),
-    0 18px 36px rgba(0, 70, 254, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .chain-item.is-me,
@@ -4441,13 +4376,6 @@ tbody tr:hover td { background: var(--surface-2); }
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-[data-theme="dark"] .org-pyramid-card:hover {
-  box-shadow:
-    0 10px 20px rgba(0, 0, 0, 0.35),
-    0 24px 48px rgba(59, 123, 255, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
 [data-theme="dark"] .avatar.org-avatar {
   box-shadow:
     0 4px 14px rgba(0, 0, 0, 0.4),
@@ -4481,15 +4409,6 @@ tbody tr:hover td { background: var(--surface-2); }
 [data-theme="dark"] .team-item::before,
 [data-theme="dark"] .org-card::before {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, transparent 52%);
-}
-
-[data-theme="dark"] .chain-item:hover,
-[data-theme="dark"] .team-item:hover,
-[data-theme="dark"] .org-card:hover {
-  box-shadow:
-    0 8px 16px rgba(0, 0, 0, 0.3),
-    0 20px 40px rgba(59, 123, 255, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 [data-theme="dark"] .hierarchy-search {
@@ -4841,12 +4760,12 @@ tbody tr:hover td { background: var(--surface-2); }
 }
 
 .birthday-person {
-  position: relative;
   display: inline-flex;
   margin: 0 6px 4px 0;
   vertical-align: middle;
-  outline: none;
 }
+
+.birthday-pop { display: none; }
 
 .birthday-initials {
   display: inline-grid;
@@ -4860,32 +4779,6 @@ tbody tr:hover td { background: var(--surface-2); }
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.04em;
-}
-
-.birthday-pop {
-  position: absolute;
-  left: 50%;
-  top: calc(100% + 8px);
-  z-index: 5;
-  width: max-content;
-  max-width: 220px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: #1d2433;
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.3;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%);
-}
-
-.birthday-person:hover .birthday-pop,
-.birthday-person:focus .birthday-pop,
-.birthday-person:focus-visible .birthday-pop {
-  opacity: 1;
 }
 
 [data-theme="dark"] .home-birthday {
@@ -5262,16 +5155,7 @@ tbody tr:hover td { background: var(--surface-2); }
 .org-card,
 .home-doc-item,
 .punch-item {
-  transition:
-    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-    background 0.25s ease,
-    box-shadow 0.35s ease,
-    border-color 0.25s ease;
-}
-
-.home-doc-item:hover,
-.punch-item:hover {
-  transform: translateX(4px);
+  transition: background 0.25s ease, border-color 0.25s ease;
 }
 
 /* Welcome popup (Microsoft login) */
@@ -5521,9 +5405,6 @@ tbody tr:hover td { background: var(--surface-2); }
 
   .sidebar nav button:hover,
   .sidebar nav button.active { transform: none; }
-
-  .card:hover,
-  .home-widget:hover { transform: none; }
 
   /* Le D de chargement/présentation doit rester animé (sinon la boucle se fige masquée). */
   .daylyx-intro-screen {
@@ -6580,11 +6461,6 @@ body.journal-expanded-open {
   background-position: center;
   filter: brightness(0.55) saturate(1.1);
   z-index: 0;
-  transition: transform 0.6s ease;
-}
-
-.event-hero.has-poster:hover .event-hero__poster {
-  transform: scale(1.03);
 }
 
 .event-hero::after {
@@ -6737,14 +6613,7 @@ body.journal-expanded-open {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
   box-shadow: 0 4px 14px rgba(2, 35, 65, 0.04);
-}
-
-.event-card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 16px 34px rgba(2, 35, 65, 0.1);
-  border-color: rgba(99, 102, 241, 0.35);
 }
 
 .event-card__media {
@@ -6765,11 +6634,6 @@ body.journal-expanded-open {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.4s ease;
-}
-
-.event-card__poster-wrap:hover .event-card__poster {
-  transform: scale(1.05);
 }
 
 .event-card__poster-placeholder {
@@ -7199,15 +7063,6 @@ body.journal-expanded-open {
   font-size: 16px;
   backdrop-filter: blur(6px);
   border: 1px solid rgba(255, 255, 255, 0.24);
-  opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 0.15s ease, transform 0.15s ease;
-  pointer-events: none;
-}
-
-.event-card:hover .event-card__expand {
-  opacity: 1;
-  transform: translateY(0);
 }
 
 .event-hero__expand {
@@ -7445,11 +7300,6 @@ body.event-detail-open {
   flex-shrink: 0;
 }
 
-.event-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px rgba(2, 35, 65, 0.08);
-}
-
 .event-card--past {
   opacity: 0.72;
 }
@@ -7570,12 +7420,11 @@ body.event-detail-open {
   background: var(--surface);
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .home-event-item:hover {
   background: var(--surface-2);
-  transform: translateX(2px);
 }
 
 .home-event-icon {
