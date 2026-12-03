@@ -7415,7 +7415,7 @@ function renderGtaClockTools() {
       </article>
       <article class="card form-card">
         ${cardHeading("Heures supplémentaires")}
-        <p class="hierarchy-meta">La validation des heures supplémentaires est suspendue. Personne ne peut déposer ni valider une demande pour le moment.</p>
+        <p class="hierarchy-meta">La validation des heures supplémentaires est temporairement indisponible.</p>
         <form id="overtime-form" class="feature-form">
           <label>Date <input type="date" name="date" value="${today}" disabled></label>
           <label>Heures <input type="number" name="hours" min="0.5" step="0.5" value="1" disabled></label>
