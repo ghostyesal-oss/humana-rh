@@ -19,6 +19,8 @@
         <p class="home-subtitle">Nous sommes ${todayLabel}. Voici votre espace du jour.</p>
       </section>
 
+      ${H.renderHomeBirthdayCard()}
+
       <section class="home-day-wrap page-spacer">
         <article class="card home-widget home-day-widget">
           <div class="card-heading">

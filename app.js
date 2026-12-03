@@ -286,6 +286,7 @@ let appData = {
   hrDocuments: [],
   payslips: [],
   hrAlerts: [],
+  birthdays: [],
   punchCorrections: [],
   overtimeRequests: [],
   activityEntries: [],
@@ -879,6 +880,48 @@ function toCompanyCivil(value = new Date()) {
 function companyDateKey(value = new Date()) {
   const civil = toCompanyCivil(value);
   return `${civil.year}-${String(civil.month + 1).padStart(2, "0")}-${String(civil.day).padStart(2, "0")}`;
+}
+
+function companyMonthDay(dayOffset = 0) {
+  const civil = toCompanyCivil(new Date());
+  const shifted = new Date(Date.UTC(civil.year, civil.month, civil.day + dayOffset));
+  return `${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
+}
+
+function nameInitial(value) {
+  const text = String(value || "").trim();
+  if (!text || text === "—") return "";
+  return Array.from(text)[0].toLocaleUpperCase("fr-FR");
+}
+
+function birthdayInitials(fullName) {
+  const name = splitCollaboratorName(fullName);
+  const letters = `${nameInitial(name.nom)}${nameInitial(name.prenom)}`;
+  return letters || "?";
+}
+
+function collectBirthdayGroups() {
+  const today = [];
+  const tomorrow = [];
+  const push = (fullName, slot) => {
+    const name = String(fullName || "").trim();
+    if (!name) return;
+    (slot === "tomorrow" ? tomorrow : today).push(name);
+  };
+  if (usesDatabase()) {
+    (appData.birthdays || []).forEach((row) => push(row.full_name, row.slot));
+  } else {
+    const todayKey = companyMonthDay(0);
+    const tomorrowKey = companyMonthDay(1);
+    (appData.orgProfiles || []).forEach((profile) => {
+      if (profile.employment_status === "departed") return;
+      const monthDay = String(profile.birth_date || "").slice(5, 10);
+      if (monthDay === todayKey) push(profile.full_name, "today");
+      else if (monthDay === tomorrowKey) push(profile.full_name, "tomorrow");
+    });
+  }
+  const sortNames = (list) => list.sort((left, right) => left.localeCompare(right, "fr"));
+  return { today: sortNames(today), tomorrow: sortNames(tomorrow) };
 }
 
 function companyMinutesOfDay(value = new Date()) {
@@ -3168,6 +3211,44 @@ async function loadHrAlerts(userId) {
     throw error;
   }
   appData.hrAlerts = data || [];
+}
+
+function birthdayChip(fullName) {
+  return `<span class="birthday-person" tabindex="0">
+    <span class="birthday-initials">${escapeHtml(birthdayInitials(fullName))}</span>
+    <span class="birthday-pop" role="tooltip">${escapeHtml(fullName)}</span>
+  </span>`;
+}
+
+function birthdayLine(label, people) {
+  const names = people.length
+    ? people.map((fullName) => birthdayChip(fullName)).join("")
+    : `<em>Pas d'anniversaire prévu</em>`;
+  return `<p class="birthday-line"><span>${escapeHtml(label)}</span>${names}</p>`;
+}
+
+function renderHomeBirthdayCard() {
+  const groups = collectBirthdayGroups();
+  const body = !groups.today.length && !groups.tomorrow.length
+    ? `<p class="birthday-empty">Pas d'anniversaire prévu</p>`
+    : `${birthdayLine("Aujourd'hui", groups.today)}${birthdayLine("Demain", groups.tomorrow)}`;
+  return `
+    <article class="card page-spacer home-birthday">
+      <img class="birthday-logo" src="assets/birthday-cake.png" alt="">
+      <div class="birthday-copy">
+        <h3>Souhaitons-leur un joyeux anniversaire !</h3>
+        ${body}
+      </div>
+    </article>`;
+}
+
+async function loadUpcomingBirthdays() {
+  try {
+    const { data, error } = await supabaseClient.rpc("upcoming_birthdays", {});
+    appData.birthdays = !error && Array.isArray(data) ? data : [];
+  } catch (_) {
+    appData.birthdays = [];
+  }
 }
 
 function renderHomeEventsCard() {
@@ -6862,6 +6943,22 @@ function punchCorrectionContextText(dayKey, kind, requested) {
   return `Heure de départ : ${shown(punchClockOnDay(dayKey, "break_start"))}. Heure de reprise : ${shown(punchClockOnDay(dayKey, "break_end"))}. Heure demandée : ${shown(asked)}.`;
 }
 
+function time24Select(name, label, max) {
+  const options = [`<option value="" disabled selected>${label}</option>`];
+  for (let value = 0; value <= max; value += 1) {
+    const text = String(value).padStart(2, "0");
+    options.push(`<option value="${text}">${text}</option>`);
+  }
+  return `<select name="${name}" aria-label="${label}" required>${options.join("")}</select>`;
+}
+
+function requestedTimeValue(data) {
+  const hour = String(data.get("hour") || "");
+  const minute = String(data.get("minute") || "");
+  if (!/^(?:[01]\d|2[0-3])$/.test(hour) || !/^[0-5]\d$/.test(minute)) return "";
+  return `${hour}:${minute}`;
+}
+
 function renderGtaClockTools() {
   const used = correctionsThisMonth().length;
   const remaining = Math.max(0, PUNCH_CORRECTION_QUOTA - used);
@@ -6891,7 +6988,13 @@ function renderGtaClockTools() {
             </select>
           </label>
           <p id="punch-correction-context" class="hierarchy-meta"></p>
-          <label>Heure demandée <input type="time" name="time" required></label>
+          <label>Heure demandée
+            <span class="time-24">
+              ${time24Select("hour", "Heure", 23)}
+              <span aria-hidden="true">:</span>
+              ${time24Select("minute", "Minute", 59)}
+            </span>
+          </label>
           <label>Motif <textarea name="reason" rows="2" required placeholder="commentaire..."></textarea></label>
           <button type="submit" class="primary" ${remaining ? "" : "disabled"}>Signaler l'anomalie</button>
         </form>
@@ -11910,7 +12013,7 @@ async function fetchOrgDirectoryRows() {
 }
 
 const PAGE_COLLECTIONS = {
-  home: ["punches", "events", "hrAlerts", "planningEntries"],
+  home: ["punches", "events", "hrAlerts", "planningEntries", "birthdays"],
   pointeuse: ["punches", "gta", "planningEntries"],
   leave: ["leave", "teamLeave"],
   attestations: ["attestations", "documents"],
@@ -12162,6 +12265,9 @@ async function loadCollection(key, { force = false } = {}) {
       return;
     case "events":
       await loadCompanyEvents();
+      break;
+    case "birthdays":
+      await loadUpcomingBirthdays();
       break;
     case "hrAlerts":
       if (canViewHrAlerts()) await loadHrAlerts(session.user.id);
@@ -12423,6 +12529,7 @@ async function signOutUser({ expired = false } = {}) {
     hrDocuments: [],
     payslips: [],
     hrAlerts: [],
+  birthdays: [],
     punchCorrections: [],
     overtimeRequests: [],
     activityEntries: [],
@@ -13520,11 +13627,10 @@ function bindPageEvents() {
     target.textContent = punchCorrectionContextText(
       String(data.get("date") || ""),
       String(data.get("punch_kind") || "in"),
-      String(data.get("time") || "")
+      requestedTimeValue(data)
     );
   };
   document.querySelector("#punch-correction-form")?.addEventListener("change", syncPunchCorrectionContext);
-  document.querySelector("#punch-correction-form [name='time']")?.addEventListener("input", syncPunchCorrectionContext);
   syncPunchCorrectionContext();
 
   document.querySelector("#punch-correction-form")?.addEventListener("submit", (event) => {
@@ -13537,7 +13643,7 @@ function bindPageEvents() {
     withAction(async () => {
       const payload = {
         date: data.get("date"),
-        time: data.get("time"),
+        time: requestedTimeValue(data),
         punchKind: data.get("punch_kind") || "in",
         reason: data.get("reason"),
         status: "A valider"
@@ -14962,6 +15068,10 @@ function hydrateDemoWorkspace() {
   globalFilters = { start: "", end: "", scope: "team" };
   dataRangeContext = "";
   appData.companyTimezone = loadStore("companyTimezone", "GMT+1") === "GMT" ? "GMT" : "GMT+1";
+  const lea = profiles.find((profile) => profile.id === "u-lea");
+  const hugo = profiles.find((profile) => profile.id === "u-hugo");
+  if (lea) lea.birth_date = `1992-${companyMonthDay(0)}`;
+  if (hugo) hugo.birth_date = `1992-${companyMonthDay(1)}`;
   appData.shiftHours = normalizeShiftHours(loadStore("shiftHours", defaultShiftHours()));
   appData.planningEntries = [];
   appData.edsPayroll = loadStore("edsPayroll", {});
@@ -15289,6 +15399,7 @@ window.humanaStartDemo = function () {
     renderGtaClockTools,
     renderGtaSettingsSection,
     renderGtaTeamInbox,
+    renderHomeBirthdayCard,
     renderHomeEventsCard,
     renderHomeShiftSummary,
     renderHrAlertsCard,

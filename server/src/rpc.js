@@ -472,7 +472,41 @@ async function ibiAccess(user) {
   return { data: { allowed }, error: null };
 }
 
+async function upcomingBirthdays() {
+  const sql = `
+    with bounds as (
+      select (now() at time zone 'Africa/Casablanca')::date as today
+    )
+    select btrim(p.full_name) as full_name,
+           case
+             when to_char(p.birth_date, 'MM-DD') = to_char(b.today, 'MM-DD') then 'today'
+             else 'tomorrow'
+           end as slot
+    from public.profiles p
+    cross join bounds b
+    where p.birth_date is not null
+      and btrim(coalesce(p.full_name, '')) <> ''
+      and coalesce(p.employment_status, 'active') <> 'departed'
+      and to_char(p.birth_date, 'MM-DD') in (
+        to_char(b.today, 'MM-DD'),
+        to_char((b.today + 1), 'MM-DD')
+      )
+    order by btrim(p.full_name)
+  `;
+  try {
+    const { rows } = await adminQuery(sql);
+    return { data: rows, error: null };
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (message.includes("birth_date") || message.includes("employment_status")) {
+      return { data: [], error: null };
+    }
+    throw error;
+  }
+}
+
 export async function runRpc(user, name, args) {
+  if (name === "upcoming_birthdays") return upcomingBirthdays();
   if (name === "apply_pending_invite") return applyPendingInvite(user, args || {});
   if (name === "notify_auto_clock_out") return notifyAutoClockOut(user, args || {});
   if (name === "process_auto_clock_outs") return rpcMissing(name);
