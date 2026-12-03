@@ -66,6 +66,7 @@ services:
     logging: *default-logging
     volumes:
       - storage:/data/storage
+      - /opt/humana/secrets/globalhr-export.asc:/run/secrets/globalhr-export.asc:ro
     depends_on:
       postgres:
         condition: service_healthy

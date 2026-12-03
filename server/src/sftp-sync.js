@@ -12,6 +12,7 @@ import {
   planManagerLinks,
   remoteEmployeePath
 } from "./sftp-employees.js";
+import { decryptIfNeeded, isEncryptedName, unlockPgp } from "./sftp-pgp.js";
 
 async function adminQuery(text, params) {
   const values = (params || []).map((value) => (value === "" ? null : value));
@@ -72,7 +73,7 @@ export function publicSftpStatus() {
     host: config.host,
     port: config.port,
     directory: config.dir,
-    file: "EMP, MNG et VAL_ABS, du plus ancien au plus récent",
+    file: "EMP, MNG et VAL_ABS (.csv ou .csv.asc déchiffré), du plus ancien au plus récent",
     schedule: `${String(config.hour).padStart(2, "0")}:${String(config.minute).padStart(2, "0")} ${config.timeZone}`,
     missing: config.enabled ? config.missing : [],
     last: {
@@ -305,8 +306,9 @@ async function openSftp(config) {
 
 async function readRemote(client, dir, name) {
   const data = await client.get(remoteEmployeePath(dir, name));
-  const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  return { name, buffer };
+  const raw = Buffer.isBuffer(data) ? data : Buffer.from(data);
+  const buffer = await decryptIfNeeded(name, raw);
+  return { name: String(name).replace(/\.asc$/i, ""), buffer };
 }
 
 function remoteJoin(dir, name) {
@@ -554,6 +556,8 @@ async function doRun(trigger) {
     const employeeNames = config.file ? namedCsv(config.file, "employees") : filesInOrder(listed, "employees");
     const managerNames = config.managersFile ? namedCsv(config.managersFile, "managers") : filesInOrder(listed, "managers");
     const absenceNames = config.absencesFile ? namedCsv(config.absencesFile, "absences") : filesInOrder(listed, "absences");
+    const chosen = [...employeeNames, ...managerNames, ...absenceNames];
+    if (chosen.some((name) => isEncryptedName(name))) await unlockPgp();
     if (!employeeNames.length) {
       const detail = located.seenText.join(" ; ") || config.dir;
       const error = new Error(`Aucun fichier employés (EMP). ${detail}`.slice(0, 230));

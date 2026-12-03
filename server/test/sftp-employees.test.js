@@ -275,7 +275,7 @@ test("les fichiers FileZilla sont classés EMP, MNG et VAL_ABS, du plus ancien a
   assert.deepEqual(filesInOrder(entries, "absences"), [names[3], names[4], names[5]]);
 });
 
-test("seuls les .csv sont lus, pas les .csv.asc ni les autres extensions", () => {
+test("les .csv et les .csv.asc sont lus, pas les autres extensions", () => {
   const csv = "MCMA_MOD_DAYLYX_EMP_(1)_2026-12-01 23-36-03.csv";
   const signed = "MCMA_MOD_DAYLYX_EMP_(1)_2026-12-02 07-54-35.csv.asc";
   const entries = [
@@ -286,10 +286,10 @@ test("seuls les .csv sont lus, pas les .csv.asc ni les autres extensions", () =>
     { name: "OLD", type: "d" }
   ];
   assert.equal(fileKind(csv), "employees");
-  assert.equal(fileKind(signed), "");
+  assert.equal(fileKind(signed), "employees");
   assert.equal(fileKind(entries[2].name), "");
   assert.equal(fileKind(entries[3].name), "");
-  assert.deepEqual(filesInOrder(entries, "employees"), [csv]);
+  assert.deepEqual(filesInOrder(entries, "employees"), [csv, signed]);
 });
 
 test("le fichier managers ne change pas un lien déjà juste", () => {
