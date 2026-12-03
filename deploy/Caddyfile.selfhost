@@ -59,3 +59,9 @@ www.daylyx.com {
 {$CADDY_ADDRESS} {
 	import humana_site
 }
+
+# Supervision du VPS. Grafana n'est pas publié sur Internet : seul Caddy le relaie en HTTPS.
+supervisor.daylyx.com {
+	encode gzip
+	reverse_proxy humana-grafana:3000
+}
