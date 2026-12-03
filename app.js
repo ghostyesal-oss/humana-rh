@@ -12735,6 +12735,183 @@ function playViewAnimations() {
   });
 }
 
+function ownProfileRecord() {
+  const self = appData.profile || {};
+  const listed = (appData.orgProfiles || []).find((item) => item.id && item.id === self.id) || {};
+  return { ...listed, ...self };
+}
+
+function ownProfileText(value) {
+  const text = String(value ?? "").trim();
+  return text || "—";
+}
+
+function ownProfileDate(value) {
+  const text = String(value || "").slice(0, 10);
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
+}
+
+function ownCivilite(gender) {
+  const value = String(gender || "").trim().toLowerCase();
+  if (["m", "mr", "male", "homme", "masculin", "h"].includes(value)) return "M.";
+  if (["f", "mme", "female", "femme", "feminin", "féminin"].includes(value)) return "Mme";
+  return "";
+}
+
+function ownField(label, value) {
+  return `<div class="own-field"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(ownProfileText(value))}</dd></div>`;
+}
+
+function ownEmptyBlock(title) {
+  return `<section class="own-block"><h3>${escapeHtml(title)}</h3><p class="own-empty">Aucun élément dans la liste !</p></section>`;
+}
+
+function ownProfileMarkup(profile) {
+  const name = splitCollaboratorName(profile.full_name);
+  const nom = name.nom === "—" ? "" : name.nom;
+  const prenom = name.prenom === "—" ? "" : name.prenom;
+  const manager = profile.manager_id
+    ? ((appData.orgProfiles || []).find((item) => item.id === profile.manager_id)?.full_name || "")
+    : "";
+  const birth = ownProfileDate(profile.birth_date);
+  const age = ageFromBirth(profile.birth_date);
+  const birthLabel = birth ? `${birth}${age ? ` (${age} ans)` : ""}` : "";
+  const calendar = String(profile.holiday_calendar || "").toLowerCase() === "ma" ? "MA" : (String(profile.holiday_calendar || "").toLowerCase() === "fr" ? "FR" : "");
+  const shift = SHIFT_PRESETS[String(profile.shift_code || "").toLowerCase()];
+  const start = ownProfileDate(profile.hired_at);
+  const seniority = ownProfileDate(profile.seniority_date);
+  const contractEnd = ownProfileDate(profile.left_at);
+  const phone = String(profile.phone || "").trim();
+  const address = [profile.address, profile.city, profile.address_country].filter((item) => String(item || "").trim());
+  const phoneBlock = phone
+    ? `<section class="own-block"><h3>Téléphones</h3><table class="own-table"><thead><tr><th>Type</th><th>Numéro</th></tr></thead><tbody><tr><td>Professionnel</td><td>${escapeHtml(phone)}</td></tr></tbody></table></section>`
+    : ownEmptyBlock("Téléphones");
+  const addressBlock = address.length
+    ? `<section class="own-block"><h3>Adresses</h3><table class="own-table"><thead><tr><th>Type</th><th>Adresse</th><th>Ville</th><th>Pays</th></tr></thead><tbody><tr><td>Principale</td><td>${escapeHtml(profile.address || "—")}</td><td>${escapeHtml(profile.city || "—")}</td><td>${escapeHtml(profile.address_country || "—")}</td></tr></tbody></table></section>`
+    : ownEmptyBlock("Adresses");
+  const scheduleBlock = shift
+    ? `<section class="own-block"><h3>Horaires de travail</h3><p class="own-empty">Pour toute date non définie, l'horaire par défaut de la société est appliqué.</p><table class="own-table"><thead><tr><th>Horaires de travail</th><th>Date de début</th><th>Date de fin</th></tr></thead><tbody><tr><td>${escapeHtml(shift.label)}</td><td>${escapeHtml(start || "—")}</td><td>—</td></tr></tbody></table></section>`
+    : ownEmptyBlock("Horaires de travail");
+  return `
+    <button type="button" class="own-profile-backdrop" data-close-profile aria-label="Fermer le profil"></button>
+    <article class="own-profile-card" role="dialog" aria-modal="true" aria-labelledby="own-profile-title">
+      <header class="own-profile-head">
+        <div>
+          <p>Mon profil</p>
+          <h2 id="own-profile-title">${escapeHtml(profile.full_name || "Collaborateur")}</h2>
+        </div>
+        <button type="button" class="own-profile-close" data-close-profile>Fermer</button>
+      </header>
+      <div class="own-profile-tabs">
+        <button type="button" class="is-active" data-profile-tab="personal">Information personnelle</button>
+        <button type="button" data-profile-tab="job">Emploi</button>
+      </div>
+      <div class="own-profile-body" data-profile-panel="personal">
+        <h3>Identité</h3>
+        <dl class="own-fields">
+          ${ownField("Civilité", ownCivilite(profile.gender))}
+          ${ownField("Nom", nom)}
+          ${ownField("Prénom", prenom)}
+          ${ownField("Matricule", profile.matricule)}
+          ${ownField("Fonction", profile.job_title)}
+          ${ownField("Email", profile.email)}
+          ${ownField("Téléphone", phone)}
+          ${ownField("Département", profile.department)}
+          ${ownField("Structure", "")}
+          ${ownField("Manager", manager)}
+        </dl>
+        <h3>État civil</h3>
+        <dl class="own-fields">
+          ${ownField("Numéro CIN", profile.cin_number)}
+          ${ownField("Nationalité", profile.nationality)}
+          ${ownField("Numéro CNSS", profile.cnss_number)}
+          ${ownField("Date de naissance", birthLabel)}
+          ${ownField("Ville de naissance", profile.birth_place)}
+          ${ownField("Numéro département naissance", profile.birth_town_id)}
+          ${ownField("Pays de naissance", profile.birth_country)}
+          ${ownField("Situation familiale", profile.marital_status)}
+          ${ownField("Nombre d'enfants", "")}
+          ${ownField("Nombre de personnes à charge", "")}
+        </dl>
+        ${ownEmptyBlock("Enfants et personnes à charge")}
+        <h3>Coordonnées</h3>
+        ${phoneBlock}
+        ${addressBlock}
+        <dl class="own-fields">${ownField("Email perso", profile.personal_email)}</dl>
+        ${ownEmptyBlock("Coordonnées bancaires")}
+      </div>
+      <div class="own-profile-body" data-profile-panel="job" hidden>
+        <h3>Poste</h3>
+        <dl class="own-fields">
+          ${ownField("Fonction", profile.job_title)}
+          ${ownField("Département", profile.department)}
+          ${ownField("BU", profile.division_name)}
+          ${ownField("Sous-BU", profile.subdivision_name)}
+          ${ownField("JOB", profile.job_family)}
+          ${ownField("PROFILE", profile.job_profile)}
+          ${ownField("Structure", "")}
+          ${ownField("Matricule", profile.matricule)}
+          ${ownField("Manager", manager)}
+        </dl>
+        <h3>Contrat</h3>
+        <dl class="own-fields">
+          ${ownField("Date d'entrée dans la société", start)}
+          ${ownField("Date d'ancienneté", seniority)}
+          ${ownField("Fonction", profile.job_title)}
+          ${ownField("Date début de contrat", start)}
+          ${ownField("Motif de début de contrat", "")}
+          ${ownField("Date de fin de période d'essai", "")}
+          ${ownField("Date fin de contrat", contractEnd)}
+          ${ownField("Motif de fin de contrat", profile.left_reason)}
+          ${ownField("Contrat de travail", profile.contract_type)}
+          ${ownField("Statut professionnel", profile.job_category)}
+          ${ownField("Niveau d'études", "")}
+          ${ownField("Filiale", "")}
+          ${ownField("Modalité temps de travail", "")}
+          ${ownField("Type d'activité", "")}
+          ${ownField("Pourcentage d'activité", "")}
+          ${ownField("Calendrier (jours fériés)", calendar)}
+        </dl>
+        ${scheduleBlock}
+        <h3>Manager</h3>
+        <dl class="own-fields">${ownField("Manager", manager)}</dl>
+        ${ownEmptyBlock("Visites médicales")}
+      </div>
+    </article>`;
+}
+
+function openOwnProfile() {
+  document.querySelector("#own-profile")?.remove();
+  const overlay = document.createElement("div");
+  overlay.id = "own-profile";
+  overlay.className = "own-profile-overlay";
+  overlay.innerHTML = ownProfileMarkup(ownProfileRecord());
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener("keydown", onKey);
+  };
+  const onKey = (event) => {
+    if (event.key === "Escape") close();
+  };
+  overlay.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close-profile]")) {
+      close();
+      return;
+    }
+    const tab = event.target.closest("[data-profile-tab]");
+    if (!tab) return;
+    overlay.querySelectorAll("[data-profile-tab]").forEach((button) => {
+      button.classList.toggle("is-active", button === tab);
+    });
+    overlay.querySelectorAll("[data-profile-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.profilePanel !== tab.dataset.profileTab;
+    });
+  });
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(overlay);
+}
+
 function renderApp() {
   if (!ensureAccessiblePage()) return;
   clearJournalFsRoot();
@@ -12761,7 +12938,7 @@ function renderApp() {
             ${item[1]}${navBadge(item[0])}
           </button>`).join("")}</nav>
         <div class="sidebar-bottom">
-          <div class="user-card"><span class="avatar avatar-sidebar-user" aria-hidden="true">${safeInitials}</span><div class="user-card-text"><strong title="${safeName}">${safeName}</strong><span class="user-card-email" title="${safeEmail}">${safeEmail}</span>${renderUserRolePills()}</div><button type="button" id="logout" class="logout-btn" aria-label="Se déconnecter">Sortir</button></div>
+          <div class="user-card"><span class="avatar avatar-sidebar-user" aria-hidden="true">${safeInitials}</span><div class="user-card-text"><button type="button" class="user-card-name" id="open-own-profile" title="${safeName}">${safeName}</button><span class="user-card-email" title="${safeEmail}">${safeEmail}</span>${renderUserRolePills()}</div><button type="button" id="logout" class="logout-btn" aria-label="Se déconnecter">Sortir</button></div>
         </div>
       </aside>
       <button class="backdrop" type="button" aria-label="Fermer le menu"></button>
@@ -14818,6 +14995,10 @@ function bindAppEvents() {
   document.querySelector(".menu-button")?.addEventListener("click", () => sidebar.classList.add("open"));
   document.querySelector(".close-menu")?.addEventListener("click", () => sidebar.classList.remove("open"));
   backdrop?.addEventListener("click", () => sidebar.classList.remove("open"));
+
+  document.querySelector("#open-own-profile")?.addEventListener("click", () => {
+    openOwnProfile();
+  });
 
   document.querySelector("#logout")?.addEventListener("click", () => {
     signOutUser();

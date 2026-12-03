@@ -1016,7 +1016,7 @@ async function executeQuery(user, body) {
     const data = await embedProfiles(result.rows, parsed.embed);
     if (table === "profiles" && !isHr(user)) {
       data.forEach((row) => {
-        if (!row) return;
+        if (!row || String(row.id || "") === String(user.sub || "")) return;
         HR_ONLY_PROFILE_FIELDS.forEach((key) => {
           delete row[key];
         });

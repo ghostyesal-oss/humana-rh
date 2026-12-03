@@ -1264,16 +1264,165 @@ button.brand:focus-visible {
   overflow: hidden;
 }
 
-.sidebar .user-card strong {
+.sidebar .user-card strong,
+.sidebar .user-card-name {
   display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
   font-size: 12px;
   font-weight: 700;
   color: #fff;
   line-height: 1.25;
   letter-spacing: -0.01em;
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.sidebar .user-card-name:hover,
+.sidebar .user-card-name:focus-visible {
+  text-decoration: underline;
+}
+
+.own-profile-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.own-profile-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(8, 16, 32, 0.55);
+}
+
+.own-profile-card {
+  position: relative;
+  width: min(920px, 100%);
+  max-height: min(860px, calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+}
+
+.own-profile-head,
+.own-profile-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.own-profile-head {
+  border-bottom: 1px solid var(--border);
+}
+
+.own-profile-head h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.own-profile-head p {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+}
+
+.own-profile-tabs {
+  justify-content: flex-start;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.own-profile-tabs button,
+.own-profile-close {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.own-profile-tabs button.is-active {
+  background: rgba(0, 70, 254, 0.12);
+  border-color: rgba(0, 70, 254, 0.35);
+  color: var(--forest-mid);
+}
+
+.own-profile-body {
+  overflow: auto;
+  padding: 4px 18px 18px;
+}
+
+.own-profile-body h3 {
+  margin: 16px 0 8px;
+  font-size: 15px;
+}
+
+.own-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.own-field dt {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.own-field dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.own-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.own-table th,
+.own-table td {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.own-empty {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .own-fields { grid-template-columns: 1fr; }
+  .own-profile-overlay { padding: 8px; }
 }
 
 .sidebar .user-card-email {
