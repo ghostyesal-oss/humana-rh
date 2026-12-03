@@ -62,6 +62,8 @@ const COLUMN_SQL = Object.freeze({
   mutuelle_number: '"mutuelle_number"',
   created_at: '"created_at"',
   updated_at: '"updated_at"',
+  updated_by: '"updated_by"',
+  presence_mode: '"presence_mode"',
   user_id: '"user_id"',
   punched_at: '"punched_at"',
   punch_type: '"punch_type"',
@@ -278,6 +280,8 @@ function resolveLogicalTable(requested) {
   else if (requested === "app_settings") { table = "app_settings"; fromSql = '"app_settings"'; }
   else if (requested === "planning_entries") { table = "planning_entries"; fromSql = '"planning_entries"'; }
   else if (requested === "delay_reviews") { table = "delay_reviews"; fromSql = '"delay_reviews"'; }
+  else if (requested === "director_presence") { table = "director_presence"; fromSql = '"director_presence"'; }
+  else if (requested === "director_directory") { table = "director_directory"; fromSql = '"director_directory"'; }
   if (!table || !fromSql) throw denied(`Table non autorisée: ${requested}`, 400);
   return { table, fromSql };
 }
@@ -384,6 +388,15 @@ async function canReviewTeamTarget(user, actor, targetUserId) {
   return reports.includes(targetUserId);
 }
 
+async function callerIsDirector(user) {
+  if (!user?.sub) return false;
+  const { rows } = await dbQuery(
+    "select leave_grade, job_title from public.profiles where id = $1 limit 1",
+    [user.sub]
+  );
+  return isDirectorProfile(rows[0]);
+}
+
 function isDirectorProfile(profile) {
   const grade = String(profile?.leave_grade || "").toLowerCase();
   const title = String(profile?.job_title || "").toLowerCase();
@@ -411,6 +424,10 @@ async function teamScopeIds(user) {
 }
 
 async function applyReadScope(table, user, filters) {
+  if (table === "director_presence" || table === "director_directory") {
+    if (!(await callerIsDirector(user))) throw denied("Réservé aux directeurs.");
+    return filters;
+  }
   const admin = isAdmin(user);
   const hr = isHr(user);
   if (table === "app_settings") {
@@ -524,6 +541,10 @@ async function prepareWriteRows(table, user, rows) {
   const actor = REQUEST_TABLES.has(table) ? await loadActorAccess(user) : null;
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
+    if (table === "director_presence") {
+      row.user_id = user.sub;
+      row.updated_by = user.sub;
+    }
     if (table === "push_subscriptions") {
       row.user_agent = "web";
     }
@@ -649,6 +670,25 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
       }
       upsertExisting = upsertExisting.concat(visible);
     }
+  }
+
+  if (table === "director_directory") throw denied("Accès refusé.");
+  if (table === "director_presence") {
+    if (!(await callerIsDirector(user))) throw denied("Réservé aux directeurs.");
+    if (op === "insert" || op === "upsert") {
+      for (const row of rows) {
+        if (!row || row.user_id !== user.sub) throw denied("Vous ne pouvez indiquer que votre propre présence.");
+        if (!["onsite", "remote"].includes(row.presence_mode)) throw denied("Mode de présence invalide.");
+      }
+    }
+    if (op === "update" || op === "delete" || op === "upsert") {
+      const existing = op === "upsert" ? upsertExisting : await loadScopedRows(fromSql, filters);
+      for (const row of existing) {
+        if (row.user_id !== user.sub) throw denied("Vous ne pouvez modifier que votre propre présence.");
+      }
+      if ((op === "delete" || op === "update") && !existing.length) throw denied("Jour introuvable.");
+    }
+    return;
   }
 
   if (table === "profiles" && !canManageDirectory(user, actor)) {

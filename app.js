@@ -526,6 +526,7 @@ const pages = {
   planning: ["Planning", "Grille d'équipe, journal et écarts par département."],
   events: ["Événements", "Annonces, réunions et temps forts partagés par les administrateurs."],
   hierarchy: ["Hiérarchie", "Votre manager, votre équipe et l'organigramme."],
+  presence: ["Présence direction", "Qui est sur site, et qui est en télétravail."],
   plateau: ["Plateau", "Plan des étages et affectation des places."],
   bank: ["Informations bancaires", ""],
   "team-punches": ["Pointages équipe", "Admin : tous les collaborateurs. Manager : son équipe directe."],
@@ -1680,6 +1681,7 @@ function canViewPrivacy() {
 
 function canAccessPage(pageId) {
   if (pageId === "plateau") return false;
+  if (pageId === "presence") return isDirecteurLike(appData.profile);
   if (hasFirstLoginTabs()) return pageId === "home" || pageId === "pointeuse";
   if (pageId === "privacy") return canViewPrivacy();
   if (pageId === "creator") return isCreator();
@@ -3288,6 +3290,107 @@ async function runAutoClockOutChecks() {
   await loadOwnPunches();
 }
 
+function isCurrentCollaborator(profile) {
+  if (!profile?.id) return false;
+  if ((profile.employment_status || "active") === "departed") return false;
+  const left = String(profile.left_at || "").slice(0, 10);
+  return !left || left > toDateKey(new Date());
+}
+
+function directorRosterFromProfiles(profiles) {
+  return (profiles || [])
+    .filter((profile) => isDirecteurLike(profile) && isCurrentCollaborator(profile))
+    .sort((left, right) => String(left.full_name || "").localeCompare(String(right.full_name || ""), "fr"));
+}
+
+function directorBoard() {
+  const self = appData.profile;
+  if (!isDirecteurLike(self)) return { roster: [], rows: [], missing: false };
+  if (!usesDatabase()) {
+    const roster = directorRosterFromProfiles(appData.orgProfiles);
+    if (self?.id && !roster.some((profile) => profile.id === self.id)) roster.unshift(self);
+    return { roster, rows: loadStore("directorPresence", []), missing: false };
+  }
+  return {
+    roster: directorRosterFromProfiles(appData.directorRoster || []),
+    rows: Array.isArray(appData.directorPresence) ? appData.directorPresence : [],
+    missing: Boolean(appData.directorBoardMissing)
+  };
+}
+
+async function loadDirectorBoard() {
+  if (!isDirecteurLike(appData.profile)) {
+    appData.directorRoster = [];
+    appData.directorPresence = [];
+    appData.directorBoardMissing = false;
+    return;
+  }
+  if (!usesDatabase()) {
+    appData.directorRoster = directorRosterFromProfiles(appData.orgProfiles);
+    appData.directorPresence = loadStore("directorPresence", []);
+    appData.directorBoardMissing = false;
+    return;
+  }
+  const rosterRes = await supabaseClient
+    .from("director_directory")
+    .select("id,full_name,job_title,department,division_name,leave_grade,email")
+    .order("full_name")
+    .limit(200);
+  const presenceRes = await supabaseClient
+    .from("director_presence")
+    .select("id,user_id,work_date,presence_mode")
+    .order("work_date", { ascending: false })
+    .limit(2000);
+  const missing = [rosterRes.error, presenceRes.error].some((error) => /does not exist|relation|director_/i.test(String(error?.message || "")));
+  if (missing) {
+    appData.directorBoardMissing = true;
+    appData.directorRoster = [];
+    appData.directorPresence = [];
+    return;
+  }
+  if (rosterRes.error) throw rosterRes.error;
+  if (presenceRes.error) throw presenceRes.error;
+  appData.directorBoardMissing = false;
+  appData.directorRoster = rosterRes.data || [];
+  appData.directorPresence = presenceRes.data || [];
+}
+
+async function setDirectorPresence(input) {
+  const userId = session?.user?.id;
+  if (!userId || !isDirecteurLike(appData.profile)) throw new Error("Réservé aux directeurs.");
+  const mode = input?.mode === "onsite" || input?.mode === "remote" ? input.mode : "";
+  const dates = [...new Set((Array.isArray(input?.dates) ? input.dates : [input?.date])
+    .map((value) => String(value || "").slice(0, 10))
+    .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value)))].slice(0, 62);
+  if (!dates.length) throw new Error("Choisissez au moins un jour.");
+  if (!usesDatabase()) {
+    const rows = loadStore("directorPresence", []).filter((row) => !(row.user_id === userId && dates.includes(String(row.work_date).slice(0, 10))));
+    if (mode) dates.forEach((date) => rows.push({ id: `dp-${userId}-${date}`, user_id: userId, work_date: date, presence_mode: mode }));
+    saveStore("directorPresence", rows);
+    appData.directorPresence = rows;
+    renderApp();
+    return;
+  }
+  if (!mode) {
+    for (const date of dates) {
+      const { error } = await supabaseClient.from("director_presence").delete().eq("user_id", userId).eq("work_date", date);
+      if (error) throw error;
+    }
+  } else {
+    const now = new Date().toISOString();
+    const { error } = await supabaseClient.from("director_presence").upsert(dates.map((date) => ({
+      user_id: userId,
+      work_date: date,
+      presence_mode: mode,
+      updated_by: userId,
+      updated_at: now
+    })), { onConflict: "user_id,work_date" });
+    if (error) throw error;
+  }
+  await loadDirectorBoard();
+  renderApp();
+}
+
 async function loadCompanyEvents() {
   if (!usesDatabase()) {
     appData.companyEvents = [];
@@ -3556,6 +3659,10 @@ function getNavigationItems() {
   }
   if (canViewJournal()) {
     items.push(["journal", "Journal"]);
+  }
+  if (canAccessPage("presence")) {
+    const hierarchyIndex = items.findIndex(([pageId]) => pageId === "hierarchy");
+    items.splice(hierarchyIndex >= 0 ? hierarchyIndex + 1 : items.length, 0, ["presence", "Présence direction"]);
   }
   if (canAccessPage("admin")) {
     items.push(["admin", "Administration"]);
@@ -12225,6 +12332,7 @@ const PAGE_COLLECTIONS = {
   attestations: ["attestations", "documents"],
   events: ["events"],
   hierarchy: ["org"],
+  presence: ["org", "directorBoard"],
   admin: ["orgFull", "invites"],
   creator: ["settings"],
   journal: ["org", "journal"],
@@ -12471,6 +12579,9 @@ async function loadCollection(key, { force = false } = {}) {
       return;
     case "events":
       await loadCompanyEvents();
+      break;
+    case "directorBoard":
+      await loadDirectorBoard();
       break;
     case "birthdays":
       await loadUpcomingBirthdays();
@@ -15733,6 +15844,8 @@ window.humanaStartDemo = function () {
     edsFilterMarkup,
     edsPeriodLabel,
     escapeHtml,
+    directorBoard,
+    setDirectorPresence,
     eventLocalDateTimeValue,
     eventTypeMeta,
     eventVisibilityLabel,

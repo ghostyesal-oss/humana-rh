@@ -13,6 +13,8 @@ const SELECT_MAX = Object.freeze({
   payslips: 200,
   pending_invites: 200,
   company_events: 200,
+  director_presence: 4000,
+  director_directory: 200,
   hr_alerts: 80
 });
 const SELECT_DEFAULT = Object.freeze({
@@ -29,6 +31,8 @@ const SELECT_DEFAULT = Object.freeze({
   payslips: 80,
   pending_invites: 200,
   company_events: 200,
+  director_presence: 2000,
+  director_directory: 200,
   hr_alerts: 40
 });
 const SELECT_MAX_FALLBACK = 5000;

@@ -8697,3 +8697,236 @@ a.primary:active {
     grid-template-columns: 1fr;
   }
 }
+
+.presence-page {
+  display: grid;
+  gap: 16px;
+}
+
+.presence-toolbar,
+.presence-range-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.presence-nav,
+.presence-actions,
+.presence-range-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+
+.presence-range {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.presence-range span,
+.presence-range-form p,
+.presence-hint,
+.presence-person small,
+.presence-kpi small,
+.presence-kpi span {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.presence-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.presence-kpi,
+.presence-range-form,
+.presence-board {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.presence-kpi {
+  padding: 16px 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.presence-kpi strong {
+  font-size: 32px;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.presence-kpi p,
+.presence-hint,
+.presence-range-form p {
+  margin: 0;
+}
+
+.presence-kpi.is-site { box-shadow: inset 3px 0 0 var(--forest-mid); }
+.presence-kpi.is-remote { box-shadow: inset 3px 0 0 #d97706; }
+.presence-kpi.is-open { box-shadow: inset 3px 0 0 var(--border-strong); }
+
+.presence-board {
+  overflow: auto;
+}
+
+.presence-board table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.presence-board th,
+.presence-board td {
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  text-align: center;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.presence-board th:first-child,
+.presence-board td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 34%;
+  text-align: left;
+  background: var(--surface);
+}
+
+.presence-board thead th {
+  background: var(--surface-2);
+}
+
+.presence-board tbody tr.is-self th {
+  background: var(--lime-muted);
+}
+
+.presence-day,
+.presence-cell {
+  width: 100%;
+  min-height: 58px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.presence-day {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  cursor: pointer;
+}
+
+.presence-day span {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-transform: lowercase;
+}
+
+.presence-board th.is-selected,
+.presence-board td.is-selected {
+  background: var(--lime-muted);
+}
+
+.presence-board th.is-today .presence-day strong {
+  color: var(--forest-mid);
+}
+
+.presence-cell {
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+button.presence-cell { cursor: pointer; }
+
+.presence-cell.is-empty {
+  color: var(--text-tertiary);
+  border-color: var(--border);
+  border-style: dashed;
+  background: var(--surface);
+}
+
+.presence-cell.is-onsite {
+  color: #fff;
+  background: var(--forest-mid);
+}
+
+.presence-cell.is-remote {
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border-color: transparent;
+}
+
+.presence-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.presence-person span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.presence-person,
+.presence-person strong,
+.presence-person small {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.presence-person strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.presence-person small {
+  white-space: normal;
+}
+
+@media (max-width: 860px) {
+  .presence-board table { min-width: 680px; }
+}
+
+.presence-empty {
+  text-align: left;
+  color: var(--text-secondary);
+  padding: 22px;
+}
+
+.presence-range-form,
+.presence-hint {
+  padding: 14px 16px;
+}
+
+.presence-range-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.presence-range-form input {
+  min-height: 36px;
+}
+
+@media (max-width: 860px) {
+  .presence-kpis { grid-template-columns: 1fr; }
+}
