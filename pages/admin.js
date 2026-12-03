@@ -4,8 +4,8 @@
 (function (H) {
   "use strict";
   function adminPage() {
-    if (!H.isAdmin()) {
-      return `<article class="card"><p class="empty-state">Accès réservé aux administrateurs.</p></article>`;
+    if (!H.canOpenAdmin()) {
+      return `<article class="card"><p class="empty-state">Accès réservé aux RH et aux administrateurs.</p></article>`;
     }
 
     const docsPage = H.SHOW_DEFERRED_ADMIN_CARDS ? H.paginateList("admin-docs", H.getHrDocuments()) : null;

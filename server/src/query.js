@@ -34,6 +34,7 @@ const COLUMN_SQL = Object.freeze({
   leave_grade: '"leave_grade"',
   holiday_calendar: '"holiday_calendar"',
   tabs_unlocked: '"tabs_unlocked"',
+  module_access: '"module_access"',
   avatar_url: '"avatar_url"',
   phone: '"phone"',
   birth_date: '"birth_date"',
@@ -375,6 +376,14 @@ async function canApproveTarget(user, targetUserId) {
   return reports.includes(targetUserId);
 }
 
+async function canReviewTeamTarget(user, actor, targetUserId) {
+  if (await canApproveTarget(user, targetUserId)) return true;
+  if (!actor?.module_access || !actorCanWrite(actor, "team-punches")) return false;
+  if (!targetUserId || targetUserId === user.sub) return false;
+  const reports = await reportIds(user.sub);
+  return reports.includes(targetUserId);
+}
+
 function isDirectorProfile(profile) {
   const grade = String(profile?.leave_grade || "").toLowerCase();
   const title = String(profile?.job_title || "").toLowerCase();
@@ -554,15 +563,70 @@ async function prepareWriteRows(table, user, rows) {
   }
 }
 
+async function loadActorAccess(user) {
+  if (user?.role === "creator") return { role: "creator", bypass: true, module_access: null };
+  try {
+    const { rows } = await dbQuery(
+      "select role, module_access from public.profiles where id = $1",
+      [user.sub]
+    );
+    const row = rows[0] || {};
+    const stored = row.module_access;
+    return {
+      role: row.role || user.role,
+      module_access: stored && typeof stored === "object" && !Array.isArray(stored) ? stored : null
+    };
+  } catch (error) {
+    if (!/module_access/i.test(String(error?.message || ""))) throw error;
+    return { role: user.role, module_access: null };
+  }
+}
+
+function actorCanWrite(actor, moduleId) {
+  if (!actor || actor.bypass || actor.role === "creator") return true;
+  if (actor.module_access) return Boolean(actor.module_access[moduleId]?.write);
+  if (actor.role === "admin") return true;
+  if (moduleId === "pointeuse" || moduleId === "leave" || moduleId === "attestations") return true;
+  if (moduleId === "planning" || moduleId === "team-punches") {
+    return actor.role === "manager" || actor.role === "rh";
+  }
+  if (moduleId === "reports" || moduleId === "admin") return actor.role === "rh";
+  return false;
+}
+
+function canManageDirectory(user, actor) {
+  if (user?.role === "creator") return true;
+  if (actor?.module_access) return actorCanWrite(actor, "admin");
+  return isAdmin(user) || user?.role === "rh";
+}
+
+function canWriteReports(user, actor) {
+  if (actorCanWrite(actor, "reports")) return true;
+  return !actor?.module_access && canManageEdsPayroll(user);
+}
+
+function requireModuleWrite(actor, moduleId) {
+  if (!actorCanWrite(actor, moduleId)) throw denied("Droit d'écriture manquant.");
+}
+
 async function assertWriteAllowed(table, fromSql, user, op, payload, filters, onConflict) {
+  const actor = await loadActorAccess(user);
   if (ADMIN_WRITE_TABLES.has(table) && !isAdmin(user)) {
+    const eventsGranted = table === "company_events" && actorCanWrite(actor, "events");
     if (table === "app_settings" && canManageEdsPayroll(user)) {
       const keys = payloadRows(payload).map((row) => row?.key);
       if (!keys.length || keys.some((key) => key !== EDS_PAYROLL_SETTING_KEY)) {
         throw denied("Accès refusé.");
       }
-    } else {
+    } else if (!eventsGranted) {
       throw denied("Accès refusé.");
+    }
+  }
+  if (table === "company_events") requireModuleWrite(actor, "events");
+  if (table === "app_settings") {
+    const keys = payloadRows(payload).map((row) => row?.key);
+    if (keys.includes(EDS_PAYROLL_SETTING_KEY) && !canWriteReports(user, actor)) {
+      throw denied("Droit d'écriture manquant sur Rapports EDS.");
     }
   }
 
@@ -579,13 +643,16 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     }
   }
 
-  if (table === "profiles" && !isAdmin(user)) {
+  if (table === "profiles" && !canManageDirectory(user, actor)) {
     for (const row of rows) {
       if (row && Object.prototype.hasOwnProperty.call(row, "role")) {
         throw denied("Modification du rôle refusée.");
       }
       if (row && Object.prototype.hasOwnProperty.call(row, "tabs_unlocked")) {
         throw denied("Modification du rôle refusée.");
+      }
+      if (row && Object.prototype.hasOwnProperty.call(row, "module_access")) {
+        throw denied("Modification des droits refusée.");
       }
       if (row?.id && row.id !== user.sub) throw denied("Accès refusé.");
       const keys = Object.keys(row || {});
@@ -599,6 +666,24 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
         if (row.id !== user.sub) {
           throw denied("Un manager ne peut pas modifier le profil d'un collaborateur.");
         }
+      }
+    }
+  }
+
+  if (table === "profiles" && canManageDirectory(user, actor) && user?.role !== "admin" && user?.role !== "creator") {
+    const assignable = new Set(["employee", "support", "manager", "rh", "admin"]);
+    for (const row of rows) {
+      if (row?.role === "creator" || (row?.role && !assignable.has(row.role))) {
+        throw denied("Rôle refusé.");
+      }
+      if (row?.module_access && filters.some((filter) => filter.column === "id" && filter.op === "eq" && filter.value === user.sub)) {
+        if (!row.module_access.admin?.write) throw denied("Vous devez garder l'écriture sur Administration.");
+      }
+    }
+    if (op === "update" || op === "upsert") {
+      const existing = op === "upsert" ? upsertExisting : await loadScopedRows(fromSql, filters);
+      for (const row of existing) {
+        if (row.role === "creator") throw denied("Le compte créateur se gère dans le Studio.");
       }
     }
   }
@@ -630,10 +715,11 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   }
 
   if (table === "delay_reviews" && op !== "select") {
+    requireModuleWrite(actor, "team-punches");
     if (op === "delete" && !isAdmin(user)) {
       throw denied("Seul un administrateur peut supprimer une revue de retard.");
     }
-    if (!isManager(user)) {
+    if (!isManager(user) && !(actor.module_access && actorCanWrite(actor, "team-punches"))) {
       throw denied("Seul un manager, RH ou administrateur peut traiter un retard.");
     }
     const reviewRows = op === "update" || op === "delete"
@@ -642,7 +728,7 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     for (const row of reviewRows) {
       if (!row) continue;
       const owner = row.user_id || user.sub;
-      if (!(await canApproveTarget(user, owner))) {
+      if (!(await canReviewTeamTarget(user, actor, owner))) {
         throw denied("Vous ne pouvez traiter que les retards de votre équipe.");
       }
     }
@@ -661,11 +747,19 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     }
   }
 
+  if (table === "time_punches" && (op === "insert" || op === "upsert")) {
+    for (const row of rows) {
+      if (!row) continue;
+      const owner = row.user_id || user.sub;
+      requireModuleWrite(actor, owner === user.sub ? "pointeuse" : "team-punches");
+    }
+  }
+
   if (table === "time_punches" && (op === "insert" || op === "upsert") && !isAdmin(user)) {
     for (const row of rows) {
       if (!row) continue;
       const owner = row.user_id || user.sub;
-      if (owner !== user.sub && !(await canApproveTarget(user, owner))) {
+      if (owner !== user.sub && !(await canReviewTeamTarget(user, actor, owner))) {
         throw denied("Impossible de pointer pour un autre collaborateur.");
       }
     }
@@ -676,17 +770,18 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   }
 
   if (table === "time_punches" && op === "update") {
+    requireModuleWrite(actor, "team-punches");
     for (const row of rows) {
       if (!row) continue;
       redactPunchTelemetry(row);
       if (row.punched_at) row.punch_date = punchDateFromAt(row.punched_at);
     }
-    if (!isManager(user)) {
+    if (!isManager(user) && !(actor.module_access && actorCanWrite(actor, "team-punches"))) {
       throw denied("Un salarié ne peut pas modifier un pointage. Utilisez une demande de correction.");
     }
     const existingPunches = await loadScopedRows(fromSql, filters);
     for (const row of existingPunches) {
-      if (!(await canApproveTarget(user, row.user_id))) {
+      if (!(await canReviewTeamTarget(user, actor, row.user_id))) {
         throw denied("Seul un manager ou un administrateur peut modifier ce pointage.");
       }
     }
@@ -708,6 +803,15 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
         row[ownerCol] = user.sub;
       }
     }
+  }
+
+  if (table === "punch_corrections") {
+    const forSomeoneElse = rows.some((row) => row?.user_id && row.user_id !== user.sub);
+    requireModuleWrite(actor, op === "update" || forSomeoneElse ? "team-punches" : "pointeuse");
+  }
+  if (table === "leave_requests") requireModuleWrite(actor, "leave");
+  if (table === "attestation_requests" || table === "salary_advance_requests") {
+    requireModuleWrite(actor, "attestations");
   }
 
   if (!REQUEST_TABLES.has(table)) return;
@@ -858,7 +962,7 @@ async function embedProfiles(rows, embed) {
   return rows.map((row) => ({ ...row, profiles: map.get(row.user_id) || null }));
 }
 
-const JSONB_COLUMNS = new Set(["value", "payload"]);
+const JSONB_COLUMNS = new Set(["value", "payload", "module_access"]);
 
 function payloadKeys(row) {
   return Object.keys(COLUMN_SQL).filter((key) => Object.prototype.hasOwnProperty.call(row || {}, key));
@@ -1017,6 +1121,7 @@ async function executeQuery(user, body) {
     if (table === "profiles" && !isHr(user)) {
       data.forEach((row) => {
         if (!row || String(row.id || "") === String(user.sub || "")) return;
+        delete row.module_access;
         HR_ONLY_PROFILE_FIELDS.forEach((key) => {
           delete row[key];
         });

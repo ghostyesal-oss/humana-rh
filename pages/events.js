@@ -4,7 +4,7 @@
 (function (H) {
   "use strict";
   function eventsPage() {
-    const admin = H.isAdmin();
+    const admin = H.canWriteModule("events");
     const events = H.getCompanyEvents();
     const now = Date.now();
     const upcoming = events

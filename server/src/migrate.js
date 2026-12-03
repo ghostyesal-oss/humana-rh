@@ -115,6 +115,7 @@ export async function ensureEmployeeDirectory() {
   await adminQuery(`
     alter table public.profiles
       add column if not exists tabs_unlocked boolean not null default true,
+      add column if not exists module_access jsonb,
       add column if not exists left_at date,
       add column if not exists left_reason text,
       add column if not exists employment_status text not null default 'active',

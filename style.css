@@ -7905,16 +7905,23 @@ small { font-size: 11px; }
 .collapse-panel-form .primary {
   justify-self: start;
 }
-.admin-employee-import {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  display: grid;
-  gap: 6px;
-}
-.admin-employee-import strong { font-size: 13px; }
 .admin-user-stack {
   grid-template-columns: 1fr;
+}
+.module-access {
+  display: grid;
+  gap: 8px;
+}
+.module-access-table {
+  width: 100%;
+}
+.module-access-table th:nth-child(n + 2),
+.module-access-table td:nth-child(n + 2) {
+  width: 88px;
+  text-align: center;
+}
+.module-access-table small {
+  color: var(--muted, #667085);
 }
 .admin-user-list .toolbar {
   display: flex;

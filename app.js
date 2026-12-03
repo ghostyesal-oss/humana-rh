@@ -359,6 +359,154 @@ function getDefaultNavVisibility() {
   };
 }
 
+const MODULE_ACCESS = [
+  { id: "home", label: "Accueil", read: "always" },
+  { id: "pointeuse", label: "Pointeuse", read: "always", write: "Pointer et demander une correction" },
+  { id: "leave", label: "Congés", write: "Créer une demande" },
+  { id: "attestations", label: "Demande RH", write: "Envoyer une demande" },
+  { id: "hierarchy", label: "Hiérarchie" },
+  { id: "events", label: "Événements", write: "Publier" },
+  { id: "planning", label: "Planning", write: "Importer ou modifier" },
+  { id: "team-punches", label: "Pointages équipe", write: "Valider et rectifier" },
+  { id: "global", label: "Global" },
+  { id: "reports", label: "Rapports EDS", write: "Saisir ou importer la paie" },
+  { id: "journal", label: "Journal" },
+  { id: "admin", label: "Administration", write: "Modifier les comptes et les droits" }
+];
+
+function moduleTemplateForRole(role) {
+  const value = String(role || "employee").toLowerCase();
+  const audience = value === "admin" || value === "creator" || value === "rh"
+    ? "admin"
+    : value === "manager" ? "manager" : "employee";
+  const nav = getDefaultNavVisibility();
+  const writes = {
+    employee: ["pointeuse", "leave", "attestations"],
+    support: ["pointeuse", "leave", "attestations"],
+    manager: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
+    rh: ["pointeuse", "leave", "attestations", "planning", "team-punches", "reports", "events", "admin"],
+    admin: MODULE_ACCESS.filter((mod) => mod.write).map((mod) => mod.id),
+    creator: MODULE_ACCESS.filter((mod) => mod.write).map((mod) => mod.id)
+  };
+  const allowed = new Set(writes[value] || writes.employee);
+  const access = {};
+  MODULE_ACCESS.forEach((mod) => {
+    const write = Boolean(mod.write) && allowed.has(mod.id);
+    const read = mod.read === "always" || write || nav[mod.id]?.[audience] !== false;
+    access[mod.id] = { read, write };
+  });
+  return access;
+}
+
+function firstLoginModuleAccess() {
+  const access = {};
+  MODULE_ACCESS.forEach((mod) => {
+    access[mod.id] = {
+      read: mod.id === "home" || mod.id === "pointeuse",
+      write: mod.id === "pointeuse"
+    };
+  });
+  return access;
+}
+
+function explicitModuleAccess(profile) {
+  const raw = profile?.module_access;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const access = {};
+  MODULE_ACCESS.forEach((mod) => {
+    const item = raw[mod.id] || {};
+    const write = Boolean(mod.write) && Boolean(item.write);
+    const read = mod.read === "always" || write || Boolean(item.read);
+    access[mod.id] = { read, write };
+  });
+  return access;
+}
+
+function moduleAccessForForm(profile) {
+  const explicit = explicitModuleAccess(profile);
+  if (explicit) return explicit;
+  if (profile && profile.tabs_unlocked === false && profile.role !== "admin" && profile.role !== "creator") {
+    return firstLoginModuleAccess();
+  }
+  return moduleTemplateForRole(profile?.role || "employee");
+}
+
+function moduleAccessOpensTabs(access) {
+  return MODULE_ACCESS.some((mod) => mod.id !== "home" && mod.id !== "pointeuse" && (access?.[mod.id]?.read || access?.[mod.id]?.write));
+}
+
+function readModuleAccessForm(data) {
+  const access = {};
+  MODULE_ACCESS.forEach((mod) => {
+    const write = Boolean(mod.write) && data.get(`access_write_${mod.id}`) === "on";
+    const read = mod.read === "always" || write || data.get(`access_read_${mod.id}`) === "on";
+    access[mod.id] = { read, write };
+  });
+  return access;
+}
+
+function legacyModuleWrite(role, pageId) {
+  const value = String(role || "employee").toLowerCase();
+  if (value === "creator" || value === "admin") return true;
+  if (pageId === "pointeuse" || pageId === "leave" || pageId === "attestations") return true;
+  if (pageId === "planning" || pageId === "team-punches") return value === "manager" || value === "rh";
+  if (pageId === "reports") return value === "rh" || payrollEmails().includes(currentUserEmail());
+  if (pageId === "admin") return value === "rh";
+  return false;
+}
+
+function canWriteModule(pageId, profile = appData.profile) {
+  if (isCreator()) return true;
+  const explicit = explicitModuleAccess(profile);
+  if (explicit) return Boolean(explicit[pageId]?.write);
+  return legacyModuleWrite(profile?.role, pageId);
+}
+
+function canOpenAdmin() {
+  if (isCreator() || isAdmin()) return true;
+  const explicit = explicitModuleAccess(appData.profile);
+  if (explicit) return Boolean(explicit.admin?.read);
+  return isHr();
+}
+
+function renderModuleAccessEditor(profile) {
+  const access = moduleAccessForForm(profile);
+  const self = Boolean(profile?.id && profile.id === session?.user?.id);
+  const rows = MODULE_ACCESS.map((mod) => {
+    const item = access[mod.id] || {};
+    const lockRead = mod.read === "always" || (self && mod.id === "admin");
+    const lockWrite = self && mod.id === "admin";
+    const readBox = `<input type="checkbox" name="access_read_${mod.id}" ${item.read ? "checked" : ""} ${lockRead ? "disabled" : ""}>`;
+    const writeBox = mod.write
+      ? `<input type="checkbox" name="access_write_${mod.id}" ${(item.write || lockWrite) ? "checked" : ""} ${lockWrite ? "disabled" : ""}>`
+      : "—";
+    const hint = mod.write ? `<br><small>${escapeHtml(mod.write)}</small>` : "";
+    return `<tr><td>${escapeHtml(mod.label)}${hint}</td><td>${readBox}</td><td>${writeBox}</td></tr>`;
+  }).join("");
+  return `
+    <div class="module-access">
+      <p class="hierarchy-meta">Droits Daylyx. Choisir un rôle préremplit les cases. Décocher Lecture retire l'onglet. Cocher Écriture coche aussi Lecture.</p>
+      <div class="table-wrap">
+        <table class="module-access-table">
+          <thead><tr><th>Module</th><th>Lecture</th><th>Écriture</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function applyModuleAccessToForm(form, access) {
+  if (!form || !access) return;
+  MODULE_ACCESS.forEach((mod) => {
+    const item = access[mod.id] || {};
+    const read = form.querySelector(`[name="access_read_${mod.id}"]`);
+    const write = form.querySelector(`[name="access_write_${mod.id}"]`);
+    if (read && !read.disabled) read.checked = Boolean(item.read);
+    if (write && !write.disabled) write.checked = Boolean(item.write);
+  });
+}
+
+
 const pages = {
   home: ["Accueil", "Tout ce dont vous avez besoin, au même endroit."],
   pointeuse: ["Pointeuse", "Enregistrez vos arrivées et vos départs."],
@@ -1170,6 +1318,7 @@ function getNavVisibility() {
 }
 
 function hasFirstLoginTabs() {
+  if (explicitModuleAccess(appData.profile)) return false;
   if (appData.profile?.tabs_unlocked !== false) return false;
   if (isCreator() || isAdmin()) return false;
   return true;
@@ -1413,6 +1562,8 @@ function hasDirectReports() {
 }
 
 function canViewJournal() {
+  const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
+  if (explicit) return Boolean(explicit.journal?.read);
   return Boolean(session?.user) && isNavPageVisible("journal");
 }
 
@@ -1474,30 +1625,37 @@ function canViewBank() {
 }
 
 function canViewTeamPunches() {
+  const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
+  if (explicit) return Boolean(explicit["team-punches"]?.read);
   return isNavPageVisible("team-punches")
     && (demoMode || usesDatabase())
     && (hasOrgWideAccess() || hasDirectReports());
 }
 
 function canViewGlobal() {
+  const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
+  if (explicit) return Boolean(explicit.global?.read);
   return isNavPageVisible("global")
     && (demoMode || usesDatabase())
     && (hasOrgWideAccess() || hasDirectReports());
 }
 
 function canViewReports() {
+  const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
+  if (explicit) return Boolean(explicit.reports?.read);
   const role = String(appData.profile?.role || "employee").toLowerCase();
   if (role === "employee" || role === "support") return false;
   return Boolean(session?.user) && isNavPageVisible("reports");
 }
 
 function canViewPlanning() {
+  const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
+  if (explicit) return Boolean(explicit.planning?.read);
   return Boolean(session?.user) && isNavPageVisible("planning");
 }
 
 function canImportPlanning() {
-  const role = String(appData.profile?.role || "").toLowerCase();
-  return role === "admin" || role === "creator" || role === "rh" || role === "manager";
+  return canViewPlanning() && canWriteModule("planning");
 }
 
 function canViewPrivacy() {
@@ -1509,13 +1667,19 @@ function canAccessPage(pageId) {
   if (hasFirstLoginTabs()) return pageId === "home" || pageId === "pointeuse";
   if (pageId === "privacy") return canViewPrivacy();
   if (pageId === "creator") return isCreator();
-  if (pageId === "admin") return isAdmin() && isNavPageVisible("admin");
+  if (pageId === "admin") {
+    const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
+    if (explicit) return Boolean(explicit.admin?.read);
+    return (isAdmin() || isHr()) && isNavPageVisible("admin");
+  }
   if (pageId === "global") return canViewGlobal();
   if (pageId === "team-punches") return canViewTeamPunches();
   if (pageId === "reports") return canViewReports();
   if (pageId === "journal") return canViewJournal();
   if (pageId === "bank") return canViewBank();
   if (pageId === "planning") return canViewPlanning();
+  const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
+  if (explicit) return Boolean(pages[pageId]) && Boolean(explicit[pageId]?.read);
   return Boolean(pages[pageId]) && isNavPageVisible(pageId);
 }
 
@@ -1747,6 +1911,7 @@ const PROFILE_DIRECTORY_FIELDS = [
 ];
 const PROFILE_ADMIN_FIELDS = [
   ...PROFILE_DIRECTORY_FIELDS,
+  "module_access",
   "phone",
   "avatar_url",
   "created_at",
@@ -1920,7 +2085,7 @@ function hhmmToMinutes(value) {
 }
 
 function canRectifyCollaboratorPunches(userId) {
-  if (!userId) return false;
+  if (!userId || !canWriteModule("team-punches")) return false;
   if (!canViewTeamPunches() && !isAdmin()) return false;
   return canManageGtaItem({ user_id: userId });
 }
@@ -2270,6 +2435,9 @@ async function applyApprovedPunchCorrection(item) {
 }
 
 async function rectifyCollaboratorPunchDay({ userId, dayKey, times, reason }) {
+  if (!canWriteModule("team-punches")) {
+    throw new Error("Droit d'écriture manquant sur Pointages équipe.");
+  }
   if (!canRectifyCollaboratorPunches(userId)) {
     throw new Error("Seul le manager, HR ou la Direction peut rectifier le pointage d'un collaborateur.");
   }
@@ -3373,7 +3541,7 @@ function getNavigationItems() {
   if (canViewJournal()) {
     items.push(["journal", "Journal"]);
   }
-  if (isAdmin() && isNavPageVisible("admin")) {
+  if (canAccessPage("admin")) {
     items.push(["admin", "Administration"]);
   }
   if (isCreator()) items.push(["creator", "Studio créateur"]);
@@ -3566,9 +3734,12 @@ function parseUserAccountForm(data) {
   const role = ASSIGNABLE_ROLES.includes(requestedRole)
     ? requestedRole
     : "employee";
+  const moduleAccess = readModuleAccessForm(data);
+  const profileId = String(data.get("profile_id") || "");
+  if (profileId && profileId === session?.user?.id) moduleAccess.admin = { read: true, write: true };
   return {
     email: String(data.get("email") || "").trim().toLowerCase(),
-    profileId: String(data.get("profile_id") || ""),
+    profileId,
     inviteId: String(data.get("invite_id") || ""),
     payload: {
       full_name: String(data.get("full_name") || "").trim(),
@@ -3581,7 +3752,9 @@ function parseUserAccountForm(data) {
       hired_at: String(data.get("hired_at") || "") || null,
       shift_code: String(data.get("shift_code") || "cs"),
       leave_grade: String(data.get("leave_grade") || "employee"),
-      holiday_calendar: normalizeHolidayCalendar(data.get("holiday_calendar"), data.get("shift_code"))
+      holiday_calendar: normalizeHolidayCalendar(data.get("holiday_calendar"), data.get("shift_code")),
+      module_access: moduleAccess,
+      tabs_unlocked: moduleAccessOpensTabs(moduleAccess)
     }
   };
 }
@@ -3595,19 +3768,24 @@ async function persistWithGtaFallback(action, payload) {
     result = await action(next);
     if (!result.error) return;
   }
+  if (errorMentionsAny(result.error, ["module_access"])) {
+    next = stripFields(next, ["module_access"]);
+    result = await action(next);
+    if (!result.error) return;
+  }
   if (!errorMentionsAny(result.error, PROFILE_GTA_FIELDS)) throw result.error;
   const retry = await action(stripFields(next, PROFILE_GTA_FIELDS));
   if (retry.error) throw retry.error;
 }
 
 async function persistUserAccount({ email, profileId, inviteId, payload }) {
-  if (usesDatabase() && !isAdmin()) {
-    throw new Error("Seul un administrateur ou un créateur peut gérer les comptes.");
+  if (usesDatabase() && !canWriteModule("admin")) {
+    throw new Error("Droit d'écriture manquant sur Administration.");
   }
   if (!usesDatabase()) {
     if (profileId) {
       const profile = appData.orgProfiles.find((item) => item.id === profileId);
-      const next = { ...payload, tabs_unlocked: true };
+      const next = { ...payload };
       if (profile) Object.assign(profile, next, { email: email || profile.email });
       if (appData.profile?.id === profileId) Object.assign(appData.profile, next);
       return;
@@ -3619,7 +3797,7 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
     }
     const existing = appData.orgProfiles.find((profile) => profile.email?.toLowerCase() === email);
     if (existing) {
-      Object.assign(existing, payload, { tabs_unlocked: true });
+      Object.assign(existing, payload);
       return;
     }
     appData.pendingInvites.push({
@@ -3639,17 +3817,20 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
     }
     await persistWithGtaFallback((row) => supabaseClient.from("profiles").update(row).eq("id", profileId), {
       ...payload,
-      tabs_unlocked: true
+      tabs_unlocked: payload.tabs_unlocked !== false
     });
     return;
   }
 
   if (inviteId) {
+    const inviteRow = { ...payload };
+    delete inviteRow.module_access;
+    delete inviteRow.tabs_unlocked;
     await persistWithGtaFallback((row) => supabaseClient.from("pending_invites").update({
       email,
       ...row,
       created_by: session.user.id
-    }).eq("id", inviteId), payload);
+    }).eq("id", inviteId), inviteRow);
     return;
   }
 
@@ -3657,16 +3838,19 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
   if (existing) {
     await persistWithGtaFallback((row) => supabaseClient.from("profiles").update(row).eq("id", existing.id), {
       ...payload,
-      tabs_unlocked: true
+      tabs_unlocked: payload.tabs_unlocked !== false
     });
     return;
   }
 
+  const inviteRow = { ...payload };
+  delete inviteRow.module_access;
+  delete inviteRow.tabs_unlocked;
   await persistWithGtaFallback((row) => supabaseClient.from("pending_invites").upsert({
     email,
     ...row,
     created_by: session.user.id
-  }, { onConflict: "email" }), payload);
+  }, { onConflict: "email" }), inviteRow);
 }
 
 function adminDepartmentList() {
@@ -3787,7 +3971,7 @@ function renderAdminUserRows(profiles) {
       <td>${escapeHtml(managerName(profile.manager_id))}</td>
       <td class="admin-row-actions">
         <button type="button" class="outline-button admin-edit-profile" data-profile-id="${profile.id}">Gérer</button>
-        ${canDeleteAdminProfile(profile) ? `<button type="button" class="outline-button danger admin-delete-profile" data-profile-id="${profile.id}">Supprimer</button>` : ""}
+        ${isAdmin() && canDeleteAdminProfile(profile) ? `<button type="button" class="outline-button danger admin-delete-profile" data-profile-id="${profile.id}">Supprimer</button>` : ""}
       </td>
     </tr>`).join("");
 }
@@ -3873,6 +4057,7 @@ function renderUserAccountSection() {
             </label>
           </div>
           <p class="hierarchy-meta">Par défaut : CS / CES → jours fériés français, R&amp;D → jours fériés marocains (modifiable ici).</p>
+          ${renderModuleAccessEditor(editingProfile || editing)}
           ${editingProfile && coreDossierLines(editingProfile).length ? `
             <p class="hierarchy-meta">Dossier Core RH, repris du fichier employés. Une case vide du fichier ne l'efface pas.</p>
             <ul class="hierarchy-meta">
@@ -3884,12 +4069,6 @@ function renderUserAccountSection() {
           </div>
         </form>
         <p class="hierarchy-meta">Si la personne ne s'est jamais connectée à Daylyx, elle sera préenregistrée. À la première connexion Microsoft, son compte sera créé automatiquement.</p>
-        <div class="planning-import admin-employee-import">
-          <strong>Importer les employés (Excel)</strong>
-          <p class="hierarchy-meta">L'identifiant employé du fichier = matricule Daylyx (le Matricule RH 1, 2, 3… est ignoré). STATUT Inactif et DATE DEPART déjà passée sont exclus. Manager = Nom + Prénom (vide = pas de manager).</p>
-          <input type="file" id="admin-employee-import" accept=".csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
-          ${appData.employeeImportNotice ? `<p class="planning-import-notice">${escapeHtml(appData.employeeImportNotice)}</p>` : ""}
-        </div>
       </details>
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
@@ -4030,7 +4209,7 @@ function renderAdminAssignPanel(count = getFilteredAdminProfiles().length) {
       <summary>Affecter un rôle, une équipe, un grade…</summary>
       <form id="admin-assign-form" class="feature-form admin-user-assign-form">
         <p class="hierarchy-meta" id="admin-assign-preview">${escapeHtml(adminAssignPreviewText(count))}</p>
-        <p class="hierarchy-meta">Une première connexion ne voit que Accueil et Pointeuse. Choisir un rôle ici ouvre les autres onglets. Seul un administrateur ou un créateur peut le faire.</p>
+        <p class="hierarchy-meta">Choisir un rôle applique les droits Lecture / Écriture de ce rôle. Le détail se règle avec Gérer. Les RH, un administrateur ou un créateur peut le faire.</p>
         <p class="hierarchy-meta">Par défaut, CS et CES chôment les jours fériés français, R&amp;D les jours fériés marocains.</p>
         ${adminAssignNotice ? `<p class="planning-import-notice">${escapeHtml(adminAssignNotice)}</p>` : ""}
         <div class="form-row">
@@ -4097,7 +4276,8 @@ function parseAdminAssignPatch(data) {
   const role = String(data.get("role") || "");
   if (ASSIGNABLE_ROLES.includes(role)) {
     patch.role = role;
-    patch.tabs_unlocked = true;
+    patch.module_access = moduleTemplateForRole(role);
+    patch.tabs_unlocked = moduleAccessOpensTabs(patch.module_access);
   }
   const managerId = String(data.get("manager_id") || "");
   if (managerId === "__none__") patch.manager_id = null;
@@ -4292,6 +4472,23 @@ function bindUserAccountSection() {
       holidaySelect.value = defaultHolidayCalendarForShift(shiftSelect.value);
     });
   }
+  userForm?.querySelector("[name='role']")?.addEventListener("change", (event) => {
+    applyModuleAccessToForm(userForm, moduleTemplateForRole(event.currentTarget.value));
+  });
+  userForm?.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!target?.name) return;
+    if (target.name.startsWith("access_write_") && target.checked) {
+      const readName = "access_read_" + target.name.slice("access_write_".length);
+      const read = userForm.querySelector('[name="' + readName + '"]');
+      if (read && !read.disabled) read.checked = true;
+    }
+    if (target.name.startsWith("access_read_") && !target.checked) {
+      const writeName = "access_write_" + target.name.slice("access_read_".length);
+      const write = userForm.querySelector('[name="' + writeName + '"]');
+      if (write && !write.disabled) write.checked = false;
+    }
+  });
 
   document.querySelector("#admin-user-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -4335,26 +4532,6 @@ function bindUserAccountSection() {
       });
   });
 
-  document.querySelector("#admin-employee-import")?.addEventListener("change", (event) => {
-    const input = event.currentTarget;
-    const file = input.files && input.files[0];
-    input.value = "";
-    if (!file) return;
-    (async () => {
-      appData.loading = true;
-      appData.error = "";
-      renderApp();
-      try {
-        await withTimeout(importEmployeesFromFile(file), 180000, "Import employés");
-        if (usesDatabase()) await loadPageData(currentPage, { force: true });
-      } catch (error) {
-        appData.error = formatAppError(error);
-      } finally {
-        appData.loading = false;
-        renderApp();
-      }
-    })();
-  });
 
   document.querySelector("#admin-cancel-edit")?.addEventListener("click", () => {
     clearUserAccountEditing();
@@ -8017,12 +8194,12 @@ function canViewEdsPayrollColumns() {
 }
 
 function canImportEdsPayroll() {
-  return canViewReports() && (isHr() || canViewEdsPayrollColumns());
+  return canViewReports() && canWriteModule("reports") && (isHr() || canViewEdsPayrollColumns() || explicitModuleAccess(appData.profile));
 }
 
 function canEditEdsPayroll() {
-  if (!canViewReports()) return false;
-  return canViewEdsPayrollColumns();
+  if (!canViewReports() || !canWriteModule("reports")) return false;
+  return canViewEdsPayrollColumns() || Boolean(explicitModuleAccess(appData.profile));
 }
 
 function edsPayrollFields() {
@@ -8086,6 +8263,7 @@ async function loadEdsPayroll() {
 }
 
 async function saveEdsPayroll(next) {
+  if (!canWriteModule("reports")) throw new Error("Droit d'écriture manquant sur Rapports EDS.");
   const value = next && typeof next === "object" ? next : {};
   if (!usesDatabase()) {
     saveStore("edsPayroll", value);
@@ -12202,7 +12380,7 @@ async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
   let fields = PROFILE_ADMIN_FIELDS.slice();
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"]) {
+  for (const optional of ["module_access", "holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
@@ -13451,7 +13629,7 @@ function bindCompanyEventsPage() {
   if (form) {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!isAdmin()) return;
+      if (!canWriteModule("events")) return;
       const data = new FormData(event.currentTarget);
       const editingId = form.dataset.eventId || "";
       const title = String(data.get("title") || "").trim();
@@ -13754,6 +13932,10 @@ function bindPageEvents() {
   });
 
   document.querySelector("#clock-toggle")?.addEventListener("click", () => {
+    if (!canWriteModule("pointeuse")) {
+      alert("Droit d'écriture manquant sur la Pointeuse.");
+      return;
+    }
     const starting = getClockState().isOut;
     withAction(async () => {
       const punchType = starting ? "in" : "out";
@@ -13822,6 +14004,10 @@ function bindPageEvents() {
 
   document.querySelector("#punch-correction-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!canWriteModule("pointeuse")) {
+      alert("Droit d'écriture manquant sur la Pointeuse.");
+      return;
+    }
     if (correctionsThisMonth().length >= PUNCH_CORRECTION_QUOTA) {
       alert("Quota mensuel de corrections atteint.");
       return;
@@ -14540,6 +14726,10 @@ function bindPageEvents() {
 
   document.querySelector("#leave-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!canWriteModule("leave")) {
+      alert("Droit d'écriture manquant sur Congés.");
+      return;
+    }
     const form = event.currentTarget;
     const data = new FormData(form);
     const start = data.get("start");
@@ -14630,6 +14820,10 @@ function bindPageEvents() {
 
   document.querySelector("#salary-advance-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!canWriteModule("attestations")) {
+      alert("Droit d'écriture manquant sur Demande RH.");
+      return;
+    }
     const form = event.currentTarget;
     const data = new FormData(form);
     const amount = Number(data.get("amount"));
@@ -14677,6 +14871,10 @@ function bindPageEvents() {
 
   document.querySelector("#attestation-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!canWriteModule("attestations")) {
+      alert("Droit d'écriture manquant sur Demande RH.");
+      return;
+    }
     const form = event.currentTarget;
     const data = new FormData(form);
     const types = [...new Set(data.getAll("types"))]
@@ -15558,6 +15756,8 @@ window.humanaStartDemo = function () {
     hoursCard,
     hrRequestRows,
     isAdmin,
+    canOpenAdmin,
+    canWriteModule,
     isCreator,
     isFilterPanelOpen,
     isNavPageVisible,
