@@ -1,5 +1,5 @@
 import { adminQuery } from "./db.js";
-import { evaluateSalaryAdvance, latestNetSalary } from "./salary-advance-rules.js";
+import { evaluateSalaryAdvance, latestNetSalary, normalizeAdvanceKind } from "./salary-advance-rules.js";
 
 export {
   ADVANCE_CUTOFF_DAY,
@@ -71,7 +71,12 @@ export async function salaryAdvanceQuotaFor(userId, amount, now = nowForAdvance(
   });
 }
 
-export async function assertSalaryAdvanceInsert(userId, amount) {
+export async function assertSalaryAdvanceInsert(userId, amount, advanceKind) {
+  if (!normalizeAdvanceKind(advanceKind)) {
+    const error = new Error("Choisissez le type d'avance : normale ou exceptionnelle.");
+    error.status = 400;
+    throw error;
+  }
   const result = await salaryAdvanceQuotaFor(userId, amount);
   if (!result.ok) {
     const error = new Error(result.reason);

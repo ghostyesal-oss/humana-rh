@@ -94,6 +94,7 @@
       if (right.id === selfId) return 1;
       return String(left.full_name || "").localeCompare(String(right.full_name || ""), "fr");
     });
+    const tableRoster = H.filterTableRows("presence", roster, (profile) => H.profileSearchText(profile));
 
     const onsite = roster.filter((profile) => modeOf(board.rows, profile.id, focus) === "onsite");
     const remote = roster.filter((profile) => modeOf(board.rows, profile.id, focus) === "remote");
@@ -106,8 +107,8 @@
       return `<th class="${selected}${today}"><button type="button" class="presence-day" data-presence-focus="${dateKey}"><span>${WEEKDAYS[date.getDay() - 1] || WEEKDAYS[0]}</span><strong>${date.getDate()}</strong></button></th>`;
     }).join("");
 
-    const body = roster.length
-      ? roster.map((profile, index) => {
+    const body = tableRoster.length
+      ? tableRoster.map((profile, index) => {
         const mine = profile.id === selfId;
         const meta = [profile.job_title, profile.division_name || profile.department].filter(Boolean).join(" · ");
         const cells = days.map((date) => {
@@ -122,7 +123,7 @@
         }).join("");
         return `<tr class="${mine ? "is-self" : ""}"><th><div class="presence-person">${H.avatarForProfile(profile, index)}<span><strong>${H.escapeHtml(profile.full_name || "Administrateur")}</strong><small>${H.escapeHtml(meta || "Administration")}${mine ? " · Vous" : ""}</small></span></div></th>${cells}</tr>`;
       }).join("")
-      : `<tr><td colspan="6" class="presence-empty">Aucun administrateur actif n'est identifié.</td></tr>`;
+      : `<tr><td colspan="6" class="presence-empty">${H.tableSearchQuery("presence").trim() ? "Aucun résultat pour cette recherche." : "Aucun administrateur actif n'est identifié."}</td></tr>`;
 
     return `
       <section class="presence-page">
@@ -144,6 +145,7 @@
           <article class="presence-kpi is-open"><span>Non indiqué</span><strong>${open.length}</strong><p>${H.escapeHtml(namesOf(open))}</p><small>${H.escapeHtml(dayTitle(focusDate))}</small></article>
         </div>
         <div class="presence-board">
+          ${H.tableSearchBar("presence", "Nom, matricule, équipe…")}
           <table>
             <thead><tr><th>Administrateur</th>${head}</tr></thead>
             <tbody>${body}</tbody>

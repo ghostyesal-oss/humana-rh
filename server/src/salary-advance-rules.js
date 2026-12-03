@@ -65,6 +65,16 @@ export function latestNetSalary(edsPayroll, userId) {
   return best;
 }
 
+export const ADVANCE_KINDS = Object.freeze({
+  normale: "Normale",
+  exceptionnelle: "Exceptionnelle"
+});
+
+export function normalizeAdvanceKind(value) {
+  const text = String(value || "").trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(ADVANCE_KINDS, text) ? text : "";
+}
+
 export function maxAdvanceAmount(netSalary) {
   if (!Number.isFinite(netSalary) || netSalary <= 0) return null;
   return Math.round(netSalary * ADVANCE_NET_RATIO * 100) / 100;
@@ -85,7 +95,6 @@ export function evaluateSalaryAdvance({ profile, requests, netSalary, amount, no
   const windowOpen = isAdvanceWindowOpen(now, offsetMinutes);
   const eligible = hasAdvanceSeniority(profile, now);
   const used = yearAdvanceUsed(requests, civil.year);
-  const maxAmount = maxAdvanceAmount(netSalary);
   const quota = {
     windowOpen,
     cutoffDay: ADVANCE_CUTOFF_DAY,
@@ -97,10 +106,7 @@ export function evaluateSalaryAdvance({ profile, requests, netSalary, amount, no
     hiredAt: profile?.hired_at || null,
     yearUsed: used,
     yearLimit: ADVANCE_YEAR_LIMIT,
-    yearRemaining: Math.max(0, ADVANCE_YEAR_LIMIT - used),
-    netSalary: netSalary || null,
-    maxAmount,
-    ratio: ADVANCE_NET_RATIO
+    yearRemaining: Math.max(0, ADVANCE_YEAR_LIMIT - used)
   };
 
   if (!windowOpen) {
@@ -117,20 +123,10 @@ export function evaluateSalaryAdvance({ profile, requests, netSalary, amount, no
   if (used >= ADVANCE_YEAR_LIMIT) {
     return { ok: false, reason: `Quatre avances maximum par an (${used}/${ADVANCE_YEAR_LIMIT} déjà utilisées).`, quota };
   }
-  if (!maxAmount) {
-    return { ok: false, reason: "Salaire net EDS introuvable. Contactez le RH pour mettre à jour le rapport EDS.", quota };
-  }
   if (amount != null) {
     const value = Number(amount);
     if (!Number.isFinite(value) || value <= 0) {
       return { ok: false, reason: "Indiquez un montant d'avance supérieur à 0.", quota };
-    }
-    if (value > maxAmount + 0.001) {
-      return {
-        ok: false,
-        reason: `Le montant ne peut pas dépasser 30 % du salaire net (${maxAmount.toLocaleString("fr-FR")} MAD).`,
-        quota
-      };
     }
   }
   return { ok: true, reason: null, quota };

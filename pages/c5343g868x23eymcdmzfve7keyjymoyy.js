@@ -543,7 +543,7 @@ ${sheets}
   }
 
   function payTable() {
-    const list = payRows();
+    const list = H.filterTableRows("canva-pay", payRows(), (profile) => H.profileSearchText(profile));
     const page = H.paginateList("pay", list);
     return `
       <article class="card table-card canva-board">
@@ -563,6 +563,7 @@ ${sheets}
             </div>
           </form>
         </details>
+        ${H.tableSearchBar("canva-pay", "Nom, matricule, service…")}
         <div class="table-wrap">
           <table class="canva-pay-table">
             <thead>
@@ -679,7 +680,7 @@ ${sheets}
     }
     if (H.demoMode) seedDemo();
     if (tableView === "pay") return payTable();
-    const list = rows();
+    const list = H.filterTableRows("canva-bank", rows(), (row) => H.profileSearchText(row.profile || row));
     const page = H.paginateList("bank", list);
     const editing = editingId ? visibleProfiles().find((profile) => profile.id === editingId) : null;
     const counts = visibleProfiles().reduce((acc, profile) => {
@@ -719,6 +720,7 @@ ${sheets}
             </div>
           </form>
         </details>
+        ${H.tableSearchBar("canva-bank", "Nom, matricule, service…")}
         <div class="table-wrap">
           <table>
             <thead>

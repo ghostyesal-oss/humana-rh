@@ -12,7 +12,7 @@
     }
 
     const range = H.getJournalRange();
-    const sessions = H.getJournalSessions();
+    const sessions = H.filterTableRows("journal-live", H.getJournalSessions(), (entry) => Object.values(entry || {}).join(" "));
     const sessionPage = H.paginateList("journal", sessions);
     const profiles = H.getJournalProfiles();
     const openCount = sessions.filter((entry) => entry.status === "Connecté").length;
@@ -85,6 +85,7 @@
             </button>
           </div>
         </div>
+        ${H.tableSearchBar("journal-live", "Nom, matricule, statut…")}
         <div class="table-wrap journal-table-wrap">
           <table class="journal-table">
             <thead>
@@ -115,7 +116,7 @@
                     <td>${H.renderJournalStatus(entry.status)}</td>
                     <td>${H.escapeHtml(entry.reason)}</td>
                   </tr>`).join("")
-                : `<tr><td colspan="${H.JOURNAL_COLUMNS.length}" class="empty-cell">Aucune session pour cette période. Ajustez les filtres ou pointez une entrée.</td></tr>`}
+                : `<tr><td colspan="${H.JOURNAL_COLUMNS.length}" class="empty-cell">${H.tableSearchQuery("journal-live").trim() ? "Aucun résultat pour cette recherche." : "Aucune session pour cette période. Ajustez les filtres ou pointez une entrée."}</td></tr>`}
             </tbody>
           </table>
         </div>

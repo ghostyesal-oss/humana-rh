@@ -11,14 +11,19 @@
         <article class="card form-card">
           ${H.cardHeading("Avance sur salaire")}
           ${quota.reason ? `<p class="data-note">${H.escapeHtml(quota.reason)}</p>` : ""}
+          <p class="data-note">Demandée pour le mois en cours. Versement le 15 ou le 16.</p>
           <form id="salary-advance-form" class="feature-form">
             <label>
-              Montant
-              <input type="number" name="amount" min="1" step="0.01" required placeholder="Ex. 2000"${quota.maxAmount ? ` max="${quota.maxAmount}"` : ""}${blocked ? " disabled" : ""}>
+              Type d'avance
+              <select name="advance_kind" required${blocked ? " disabled" : ""}>
+                <option value="">Choisir</option>
+                <option value="normale">Normale</option>
+                <option value="exceptionnelle">Exceptionnelle</option>
+              </select>
             </label>
             <label>
-              Date souhaitée
-              <input type="date" name="requested_date"${blocked ? " disabled" : ""}>
+              Montant
+              <input type="number" name="amount" min="1" step="0.01" required placeholder="Ex. 2000"${blocked ? " disabled" : ""}>
             </label>
             <label>
               Motif
@@ -60,7 +65,15 @@
       return `<article class="card"><p class="empty-state">L'onglet Demande RH n'est pas disponible pour votre profil.</p></article>`;
     }
 
-    const requestPage = H.paginateList("hr-mine", H.getOwnHrRequests());
+    const requestPage = H.paginateList("hr-mine", H.filterTableRows("hr-mine", H.getOwnHrRequests(), (request) => [
+      request.kind,
+      request.type,
+      request.reason,
+      request.amount,
+      request.advanceKind,
+      request.status,
+      request.created
+    ].join(" ")));
     const quota = SHOW_NEW_ATTESTATION_CARD ? H.getAttestationQuota() : null;
     const attestationBlocked = Boolean(quota?.allBlocked);
 
@@ -109,6 +122,7 @@
       </div>
       <article class="card table-card page-spacer">
         <div class="toolbar"><h3>Mes demandes RH</h3></div>
+        ${H.tableSearchBar("hr-mine", "Type, détail, statut…")}
         <p class="hierarchy-meta">Prise en charge (dépôt) → Validé ou Refusé par le RH ou le Directeur.</p>
         <div class="table-wrap">
           <table>

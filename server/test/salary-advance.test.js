@@ -5,7 +5,6 @@ import {
   evaluateSalaryAdvance,
   hasAdvanceSeniority,
   isAdvanceWindowOpen,
-  latestNetSalary,
   minAdvanceMonths
 } from "../src/salary-advance-rules.js";
 
@@ -27,22 +26,25 @@ test("fenêtre bloquée à partir du 6 du mois (GMT+1)", () => {
   assert.equal(isAdvanceWindowOpen(new Date("2026-10-05T23:30:00Z"), 60), false);
 });
 
-test("30 % du dernier salaire net EDS", () => {
-  const net = latestNetSalary({
-    "2026-08-01_2026-08-31": { u1: { salaireNet: "8000" } },
-    "2026-09-01_2026-09-30": { u1: { salaireNet: "10000" } }
-  }, "u1");
-  const result = evaluateSalaryAdvance({
+test("le montant doit seulement être supérieur à 0", () => {
+  const aboveNet = evaluateSalaryAdvance({
     profile: hired,
     requests: [],
-    netSalary: net,
+    netSalary: null,
     amount: 3001,
     now: new Date("2026-10-03T10:00:00Z"),
     offsetMinutes: 60
   });
-  assert.equal(result.ok, false);
-  assert.match(result.reason, /30 %/);
-  assert.equal(result.quota.maxAmount, 3000);
+  assert.equal(aboveNet.ok, true);
+  const empty = evaluateSalaryAdvance({
+    profile: hired,
+    requests: [],
+    amount: 0,
+    now: new Date("2026-10-03T10:00:00Z"),
+    offsetMinutes: 60
+  });
+  assert.equal(empty.ok, false);
+  assert.match(empty.reason, /supérieur à 0/);
 });
 
 test("4 avances par an, hors refus", () => {

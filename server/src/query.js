@@ -3,6 +3,7 @@ import { adminQuery, logSensitiveAccess, rlsDenied, withUser } from "./db.js";
 import { resolveSelectLimit } from "./query-limit.js";
 import { assertAttestationInsert } from "./attestation.js";
 import { assertSalaryAdvanceInsert } from "./salary-advance.js";
+import { edsClockMonth, edsCycleIsClosed, edsPayrollChangesClosedMonths } from "./eds-period.js";
 import { ensureEmployeeDirectory } from "./migrate.js";
 
 const tx = new AsyncLocalStorage();
@@ -97,6 +98,7 @@ const COLUMN_SQL = Object.freeze({
   category: '"category"',
   amount: '"amount"',
   requested_date: '"requested_date"',
+  advance_kind: '"advance_kind"',
   key: '"key"',
   value: '"value"',
   title: '"title"',
@@ -253,6 +255,46 @@ function denied(message, status = 403) {
   const error = new Error(message);
   error.status = status;
   return error;
+}
+
+const EDS_MONTH_CLOSED = "Cette période EDS est close. La modification s'arrête à minuit le dernier jour du mois.";
+
+async function companyOffsetMinutes() {
+  const { rows } = await dbQuery(
+    "select value from public.app_settings where key = 'company_timezone' limit 1"
+  );
+  const raw = rows[0]?.value;
+  const label = typeof raw === "string" ? raw : raw?.id || raw?.timezone || "";
+  return label === "GMT" ? 0 : 60;
+}
+
+function filtersTargetEdsPayroll(filters) {
+  return (Array.isArray(filters) ? filters : []).some((filter) => {
+    if (filter?.column !== "key") return false;
+    if (filter.value === EDS_PAYROLL_SETTING_KEY) return true;
+    return Array.isArray(filter.value) && filter.value.includes(EDS_PAYROLL_SETTING_KEY);
+  });
+}
+
+async function assertEdsMonthsOpen(op, payload, filters) {
+  const writing = payloadRows(payload).filter((row) => row?.key === EDS_PAYROLL_SETTING_KEY);
+  const deleting = op === "delete" && filtersTargetEdsPayroll(filters);
+  const updating = op === "update" && filtersTargetEdsPayroll(filters)
+    && payload && Object.prototype.hasOwnProperty.call(payload, "value");
+  if (!writing.length && !deleting && !updating) return;
+  const { rows } = await dbQuery(
+    "select value from public.app_settings where key = 'eds_payroll' limit 1"
+  );
+  const previous = rows[0]?.value && typeof rows[0].value === "object" ? rows[0].value : {};
+  const month = edsClockMonth(new Date(), await companyOffsetMinutes());
+  if (deleting) {
+    if (Object.keys(previous).some((key) => edsCycleIsClosed(key, month))) throw denied(EDS_MONTH_CLOSED);
+    return;
+  }
+  const candidates = writing.length ? writing : [{ value: payload.value }];
+  for (const row of candidates) {
+    if (edsPayrollChangesClosedMonths(previous, row.value, month)) throw denied(EDS_MONTH_CLOSED);
+  }
 }
 
 async function execWrite(text, values) {
@@ -589,7 +631,12 @@ async function prepareWriteRows(table, user, rows) {
         ? await canApproveHrTarget(user, owner)
         : await canApproveTarget(user, owner);
       if (table === "salary_advance_requests") {
-        await assertSalaryAdvanceInsert(owner, row.amount);
+        const kind = String(row.advance_kind || "").trim().toLowerCase();
+        if (kind !== "normale" && kind !== "exceptionnelle") {
+          throw denied("Choisissez le type d'avance : normale ou exceptionnelle.", 400);
+        }
+        row.advance_kind = kind;
+        await assertSalaryAdvanceInsert(owner, row.amount, kind);
       }
       if (table === "attestation_requests") {
         const type = String(row.document_type || "").trim();
@@ -680,6 +727,7 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     if (keys.includes(EDS_PAYROLL_SETTING_KEY) && !canWriteReports(user, actor)) {
       throw denied("Droit d'écriture manquant sur Rapports EDS.");
     }
+    await assertEdsMonthsOpen(op, payload, filters);
   }
 
   const rows = payloadRows(payload);

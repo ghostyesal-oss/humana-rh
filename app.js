@@ -216,6 +216,85 @@ function resetTablePage(key) {
   tablePageState[tablePageKey(key)] = 1;
 }
 
+const tableSearchState = Object.create(null);
+let tableSearchCaret = null;
+
+function tableSearchQuery(key) {
+  return String(tableSearchState[tablePageKey(key)] || "");
+}
+
+function foldSearchText(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function rowMatchesSearch(query, text) {
+  const needle = foldSearchText(query).trim();
+  if (!needle) return true;
+  const hay = foldSearchText(text);
+  return needle.split(/\s+/).every((token) => hay.includes(token));
+}
+
+function profileSearchText(profile) {
+  if (!profile) return "";
+  return [
+    profile.full_name,
+    profile.email,
+    profile.matricule,
+    getProfileMatricule(profile.id),
+    profile.department,
+    profile.division_name,
+    profile.subdivision_name,
+    profile.job_title,
+    profile.job_family,
+    profile.job_profile
+  ].filter(Boolean).join(" ");
+}
+
+function filterTableRows(key, rows, toText) {
+  const query = tableSearchQuery(key).trim();
+  if (!query) return rows || [];
+  return (rows || []).filter((row) => rowMatchesSearch(query, typeof toText === "function" ? toText(row) : row));
+}
+
+function searchMissText(key, fallback) {
+  return tableSearchQuery(key).trim() ? "Aucun résultat pour cette recherche." : fallback;
+}
+
+function tableSearchBar(key, placeholder = "Nom, matricule, équipe…", pages = "") {
+  return `
+    <div class="table-search-bar">
+      <label class="table-search">
+        Recherche
+        <input type="search" data-table-search="${escapeHtml(tablePageKey(key))}" data-table-search-pages="${escapeHtml(pages || key)}" value="${escapeHtml(tableSearchQuery(key))}" placeholder="${escapeHtml(placeholder)}" autocomplete="off">
+      </label>
+    </div>`;
+}
+
+function bindTableSearches() {
+  document.querySelectorAll("[data-table-search]").forEach((input) => {
+    const key = input.dataset.tableSearch;
+    if (tableSearchCaret && tableSearchCaret.key === key) {
+      input.focus();
+      const pos = Math.min(tableSearchCaret.pos, input.value.length);
+      try { input.setSelectionRange(pos, pos); } catch (error) { /* champ recherche */ }
+    }
+    if (input.dataset.humanaBound) return;
+    input.dataset.humanaBound = "1";
+    input.addEventListener("input", () => {
+      tableSearchState[key] = input.value;
+      tableSearchCaret = { key, pos: input.selectionStart ?? input.value.length };
+      String(input.dataset.tableSearchPages || key).split(",").forEach((pageKey) => {
+        tablePageState[tablePageKey(pageKey)] = 1;
+      });
+      if (key === "planning") planningState.aiPage = 1;
+      refreshPageContent();
+    });
+  });
+}
+
 function paginateList(key, items, pageSize = TABLE_PAGE_SIZE) {
   const list = Array.isArray(items) ? items : [];
   const size = Math.max(1, Number(pageSize) || TABLE_PAGE_SIZE);
@@ -1172,7 +1251,10 @@ function isOtherHrType(type) {
 }
 
 function hrKindLabel(request) {
-  if (request?.kind === "advance") return "Avance sur salaire";
+  if (request?.kind === "advance") {
+    const kind = request.advanceKind === "exceptionnelle" ? "Exceptionnelle" : request.advanceKind === "normale" ? "Normale" : "";
+    return kind ? `Avance ${kind.toLowerCase()}` : "Avance sur salaire";
+  }
   if (request?.kind === "other") return "Autre demande";
   return "Attestation";
 }
@@ -2262,13 +2344,20 @@ function renderPendingDelayInbox(dailyRows) {
     ? teamPunchFilters
     : getDefaultTeamPunchRange();
   const pending = collectDelayInboxItems(dailyRows, range);
-  const page = paginateList("delay-inbox", pending);
+  const filtered = filterTableRows("delay-inbox", pending, (item) => [
+    item.row?.name,
+    profileSearchText(item.profile),
+    item.row?.dayKey,
+    item.request?.reason
+  ].join(" "));
+  const page = paginateList("delay-inbox", filtered);
   return `
     <article class="card table-card page-spacer">
       <div class="toolbar">
         <h3>Retards à valider</h3>
-        <span class="hierarchy-result-count">${pending.length} retard${pending.length > 1 ? "s" : ""}</span>
+        <span class="hierarchy-result-count">${filtered.length} retard${filtered.length > 1 ? "s" : ""}</span>
       </div>
+      ${tableSearchBar("delay-inbox", "Nom, matricule, date…")}
       <p class="hierarchy-meta">Une demande de rectification de l'entrée est un retard à rectifier. Validez-le s'il est réel, ou rectifiez l'heure d'arrivée.</p>
       <div class="table-wrap">
         <table>
@@ -2308,7 +2397,7 @@ function renderPendingDelayInbox(dailyRows) {
                   </td>
                 </tr>`;
               }).join("")
-              : `<tr><td colspan="9" class="empty-cell">Aucun retard à valider sur cette période.</td></tr>`}
+              : `<tr><td colspan="9" class="empty-cell">${searchMissText("delay-inbox", "Aucun retard à valider sur cette période.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -2671,10 +2760,15 @@ function renderTeamPunchRoster(profiles, range) {
   if (!rows.length) {
     return `<article class="card"><p class="empty-state">Aucun collaborateur dans votre périmètre.</p></article>`;
   }
-  const page = paginateList("team-roster", rows);
+  const filtered = filterTableRows("team-roster", rows, (profile) => [
+    profileSearchText(profile),
+    getManagerNameForProfile(profile.id)
+  ].join(" "));
+  const page = paginateList("team-roster", filtered);
   return `
     <article class="card table-card page-spacer">
       <div class="toolbar"><h3>Collaborateurs</h3></div>
+      ${tableSearchBar("team-roster")}
       <div class="table-wrap">
         <table>
           <thead>
@@ -2689,7 +2783,7 @@ function renderTeamPunchRoster(profiles, range) {
             </tr>
           </thead>
           <tbody>
-            ${page.items.map((profile) => {
+            ${page.items.length ? page.items.map((profile) => {
               const name = splitCollaboratorName(profile.full_name);
               const logged = collaboratorIsLogged(profile.id);
               const count = rectificationCountForUser(profile.id, range?.start, range?.end);
@@ -2703,7 +2797,7 @@ function renderTeamPunchRoster(profiles, range) {
                 <td>${logged ? badge("Oui") : badge("Non")}</td>
                 <td>${count}</td>
               </tr>`;
-            }).join("")}
+            }).join("") : `<tr><td colspan="7" class="empty-cell">${searchMissText("team-roster", "Aucun collaborateur dans votre périmètre.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -4857,7 +4951,7 @@ function getSalaryAdvanceRequests() {
       kind: "advance",
       amount: request.amount,
       reason: request.reason,
-      requestedDate: request.requested_date,
+      advanceKind: request.advance_kind || request.advanceKind || "",
       status: request.status,
       created: request.created_at
     }));
@@ -4920,8 +5014,6 @@ function computeSalaryAdvanceQuota(userId = session?.user?.id) {
     const stamp = new Date(row.created || row.created_at || Date.now());
     return stamp.getFullYear() === year;
   }).length;
-  const netSalary = latestEdsNetSalary(userId);
-  const maxAmount = Number.isFinite(netSalary) ? Math.round(netSalary * ADVANCE_NET_RATIO * 100) / 100 : null;
   const windowOpen = civil.day < ADVANCE_CUTOFF_DAY;
   const eligible = hasAdvanceSeniority(profile);
   const cadre = isCadreForAdvance(profile);
@@ -4930,7 +5022,6 @@ function computeSalaryAdvanceQuota(userId = session?.user?.id) {
   if (!windowOpen) reason = `Les demandes d'avance sont bloquées à partir du ${ADVANCE_CUTOFF_DAY} du mois.`;
   else if (!eligible) reason = `L'avance est possible après ${minMonths} mois d'ancienneté (${cadre ? "cadre" : "collaborateur"}).`;
   else if (used >= ADVANCE_YEAR_LIMIT) reason = `Quatre avances maximum par an (${used}/${ADVANCE_YEAR_LIMIT}).`;
-  else if (!maxAmount) reason = "Salaire net EDS introuvable. Contactez le RH.";
   return {
     ok: !reason,
     reason,
@@ -4943,10 +5034,7 @@ function computeSalaryAdvanceQuota(userId = session?.user?.id) {
     minMonths,
     yearUsed: used,
     yearLimit: ADVANCE_YEAR_LIMIT,
-    yearRemaining: Math.max(0, ADVANCE_YEAR_LIMIT - used),
-    netSalary,
-    maxAmount,
-    ratio: ADVANCE_NET_RATIO
+    yearRemaining: Math.max(0, ADVANCE_YEAR_LIMIT - used)
   };
 }
 
@@ -5708,7 +5796,7 @@ function renderTeamPunchDetailViewToggle() {
 
 function renderTeamPunchRows(dailyRows) {
   if (!dailyRows.length) {
-    return `<tr><td colspan="16" class="empty-cell">Aucun pointage pour cette période. Ajustez les filtres, puis actualisez.</td></tr>`;
+    return `<tr><td colspan="16" class="empty-cell">${searchMissText("team-detail", "Aucun pointage pour cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
   }
   return dailyRows.map((row) => {
     const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
@@ -5742,7 +5830,7 @@ function renderTeamPunchRows(dailyRows) {
 function renderTeamStatusRows(dailyRows) {
   const statusCols = WORK_STATUSES.length + 4;
   if (!dailyRows.length) {
-    return `<tr><td colspan="${statusCols}" class="empty-cell">Aucun statut pour cette période. Ajustez les filtres, puis actualisez.</td></tr>`;
+    return `<tr><td colspan="${statusCols}" class="empty-cell">${searchMissText("team-detail", "Aucun statut pour cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
   }
   return dailyRows.map((row) => {
     const durations = computeDayStatusDurations(row.punches, row.dayKey);
@@ -5760,7 +5848,11 @@ function renderTeamStatusRows(dailyRows) {
 function renderTeamPunchDetailCard(dailyRows, options = {}) {
   const view = getTeamPunchDetailView();
   const showLocationHint = Boolean(options.showLocationHint);
-  const page = paginateList(view === "status" ? "team-status" : "team-punches", dailyRows);
+  const filtered = filterTableRows("team-detail", dailyRows, (row) => {
+    const profile = profileById(row.userId);
+    return [row.name, profileSearchText(profile), row.dayKey].join(" ");
+  });
+  const page = paginateList(view === "status" ? "team-status" : "team-punches", filtered);
   if (view === "status") {
     return `
       <article class="card table-card page-spacer">
@@ -5768,9 +5860,10 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
           <h3>Détail des statuts</h3>
           <div class="toolbar-actions">
             ${renderTeamPunchDetailViewToggle()}
-            <span class="hierarchy-result-count">${dailyRows.length} jour${dailyRows.length > 1 ? "s" : ""}</span>
+            <span class="hierarchy-result-count">${filtered.length} jour${filtered.length > 1 ? "s" : ""}</span>
           </div>
         </div>
+        ${tableSearchBar("team-detail", "Nom, matricule, date…", "team-punches,team-status")}
         <p class="hierarchy-meta">Temps passé en production, réunion, formation, coaching, break et pause déjeuner, d'après les pointages et les changements d'activité.</p>
         <div class="table-wrap">
           <table>
@@ -5798,6 +5891,7 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
           <span class="hierarchy-result-count">${dailyRows.length} jour${dailyRows.length > 1 ? "s" : ""}</span>
         </div>
       </div>
+      ${tableSearchBar("team-detail", "Nom, matricule, date…", "team-punches,team-status")}
       ${showLocationHint ? `<p class="data-note">Le lieu n'est renseigné que sur les pointages d'entrée. S'il reste vide après un nouveau pointage, redémarrez l'API pour appliquer les migrations.</p>` : ""}
       <div class="table-wrap">
         <table>
@@ -7363,10 +7457,12 @@ function renderGtaOwnLists() {
     ...mine(getOvertimeRequests()).map((item) => ({ kind: "Heures supp.", date: gtaItemDate(item), detail: `${item.hours || 0} h`, status: item.status })),
     ...mine(getActivityEntries()).map((item) => ({ kind: "Activite", date: gtaItemDate(item), detail: item.category || item.comment || "", status: item.status }))
   ];
-  const page = paginateList("gta-own", rows);
+  const filtered = filterTableRows("gta-own", rows, (row) => [row.kind, row.date, row.detail, row.status].join(" "));
+  const page = paginateList("gta-own", filtered);
   return `
     <article class="card table-card page-spacer">
       <div class="toolbar"><h3>Mes demandes GTA</h3></div>
+      ${tableSearchBar("gta-own", "Type, date, motif…")}
       <div class="table-wrap">
         <table>
           <thead><tr><th>Type</th><th>Date</th><th>Détail</th><th>Statut</th></tr></thead>
@@ -7379,7 +7475,7 @@ function renderGtaOwnLists() {
                   <td>${escapeHtml(row.detail)}</td>
                   <td>${badge(row.status)}</td>
                 </tr>`).join("")
-              : `<tr><td colspan="4" class="empty-cell">Aucune demande de correction, d'heures supplémentaires ou d'activité.</td></tr>`}
+              : `<tr><td colspan="4" class="empty-cell">${searchMissText("gta-own", "Aucune demande de correction, d'heures supplémentaires ou d'activité.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -7395,16 +7491,24 @@ function renderGtaTeamInbox() {
     ...withGtaKind(pendingGtaItems(getActivityEntries()), "activity")
   ].filter(canManageGtaItem);
   if (!pending.length) return "";
-  const page = paginateList("gta-inbox", pending);
+  const filtered = filterTableRows("gta-inbox", pending, (item) => [
+    profileSearchText(profileById(gtaItemUserId(item))),
+    gtaItemDate(item),
+    item.reason,
+    item.status,
+    item.category
+  ].join(" "));
+  const page = paginateList("gta-inbox", filtered);
   return `
     <article class="card table-card page-spacer">
       <div class="toolbar"><h3>Validations GTA</h3></div>
+      ${tableSearchBar("gta-inbox")}
       <p class="hierarchy-meta">Corrections de pointage, heures supplémentaires et feuilles de temps.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Collaborateur</th><th>Date</th><th>Demande</th><th>Statut</th><th></th></tr></thead>
           <tbody>
-            ${renderGtaStatusRows(page.items, "Aucune demande à valider.", (item) => {
+            ${renderGtaStatusRows(page.items, searchMissText("gta-inbox", "Aucune demande à valider."), (item) => {
               if (item._kind === "corrections") return `${formatPunchKind(item.punch_kind || item.punchKind)} ${item.time || item.requested_time || ""} — ${item.reason || ""}`;
               if (item._kind === "overtime") return `HS ${item.hours || 0} h — ${item.reason || ""}`;
               return `${item.category || "Activite"} · ${item.hours || 0} h`;
@@ -7812,7 +7916,7 @@ function renderJournalColumnMenu(column) {
 
 function leaveRows(requests) {
   if (!requests.length) {
-    return `<tr><td colspan="5" class="empty-cell">Aucune demande de congé pour le moment.</td></tr>`;
+    return `<tr><td colspan="5" class="empty-cell">${searchMissText("leave-mine", "Aucune demande de congé pour le moment.")}</td></tr>`;
   }
   return requests.map((request) => {
     const typeLabel = escapeHtml(request.type || "Congé");
@@ -7937,7 +8041,7 @@ function hrRequestDetail(request) {
 
 function hrRequestRows(requests) {
   if (!requests.length) {
-    return `<tr><td colspan="4" class="empty-cell">Aucune demande RH pour le moment.</td></tr>`;
+    return `<tr><td colspan="4" class="empty-cell">${searchMissText("hr-mine", "Aucune demande RH pour le moment.")}</td></tr>`;
   }
   return requests.map((request) => {
     return `
@@ -7952,7 +8056,7 @@ function hrRequestRows(requests) {
 
 function hrTeamRequestRows(requests) {
   if (!requests.length) {
-    return `<tr><td colspan="5" class="empty-cell">Aucune demande RH d'équipe pour le moment.</td></tr>`;
+    return `<tr><td colspan="5" class="empty-cell">${searchMissText("hr-team", "Aucune demande RH d'équipe pour le moment.")}</td></tr>`;
   }
   return requests.map((request) => {
     return `
@@ -7969,16 +8073,23 @@ function hrTeamRequestRows(requests) {
 function renderHrValidationInbox() {
   const pending = pendingHrForValidator();
   if (!pending.length) return "";
-  const page = paginateList("hr-inbox", pending);
+  const filtered = filterTableRows("hr-inbox", pending, (request) => [
+    profileSearchText(profileById(request.userId || request.user_id)),
+    hrKindLabel(request),
+    hrRequestDetail(request),
+    request.status
+  ].join(" "));
+  const page = paginateList("hr-inbox", filtered);
   return `
     <article class="card table-card page-spacer hr-validation-inbox">
       <div class="toolbar"><h3>Demandes RH à valider</h3></div>
+      ${tableSearchBar("hr-inbox")}
       <p class="hierarchy-meta">Visa RH ou Directeur. Un seul visa suffit. La demande passe en « Prise en charge », puis « Validé » ou « Refusé ».</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Collaborateur</th><th>Type</th><th>Détail</th><th>Statut</th><th></th></tr></thead>
           <tbody>
-            ${page.items.map((request) => {
+            ${page.items.length ? page.items.map((request) => {
               return `
                 <tr>
                   <td>${escapeHtml(profileById(request.userId)?.full_name || "Collaborateur")}</td>
@@ -7990,7 +8101,7 @@ function renderHrValidationInbox() {
                     <button type="button" class="outline-button hr-reject" data-hr-kind="${request.kind}" data-hr-id="${request.id}">Refuser</button>
                   </td>
                 </tr>`;
-            }).join("")}
+            }).join("") : `<tr><td colspan="5" class="empty-cell">${searchMissText("hr-inbox", "Aucune demande à valider.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -8000,10 +8111,18 @@ function renderHrValidationInbox() {
 
 function renderHrTeamFollowup() {
   if (!canFollowTeamHrRequests()) return "";
-  const page = paginateList("hr-team", getTeamHrRequests());
+  const filtered = filterTableRows("hr-team", getTeamHrRequests(), (request) => [
+    profileSearchText(profileById(request.userId || request.user_id)),
+    hrKindLabel(request),
+    hrRequestDetail(request),
+    request.status,
+    request.created
+  ].join(" "));
+  const page = paginateList("hr-team", filtered);
   return `
     <article class="card table-card page-spacer">
       <div class="toolbar"><h3>Demandes de l'équipe</h3></div>
+      ${tableSearchBar("hr-team")}
       <p class="hierarchy-meta">Suivi des avances et attestations de votre équipe. La validation et le refus sont réservés au RH.</p>
       <div class="table-wrap">
         <table>
@@ -8335,6 +8454,47 @@ function canEditEdsPayroll() {
   return canViewEdsPayrollColumns() || Boolean(explicitModuleAccess(appData.profile));
 }
 
+function edsOffsetMinutes() {
+  return appData.companyTimezone === "GMT" ? 0 : 60;
+}
+
+function edsClockMonth(now = new Date()) {
+  const shifted = new Date(now.getTime() + edsOffsetMinutes() * 60000);
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+}
+
+function edsPeriodIsOpen(range = getEdsRange(), now = new Date()) {
+  const end = String(range?.end || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return false;
+  return end.slice(0, 7) >= edsClockMonth(now);
+}
+
+function canModifyCurrentEds(range = getEdsRange()) {
+  return canEditEdsPayroll() && edsPeriodIsOpen(range);
+}
+
+function assertEdsPeriodOpen(range = getEdsRange()) {
+  if (!edsPeriodIsOpen(range)) {
+    throw new Error("Cette période EDS est close. La modification s'arrête à minuit le dernier jour du mois.");
+  }
+}
+
+function edsPayrollTouchesClosed(previous, next, now = new Date()) {
+  const month = edsClockMonth(now);
+  const before = previous && typeof previous === "object" ? previous : {};
+  const after = next && typeof next === "object" ? next : {};
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    const end = String(key).split("_").pop() || "";
+    const cycleMonth = /^\d{4}-\d{2}-\d{2}$/.test(end) ? end.slice(0, 7) : "";
+    if (cycleMonth && cycleMonth >= month) continue;
+    if (JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null)) return true;
+  }
+  return false;
+}
+
 function edsPayrollFields() {
   return EDS_COLUMNS.filter((col) => col.payroll);
 }
@@ -8398,6 +8558,9 @@ async function loadEdsPayroll() {
 async function saveEdsPayroll(next) {
   if (!canWriteModule("reports")) throw new Error("Droit d'écriture manquant sur Rapports EDS.");
   const value = next && typeof next === "object" ? next : {};
+  if (edsPayrollTouchesClosed(edsPayrollState(), value)) {
+    throw new Error("Cette période EDS est close. La modification s'arrête à minuit le dernier jour du mois.");
+  }
   if (!usesDatabase()) {
     saveStore("edsPayroll", value);
     appData.edsPayroll = value;
@@ -8419,6 +8582,19 @@ function edsPayrollImports(range = getEdsRange()) {
 function edsPayrollImportMarkup() {
   if (!canImportEdsPayroll()) return "";
   const range = getEdsRange();
+  if (!edsPeriodIsOpen(range)) {
+    const imports = edsPayrollImports(range);
+    const history = imports.length
+      ? `<ul class="eds-import-history">${imports.slice().reverse().map((item) => `
+        <li>Période ${escapeHtml(item.period || edsPeriodLabel(range))} · ${escapeHtml(item.fileName || "fichier")} · ${Number(item.matched) || 0} collaborateur${Number(item.matched) > 1 ? "s" : ""}</li>`).join("")}</ul>`
+      : `<p class="hierarchy-meta">Aucun fichier de primes enregistré sur cette période.</p>`;
+    return `
+    <article class="card form-card page-spacer">
+      ${cardHeading("Import des éléments de paie")}
+      <p class="data-note">Cette période est close. Les éléments de paie ne peuvent plus être modifiés après minuit le dernier jour du mois.</p>
+      ${history}
+    </article>`;
+  }
   const imports = edsPayrollImports(range);
   const history = imports.length
     ? `<ul class="eds-import-history">${imports.slice().reverse().map((item) => `
@@ -8507,6 +8683,7 @@ async function readEdsImportGrid(file) {
 }
 
 async function importEdsPayrollFile(file, range) {
+  assertEdsPeriodOpen(range);
   const grid = await readEdsImportGrid(file);
   if (!grid.length) throw new Error("Le fichier est vide.");
   const headers = mapEdsImportHeaders(grid[0] || []);
@@ -8663,7 +8840,7 @@ function edsPayrollFieldsMarkup(values) {
 }
 
 function openEdsPayrollDialog(mode = "one") {
-  if (!canEditEdsPayroll()) return;
+  if (!canModifyCurrentEds()) return;
   closeEdsPayrollDialog();
   const range = getEdsRange();
   const profiles = getReportProfiles();
@@ -8859,7 +9036,15 @@ function bindEdsPayrollDialog(overlay, range) {
   });
 }
 
+function edsPayrollDateLabel(range = getEdsRange()) {
+  const end = String(range?.end || "");
+  const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(end);
+  if (!match) return "";
+  return `${match[2]}-${match[1]}`;
+}
+
 const EDS_COLUMNS = [
+  { key: "datePaie", label: "Date" },
   { key: "statut", label: "Statut" },
   { key: "nom", label: "Nom" },
   { key: "prenom", label: "Prénom" },
@@ -9015,6 +9200,7 @@ function buildEdsRows() {
     const showPayroll = canViewEdsPayrollColumns();
 
     const row = {
+      datePaie: edsPayrollDateLabel(range),
       statut,
       nom: names.last,
       prenom: names.first,
@@ -11172,14 +11358,36 @@ function renderPlanningAssignPanel() {
     </details>`;
 }
 
+function filterPlanningModel(model) {
+  const query = tableSearchQuery("planning").trim();
+  if (!query || !model) return model;
+  const profiles = (model.profiles || []).filter((profile) => rowMatchesSearch(query, profileSearchText(profile)));
+  const ids = new Set(profiles.map((profile) => profile.id));
+  const gapAgents = {};
+  Object.entries(model.gapAgents || {}).forEach(([name, set]) => {
+    gapAgents[name] = new Set([...(set || [])].filter((id) => ids.has(id)));
+  });
+  return {
+    ...model,
+    profiles,
+    rows: (model.rows || []).filter((row) => ids.has(row.profile?.id)),
+    logs: (model.logs || []).filter((item) => rowMatchesSearch(query, [item.name, item.kind, item.detail, item.source, item.dayKey].join(" "))),
+    gapAgents: model.gapAgents ? gapAgents : model.gapAgents
+  };
+}
+
 function renderPlanningGrid(model) {
   if (!model.profiles.length) {
-    return `<article class="card"><p class="empty-state">Aucun collaborateur sur ce planning. Vérifiez la vacation (CS / CES / R&amp;D) dans Administration.</p></article>`;
+    const empty = tableSearchQuery("planning").trim()
+      ? "Aucun collaborateur ne correspond à votre recherche."
+      : "Aucun collaborateur sur ce planning. Vérifiez la vacation (CS / CES / R&amp;D) dans Administration.";
+    return `<article class="card"><p class="empty-state">${empty}</p></article>`;
   }
   const weekday = (dayKey) => parseLocalDate(dayKey).toLocaleDateString("fr-FR", { weekday: "short" });
   const dayNum = (dayKey) => dayKey.slice(8);
   return `
     <article class="card planning-card">
++
       <div class="planning-legend">
         ${PLANNING_CODES.map((item) => `<span class="pl-legend pl-cell--${item.code}"><b>${item.code}</b> ${escapeHtml(item.label)}</span>`).join("")}
       </div>
@@ -11414,6 +11622,7 @@ function renderPlanningLog(model) {
   return `
     <article class="card table-card">
       <div class="toolbar"><h3>Log du planning ${escapeHtml(PLANNING_DEPTS.find((item) => item.id === model.dept)?.label || "")}</h3></div>
++
       <div class="table-wrap">
         <table>
           <thead><tr><th>Date</th><th>Agent</th><th>Code</th><th>Détail</th><th>Source</th></tr></thead>
@@ -11427,7 +11636,7 @@ function renderPlanningLog(model) {
                   <td>${escapeHtml(item.detail)}</td>
                   <td>${escapeHtml(item.source)}</td>
                 </tr>`).join("")
-              : `<tr><td colspan="5" class="empty-cell">Aucun événement sur ce mois.</td></tr>`}
+              : `<tr><td colspan="5" class="empty-cell">${searchMissText("planning", "Aucun événement sur ce mois.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -11446,6 +11655,7 @@ function renderPlanningGaps(model) {
     { label: "Agents en télétravail", count: model.gapAgents.telework.size }
   ];
   return `
++
     <section class="balance-grid">
       ${bars.slice(0, 3).map((item) => `
         <article class="card hours-card">
@@ -12059,8 +12269,8 @@ function formatAbsHours(value) {
 }
 
 function renderGlobalAbsenceTable(data) {
-  const list = data.absenceRows || [];
-  if (!list.length) {
+  const list = filterTableRows("global-abs", data.absenceRows || [], (row) => [row.matricule, row.name, row.department, row.jobTitle].join(" "));
+  if (!list.length && !tableSearchQuery("global-abs").trim()) {
     return `
       <article class="card global-abs-card">
         <div class="toolbar"><h3>Absences et retards</h3></div>
@@ -12068,7 +12278,7 @@ function renderGlobalAbsenceTable(data) {
       </article>`;
   }
   const page = paginateList("global-abs", list, 10);
-  const body = page.items.map((row) => `
+  const body = page.items.length ? page.items.map((row) => `
     <tr>
       <td>${escapeHtml(row.matricule || "—")}</td>
       <td>${escapeHtml(row.name)}</td>
@@ -12086,12 +12296,13 @@ function renderGlobalAbsenceTable(data) {
       <td class="is-num">${formatAbsHours(row.hDelay)}</td>
       <td class="is-num">${row.occAbsYtd}</td>
       <td class="is-num">${row.occDelayYtd}</td>
-    </tr>`).join("");
+    </tr>`).join("") : `<tr><td colspan="16" class="empty-cell">${searchMissText("global-abs", "Aucun collaborateur sur le périmètre.")}</td></tr>`;
   return `
     <article class="card global-abs-card">
       <div class="toolbar">
         <h3>Absences et retards</h3>
       </div>
+      ${tableSearchBar("global-abs")}
       <div class="table-wrap">
         <table class="data-table global-abs-table">
           <thead>
@@ -13648,6 +13859,7 @@ function edsFilterMarkup() {
           </label>
         </div>
         <p class="hierarchy-meta" id="eds-cycle-hint">Période ${edsPeriodLabel(range)} · ${count} collaborateur${count > 1 ? "s" : ""}.</p>
+        ${edsPeriodIsOpen(range) ? "" : `<p class="data-note">Cette période est close. La modification s'arrête à minuit le dernier jour du mois.</p>`}
         <div class="team-punches-actions">
           <button type="submit" class="primary">Actualiser</button>
         </div>
@@ -14043,6 +14255,7 @@ function bindHrDropdowns() {
 function bindPageEvents() {
   bindTablePan();
   bindTablePagers();
+  bindTableSearches();
   bindFilterPanels();
   bindHrDropdowns();
   document.querySelector("#export-punch-history")?.addEventListener("click", exportPunchHistoryExcel);
@@ -14973,8 +15186,9 @@ function bindPageEvents() {
       alert(quota.reason || "Demande d'avance impossible.");
       return;
     }
-    if (quota.maxAmount && amount > quota.maxAmount + 0.001) {
-      alert(`Le montant ne peut pas dépasser 30 % du salaire net (${formatMad(quota.maxAmount)}).`);
+    const advanceKind = String(data.get("advance_kind") || "").trim().toLowerCase();
+    if (advanceKind !== "normale" && advanceKind !== "exceptionnelle") {
+      alert("Choisissez le type d'avance : normale ou exceptionnelle.");
       return;
     }
 
@@ -14982,7 +15196,7 @@ function bindPageEvents() {
       const payload = {
         amount,
         reason: String(data.get("reason") || "").trim(),
-        requestedDate: String(data.get("requested_date") || "") || null,
+        advanceKind,
         status: isAutoValidationRole() ? "Validé" : "A valider"
       };
 
@@ -14991,7 +15205,7 @@ function bindPageEvents() {
           user_id: session.user.id,
           amount: payload.amount,
           reason: payload.reason,
-          requested_date: payload.requestedDate,
+          advance_kind: payload.advanceKind,
           status: payload.status
         });
         if (error) throw error;
@@ -15777,7 +15991,7 @@ function hydrateDemoWorkspace() {
     kind: "advance",
     amount: 2000,
     reason: "Urgence familiale",
-    requestedDate: toDateKey(new Date()),
+    advanceKind: "normale",
     status: "A valider",
     created: new Date().toISOString()
   }]);
@@ -15829,6 +16043,7 @@ window.humanaStartDemo = function () {
     buildOrgTree,
     buildPlanningModel,
     canEditEdsPayroll,
+    canModifyCurrentEds,
     canImportEdsPayroll,
     edsPayrollImportMarkup,
     canImportPlanning,
@@ -15910,6 +16125,11 @@ window.humanaStartDemo = function () {
     leaveTypeOptionsHtml,
     otherRequestTypes,
     paginateList,
+    tableSearchBar,
+    tableSearchQuery,
+    filterTableRows,
+    profileSearchText,
+    filterPlanningModel,
     pendingLeaveForValidator,
     privateFileLinkAttributes,
     profileById,

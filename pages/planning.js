@@ -7,7 +7,7 @@
     if (!H.canViewPlanning()) {
       return `<article class="card"><p class="empty-state">L'onglet Planning n'est pas disponible pour votre profil.</p></article>`;
     }
-    const model = H.buildPlanningModel();
+    const model = H.filterPlanningModel(H.buildPlanningModel());
     const monthLabel = model.cursor.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
     return `
       <div class="planning-toolbar">
@@ -36,6 +36,7 @@
       ${H.planningState.importNotice ? `<p class="planning-import-notice">${H.escapeHtml(H.planningState.importNotice)}</p>` : ""}
       ${H.renderPlanningAssignPanel()}
       ${H.renderUnjustifiedAbsenceInbox(model)}
+      ${H.tableSearchBar("planning", "Nom, matricule, équipe…", "planning,planning-log")}
       ${H.planningState.tab === "log" ? H.renderPlanningLog(model)
         : H.planningState.tab === "gaps" ? H.renderPlanningGaps(model)
         : H.renderPlanningGrid(model)}`;

@@ -10,8 +10,22 @@
 
     const requests = H.getLeaveRequests();
     const balances = H.getLeaveBalances();
-    const pendingPage = H.paginateList("leave-pending", H.pendingLeaveForValidator());
-    const minePage = H.paginateList("leave-mine", requests);
+    const pendingAll = H.pendingLeaveForValidator();
+    const pendingPage = H.paginateList("leave-pending", H.filterTableRows("leave-pending", pendingAll, (request) => [
+      request.name,
+      H.profileSearchText(H.profileById(request.userId || request.user_id)),
+      request.type,
+      request.motif,
+      request.comment,
+      request.status
+    ].join(" ")));
+    const minePage = H.paginateList("leave-mine", H.filterTableRows("leave-mine", requests, (request) => [
+      H.profileSearchText(H.profileById(request.userId || request.user_id)),
+      request.type,
+      request.motif,
+      request.comment,
+      request.status
+    ].join(" ")));
     const months = H.seniorityMonths();
     const carryFlag = balances[0] && balances[0].remaining > 3 && new Date().getMonth() === 11;
     const chain = H.getLeaveValidatorChain(H.session?.user?.id);
@@ -23,15 +37,16 @@
         ${balances.map((balance) => H.balanceCard(balance)).join("")}
       </section>
       ${H.renderLeaveCalendar()}
-      ${pendingPage.total ? `
+      ${pendingAll.length ? `
       <article class="card table-card page-spacer">
         <div class="toolbar"><h3>Demandes à valider</h3></div>
+        ${H.tableSearchBar("leave-pending")}
         <p class="hierarchy-meta">Après le N+1 (et le N+2 s'il existe), le Directeur ou le RH valide — un seul visa suffit.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Collaborateur</th><th>Type</th><th>Période</th><th>Statut</th><th></th></tr></thead>
             <tbody>
-              ${pendingPage.items.map((request) => `
+              ${pendingPage.items.length ? pendingPage.items.map((request) => `
                 <tr>
                   <td>${H.escapeHtml(request.name || H.profileById(request.userId || request.user_id)?.full_name || H.getUserName())}</td>
                   <td>${H.escapeHtml(request.type)}${request.motif ? `<br><small>${H.escapeHtml(request.motif)}</small>` : ""}</td>
@@ -41,7 +56,7 @@
                     <button type="button" class="primary leave-approve" data-leave-id="${request.id}">Valider</button>
                     <button type="button" class="outline-button leave-reject" data-leave-id="${request.id}">Refuser</button>
                   </td>
-                </tr>`).join("")}
+                </tr>`).join("") : `<tr><td colspan="5" class="empty-cell">Aucun résultat pour cette recherche.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -100,6 +115,7 @@
         </article>
         <article class="card table-card">
           <div class="toolbar"><h3>Mes demandes</h3></div>
+          ${H.tableSearchBar("leave-mine", "Type, période, statut…")}
           <div class="table-wrap">
             <table>
               <thead><tr><th>Type</th><th>Période</th><th>Durée</th><th>Justificatif</th><th>Statut</th></tr></thead>
