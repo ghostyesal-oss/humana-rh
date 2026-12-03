@@ -1,4 +1,5 @@
 FROM node:20-alpine
+RUN apk add --no-cache gnupg
 WORKDIR /app
 COPY server/package.json ./package.json
 RUN npm install --omit=dev

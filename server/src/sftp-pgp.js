@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 
 const KEY_PATH = "/run/secrets/globalhr-export.asc";
-let unlocked = null;
+const HOME = "/tmp/humana-pgp";
+let ready = "";
 
 export function isEncryptedName(name) {
   return /\.asc$/i.test(String(name || ""));
@@ -13,20 +15,49 @@ function pgpError(message, status = 409) {
   return error;
 }
 
-async function loadOpenPgp() {
-  try {
-    const loaded = await import("openpgp");
-    return loaded.default || loaded;
-  } catch {
-    throw pgpError("Le déchiffrement PGP n'est pas installé. Reconstruisez l'API.", 503);
-  }
+function runGpg(args, passphrase, input) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("gpg", [
+      "--homedir", HOME,
+      "--batch",
+      "--yes",
+      "--pinentry-mode", "loopback",
+      "--passphrase-fd", "3",
+      ...args
+    ], { stdio: ["pipe", "pipe", "pipe", "pipe"] });
+    const out = [];
+    const err = [];
+    child.stdout.on("data", (chunk) => out.push(chunk));
+    child.stderr.on("data", (chunk) => err.push(chunk));
+    child.on("error", (error) => {
+      if (error?.code === "ENOENT") {
+        reject(pgpError("gpg n'est pas installé dans l'API. Reconstruisez l'image.", 503));
+        return;
+      }
+      reject(error);
+    });
+    child.stdio[3].end(`${passphrase}\n`);
+    child.stdin.end(input || Buffer.alloc(0));
+    child.on("close", (code) => {
+      if (code === 0) {
+        resolve(Buffer.concat(out));
+        return;
+      }
+      const detail = Buffer.concat(err).toString("utf8").replace(/\s+/g, " ").slice(0, 180);
+      if (/bad passphrase|bad session key/i.test(detail)) {
+        reject(pgpError("Mot de passe de la clé PGP refusé."));
+        return;
+      }
+      reject(pgpError(detail ? `Déchiffrement du fichier impossible. ${detail}` : "Déchiffrement du fichier impossible."));
+    });
+  });
 }
 
 export async function unlockPgp(env = process.env) {
   const passphrase = String(env.SFTP_PGP_PASSPHRASE || "");
   const keyPath = String(env.SFTP_PGP_KEY || KEY_PATH).trim() || KEY_PATH;
   if (!passphrase) throw pgpError("Mot de passe de la clé PGP manquant : SFTP_PGP_PASSPHRASE.");
-  if (unlocked?.path === keyPath && unlocked.passphrase === passphrase) return unlocked.key;
+  if (ready === `${keyPath}\0${passphrase}`) return;
   let armored = "";
   try {
     armored = await fs.readFile(keyPath, "utf8");
@@ -36,17 +67,10 @@ export async function unlockPgp(env = process.env) {
   if (!armored.includes("BEGIN PGP PRIVATE KEY BLOCK")) {
     throw pgpError("Le fichier de clé PGP n'est pas une clé privée.");
   }
-  const openpgp = await loadOpenPgp();
-  const parsed = await openpgp.key.readArmored(armored);
-  const privateKey = parsed.keys?.[0];
-  if (!privateKey) throw pgpError("Clé PGP illisible.");
-  try {
-    await privateKey.decrypt(passphrase);
-  } catch {
-    throw pgpError("Mot de passe de la clé PGP refusé.");
-  }
-  unlocked = { path: keyPath, passphrase, key: privateKey };
-  return privateKey;
+  await fs.rm(HOME, { recursive: true, force: true });
+  await fs.mkdir(HOME, { mode: 0o700 });
+  await runGpg(["--import", keyPath], passphrase);
+  ready = `${keyPath}\0${passphrase}`;
 }
 
 export async function decryptIfNeeded(name, buffer, env = process.env) {
@@ -54,19 +78,6 @@ export async function decryptIfNeeded(name, buffer, env = process.env) {
   const head = raw.subarray(0, 80).toString("utf8");
   const armored = head.includes("-----BEGIN PGP MESSAGE-----");
   if (!isEncryptedName(name) && !armored) return raw;
-  const privateKey = await unlockPgp(env);
-  const openpgp = await loadOpenPgp();
-  const message = armored
-    ? await openpgp.message.readArmored(raw.toString("utf8"))
-    : await openpgp.message.read(raw);
-  try {
-    const { data } = await openpgp.decrypt({
-      message,
-      privateKeys: [privateKey],
-      format: "binary"
-    });
-    return Buffer.from(data);
-  } catch {
-    throw pgpError("Déchiffrement du fichier impossible.");
-  }
+  await unlockPgp(env);
+  return runGpg(["--decrypt"], String(env.SFTP_PGP_PASSPHRASE || ""), raw);
 }
