@@ -4719,6 +4719,8 @@ tbody tr:hover td { background: var(--surface-2); }
   margin: 0 0 var(--s4);
   padding: 14px 16px;
   overflow: visible;
+  transform: none;
+  transform-style: flat;
   border: 1px solid rgba(214, 148, 42, 0.35);
   background:
     radial-gradient(circle at 0 0, rgba(255, 196, 92, 0.28), transparent 42%),
@@ -7934,6 +7936,14 @@ body {
 .document-card {
   position: relative;
   transform-style: preserve-3d;
+}
+.home-birthday,
+.home-birthday.hu-tilt-active {
+  transform: none !important;
+  transform-style: flat !important;
+}
+.home-birthday.hu-tilt-active::after {
+  display: none;
 }
 .card.hu-tilt-active,
 .home-widget.hu-tilt-active,
