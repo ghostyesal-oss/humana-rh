@@ -13453,6 +13453,7 @@ function openOwnProfile() {
 let guideActive = false;
 let guideIndex = 0;
 let guideNavPending = false;
+let guideForced = false;
 const GUIDE_STEPS = [
   {
     page: "home",
@@ -13670,7 +13671,7 @@ const GUIDE_INNER = {
 };
 
 function guideSteps() {
-  if (!demoMode) return GUIDE_STEPS;
+  if (!demoMode && !guideForced) return GUIDE_STEPS;
   const steps = [];
   getNavigationItems().forEach(([pageId, label]) => {
     steps.push({
@@ -13690,6 +13691,7 @@ function resetDemoGuide() {
   guideActive = false;
   guideIndex = 0;
   guideNavPending = false;
+  guideForced = false;
   document.getElementById("first-login-guide")?.remove();
   document.body.classList.remove("guide-open");
 }
@@ -13697,14 +13699,27 @@ function resetDemoGuide() {
 function guideShouldShow() {
   if (!session?.user && !demoMode) return false;
   if (appData.loading || appData.error) return false;
+  if (guideForced) return true;
   if (!demoMode && !hasFirstLoginTabs()) return false;
   return guideBeginVisit();
+}
+
+function startGuide() {
+  guideForced = true;
+  guideActive = false;
+  guideIndex = 0;
+  guideNavPending = false;
+  try { sessionStorage.setItem(guideVisitKey(), "open"); } catch (_) { /* navigation privée */ }
+  document.getElementById("first-login-guide")?.remove();
+  document.body.classList.remove("guide-open");
+  syncFirstLoginGuide();
 }
 
 function guideClose(done) {
   guideActive = false;
   guideIndex = 0;
   guideNavPending = false;
+  if (done) guideForced = false;
   if (done) {
     try { sessionStorage.setItem(guideVisitKey(), "closed"); } catch (_) { /* navigation privée */ }
   }
@@ -13843,6 +13858,7 @@ function renderApp() {
             ${item[1]}${navBadge(item[0])}
           </button>`).join("")}</nav>
         <div class="sidebar-bottom">
+          <button type="button" id="open-guide" class="sidebar-tuto">Tuto</button>
           <div class="user-card"><span class="avatar avatar-sidebar-user" aria-hidden="true">${safeInitials}</span><div class="user-card-text"><button type="button" class="user-card-name" id="open-own-profile" title="${safeName}">${safeName}</button><span class="user-card-email" title="${safeEmail}">${safeEmail}</span>${renderUserRolePills()}</div><button type="button" id="logout" class="logout-btn" aria-label="Se déconnecter">Sortir</button></div>
         </div>
       </aside>
@@ -15926,6 +15942,10 @@ function bindAppEvents() {
 
   document.querySelector("#open-own-profile")?.addEventListener("click", () => {
     openOwnProfile();
+  });
+
+  document.querySelector("#open-guide")?.addEventListener("click", () => {
+    startGuide();
   });
 
   document.querySelector("#logout")?.addEventListener("click", () => {

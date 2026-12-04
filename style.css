@@ -1237,6 +1237,29 @@ button.brand:focus-visible {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.sidebar .sidebar-tuto {
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-align: center;
+  cursor: pointer;
+}
+
+.sidebar .sidebar-tuto:hover,
+.sidebar .sidebar-tuto:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
 .sidebar .user-card {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);
