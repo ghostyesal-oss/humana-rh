@@ -162,7 +162,7 @@ let workStatusColumnEnabled = false;
 let journalFullscreen = false;
 let journalFullscreenListenerBound = false;
 let leaveCalendarMonth = null;
-let planningState = { tab: "grid", dept: "cs", cursor: null, importNotice: "", assignOpen: false, aiPage: 1 };
+let planningState = { tab: "grid", dept: "cs", cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false };
 const AI_INBOX_PAGE_SIZE = 5;
 const OWN_PUNCH_DAYS = 62;
 const OWN_PUNCH_LIMIT = 1500;
@@ -405,9 +405,9 @@ const SHOW_DEFERRED_ADMIN_CARDS = false;
 
 const NAV_VISIBILITY_PAGES = [
   { id: "home", label: "Accueil" },
-  { id: "pointeuse", label: "Pointeuse" },
+  { id: "pointeuse", label: "Mon Quotidien Atlas" },
   { id: "global", label: "Global" },
-  { id: "team-punches", label: "Pointages équipe" },
+  { id: "team-punches", label: "Mon équipe" },
   { id: "reports", label: "Rapports EDS" },
   { id: "leave", label: "Congés" },
   { id: "attestations", label: "Demande RH" },
@@ -445,14 +445,14 @@ function getDefaultNavVisibility() {
 
 const MODULE_ACCESS = [
   { id: "home", label: "Accueil", read: "always" },
-  { id: "pointeuse", label: "Pointeuse", read: "always", write: "Pointer et demander une correction" },
+  { id: "pointeuse", label: "Mon Quotidien Atlas", read: "always", write: "Pointer et demander une correction" },
   { id: "leave", label: "Congés", write: "Créer une demande" },
   { id: "attestations", label: "Demande RH", write: "Envoyer une demande" },
   { id: "hierarchy", label: "Hiérarchie" },
   { id: "presence", label: "Présence direction", write: "Indiquer sa présence" },
   { id: "events", label: "Événements", write: "Publier" },
   { id: "planning", label: "Planning", write: "Importer ou modifier" },
-  { id: "team-punches", label: "Pointages équipe", write: "Valider et rectifier" },
+  { id: "team-punches", label: "Mon équipe", write: "Valider et rectifier" },
   { id: "global", label: "Global" },
   { id: "reports", label: "Rapports EDS", write: "Saisir ou importer la paie" },
   { id: "journal", label: "Journal" },
@@ -602,7 +602,7 @@ function applyModuleAccessToForm(form, access) {
 
 const pages = {
   home: ["Accueil", "Tout ce dont vous avez besoin, au même endroit."],
-  pointeuse: ["Pointeuse", "Enregistrez vos arrivées et vos départs."],
+  pointeuse: ["Mon Quotidien Atlas", "Enregistrez vos arrivées et vos départs."],
   global: ["Global", "Tableau de bord synthétique des pointages : KPI, tendances, top retards."],
   journal: ["Journal", "Consultez l'historique des connexions et les détails techniques."],
   leave: ["Congés", "Demandes, soldes, validations et justificatifs."],
@@ -613,7 +613,7 @@ const pages = {
   presence: ["Présence direction", "Les administrateurs indiquent qui est sur site et qui est en télétravail."],
   plateau: ["Plateau", "Plan des étages et affectation des places."],
   bank: ["Informations bancaires", ""],
-  "team-punches": ["Pointages équipe", "Admin : tous les collaborateurs. Manager : son équipe directe."],
+  "team-punches": ["Mon équipe", "Admin : tous les collaborateurs. Manager : son équipe directe."],
   reports: ["Rapports EDS", "Temps, absences, retards et export paie du 21 au 20."],
   admin: ["Administration", "Gestion des comptes et des accès."],
   creator: ["Studio créateur", "Contrôlez la visibilité des onglets par profil."],
@@ -793,7 +793,7 @@ function bindThemeToggle() {
 
 const navigation = [
   ["home", "Accueil"],
-  ["pointeuse", "Pointeuse"],
+  ["pointeuse", "Mon Quotidien Atlas"],
   ["leave", "Congés"],
   ["attestations", "Demande RH"],
   ["planning", "Planning"],
@@ -1370,6 +1370,19 @@ function hasOrgWideAccess() {
   return isAdmin() || isHr();
 }
 
+function isResourceManagerProfile(profile = appData.profile) {
+  const text = `${profile?.job_title || ""} ${profile?.job_profile || ""} ${profile?.job_family || ""}`
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return /(resource|ressource)/.test(text) && /(manager|responsable)/.test(text);
+}
+
+function isPlanningVacationLead() {
+  const role = String(appData.profile?.role || "").toLowerCase();
+  return role === "traffic" || isResourceManagerProfile();
+}
+
 function getStudioCreatorEmails() {
   return (appData.studioCreators || [])
     .map((email) => String(email || "").trim().toLowerCase())
@@ -1809,7 +1822,7 @@ function getFirstAccessiblePage() {
 }
 
 function canViewTeamLeaveCalendar() {
-  return usesDatabase() && (hasOrgWideAccess() || hasDirectReports());
+  return usesDatabase() && (hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead());
 }
 
 function getDirectReportProfiles() {
@@ -2213,9 +2226,9 @@ function delayReviewRecord(userId, dayKey) {
   return getDelayReviews().find((row) => delayReviewUserId(row) === userId && delayReviewDate(row) === dateKey) || null;
 }
 
-function pendingDelayItems(dailyRows) {
+function pendingDelayItems(dailyRows, canReview = canRectifyCollaboratorPunches) {
   return (dailyRows || []).reduce((list, row) => {
-    if (!canRectifyCollaboratorPunches(row.userId)) return list;
+    if (!canReview(row.userId)) return list;
     if (delayReviewRecord(row.userId, row.dayKey)) return list;
     const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
     const stats = analyzeWorkedDay(row, profile);
@@ -2244,8 +2257,8 @@ function formatDelayCell(userId, dayKey, delayMin, canManage) {
 }
 
 async function upsertDelayReview({ userId, dayKey, delayMin, status }) {
-  if (!canRectifyCollaboratorPunches(userId)) {
-    throw new Error("Seul le manager, RH ou la Direction peut traiter le retard d'un collaborateur.");
+  if (!canReviewDelay(userId)) {
+    throw new Error("Seul le manager, le traffic manager, le resource manager ou le RH peut traiter le retard d'un collaborateur.");
   }
   const nextStatus = status === "Rectifie" ? "Rectifie" : "Confirme";
   const minutes = Math.max(0, Math.min(1440, Math.round(Number(delayMin) || 0)));
@@ -2298,8 +2311,8 @@ function correctionStillPending(item) {
   return String(item?.status || "").toLowerCase().includes("valider");
 }
 
-function collectDelayInboxItems(dailyRows, range) {
-  const items = pendingDelayItems(dailyRows).map((item) => ({
+function collectDelayInboxItems(dailyRows, range, canReview = canRectifyCollaboratorPunches) {
+  const items = pendingDelayItems(dailyRows, canReview).map((item) => ({
     ...item,
     request: arrivalCorrectionForDay(item.row.userId, item.row.dayKey)
   }));
@@ -2310,7 +2323,7 @@ function collectDelayInboxItems(dailyRows, range) {
     const dayKey = String(gtaItemDate(request)).slice(0, 10);
     if (!userId || !dayKey) return;
     if (range?.start && range?.end && (dayKey < range.start || dayKey > range.end)) return;
-    if (!canRectifyCollaboratorPunches(userId) || delayReviewRecord(userId, dayKey)) return;
+    if (!canReview(userId) || delayReviewRecord(userId, dayKey)) return;
     const key = `${userId}|${dayKey}`;
     if (seen.has(key)) {
       const existing = items.find((item) => `${item.row.userId}|${item.row.dayKey}` === key);
@@ -2339,11 +2352,13 @@ async function closeArrivalCorrection(userId, dayKey, status) {
   else saveGtaStore("punchCorrections", next);
 }
 
-function renderPendingDelayInbox(dailyRows) {
-  const range = teamPunchFilters.start && teamPunchFilters.end
+function renderPendingDelayInbox(dailyRows, options = {}) {
+  const range = options.range || (teamPunchFilters.start && teamPunchFilters.end
     ? teamPunchFilters
-    : getDefaultTeamPunchRange();
-  const pending = collectDelayInboxItems(dailyRows, range);
+    : getDefaultTeamPunchRange());
+  const canReview = options.canReview || canRectifyCollaboratorPunches;
+  let pending = collectDelayInboxItems(dailyRows, range, canReview);
+  if (options.userIds) pending = pending.filter((item) => options.userIds.has(item.row.userId));
   const filtered = filterTableRows("delay-inbox", pending, (item) => [
     item.row?.name,
     profileSearchText(item.profile),
@@ -2351,14 +2366,10 @@ function renderPendingDelayInbox(dailyRows) {
     item.request?.reason
   ].join(" "));
   const page = paginateList("delay-inbox", filtered);
-  return `
-    <article class="card table-card page-spacer" data-guide="team-delays">
-      <div class="toolbar">
-        <h3>Retards à valider</h3>
-        <span class="hierarchy-result-count">${filtered.length} retard${filtered.length > 1 ? "s" : ""}</span>
-      </div>
+  const delayCount = `${filtered.length} retard${filtered.length > 1 ? "s" : ""}`;
+  const delayBody = `
       ${tableSearchBar("delay-inbox", "Nom, matricule, date…")}
-      <p class="hierarchy-meta">Une demande de rectification de l'entrée est un retard à rectifier. Validez-le s'il est réel, ou rectifiez l'heure d'arrivée.</p>
+      <p class="hierarchy-meta">${options.intro || "Une demande de rectification de l'entrée est un retard à rectifier. Validez-le s'il est réel, ou rectifiez l'heure d'arrivée."}</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -2401,7 +2412,21 @@ function renderPendingDelayInbox(dailyRows) {
           </tbody>
         </table>
       </div>
-      ${renderTablePager(page)}
+      ${renderTablePager(page)}`;
+  if (options.fold) {
+    return `
+    <details class="planning-fold" data-planning-fold="delays" data-guide="${options.guide || "planning-delays"}"${planningState.delaysOpen ? " open" : ""}>
+      <summary>Retards à valider <span class="hierarchy-result-count">${delayCount}</span></summary>
+      <div class="planning-fold-body">${delayBody}</div>
+    </details>`;
+  }
+  return `
+    <article class="card table-card page-spacer" data-guide="${options.guide || "team-delays"}">
+      <div class="toolbar">
+        <h3>Retards à valider</h3>
+        <span class="hierarchy-result-count">${delayCount}</span>
+      </div>
+      ${delayBody}
     </article>`;
 }
 
@@ -2539,7 +2564,7 @@ async function applyApprovedPunchCorrection(item) {
   const kind = item.punch_kind || item.punchKind || "in";
   const time = parseHhmm(item.time || item.requested_time);
   if (!userId || !dayKey || !time) return;
-  if (!canRectifyCollaboratorPunches(userId) && !isAdmin()) {
+  if (!canReviewDelay(userId)) {
     throw new Error("Vous ne pouvez pas rectifier ce pointage.");
   }
   const existing = await loadPunchesForUserDay(userId, dayKey);
@@ -2547,11 +2572,11 @@ async function applyApprovedPunchCorrection(item) {
 }
 
 async function rectifyCollaboratorPunchDay({ userId, dayKey, times, reason }) {
-  if (!canWriteModule("team-punches")) {
-    throw new Error("Droit d'écriture manquant sur Pointages équipe.");
+  if (!canWriteModule("team-punches") && !isPlanningVacationLead()) {
+    throw new Error("Droit d'écriture manquant sur Mon équipe.");
   }
-  if (!canRectifyCollaboratorPunches(userId)) {
-    throw new Error("Seul le manager, HR ou la Direction peut rectifier le pointage d'un collaborateur.");
+  if (!canReviewDelay(userId)) {
+    throw new Error("Seul le manager, le traffic manager, le resource manager ou le RH peut rectifier le pointage d'un collaborateur.");
   }
   const motif = sanitizePunchReason(reason);
   if (motif.length < 4) throw new Error("Indiquez un motif (au moins 4 caractères).");
@@ -2617,7 +2642,7 @@ function onPunchRectifyKeydown(event) {
 }
 
 function openPunchRectifyDialog(userId, dayKey) {
-  if (!canRectifyCollaboratorPunches(userId)) return;
+  if (!canReviewDelay(userId)) return;
   closePunchRectifyDialog();
   const profile = profileById(userId);
   const rows = (appData.teamPunches || []).filter((row) => {
@@ -2988,20 +3013,31 @@ function exportTeamPunchesCsv() {
   );
 }
 
+function canLoadPlanningPunches() {
+  return canViewPlanning() && (isPlanningVacationLead() || hasOrgWideAccess() || hasDirectReports() || canViewTeamPunches());
+}
+
 async function loadTeamPunches(filters) {
-  if (!canViewTeamPunches()) {
+  const planningWide = currentPage === "planning" && canLoadPlanningPunches();
+  if (!canViewTeamPunches() && !planningWide) {
     appData.teamPunches = [];
     return [];
   }
 
   const resolved = filters || (currentPage === "global" ? ensureGlobalFilters() : teamPunchFilters);
-  const scope = resolved.scope === "team" ? "team" : (isAdmin() ? "all" : "team");
-  const profiles = getTeamPunchProfiles(scope);
+  const scope = resolved.scope === "team"
+    ? "team"
+    : resolved.scope === "vacation"
+      ? "vacation"
+      : (isAdmin() || (currentPage === "planning" && (hasOrgWideAccess() || isPlanningVacationLead())) ? "all" : "team");
+  const profiles = scope === "vacation"
+    ? getPlanningProfiles("all")
+    : getTeamPunchProfiles(scope === "all" ? "all" : "team");
   const userIds = resolved.userId
     ? [resolved.userId]
     : profiles.map((profile) => profile.id);
 
-  if (!isAdmin() || scope === "team" || resolved.userId) {
+  if (!isAdmin() || scope === "team" || scope === "vacation" || resolved.userId) {
     if (!userIds.length) {
       appData.teamPunches = [];
       return [];
@@ -3025,7 +3061,7 @@ async function loadTeamPunches(filters) {
 
   if (resolved.userId) {
     query = query.eq("user_id", resolved.userId);
-  } else if (!isAdmin() || scope === "team") {
+  } else if (scope === "vacation" || scope === "team" || !isAdmin()) {
     query = query.in("user_id", userIds);
   }
 
@@ -3750,7 +3786,7 @@ function getNavigationItems() {
   }
   if (canViewTeamPunches()) {
     const insertAfter = items.findIndex(([pageId]) => pageId === "global");
-    items.splice((insertAfter >= 0 ? insertAfter : pointeuseIndex) + 1, 0, ["team-punches", "Pointages équipe"]);
+    items.splice((insertAfter >= 0 ? insertAfter : pointeuseIndex) + 1, 0, ["team-punches", "Mon équipe"]);
   }
   if (canViewReports()) {
     const teamIndex = items.findIndex(([pageId]) => pageId === "team-punches");
@@ -4193,7 +4229,7 @@ function renderAdminUserRows(profiles) {
     <tr>
       <td><strong>${escapeHtml(profile.full_name)}</strong><br><small>${escapeHtml(profile.job_title || "")}${profile.matricule ? ` · ${escapeHtml(profile.matricule)}` : ""}</small>${departureLabel(profile) ? `<br><small>${escapeHtml(departureLabel(profile))}</small>` : ""}</td>
       <td>${escapeHtml(profile.email || "—")}</td>
-      <td>${badge(roleLabels[profile.role] || profile.role)}${profile.tabs_unlocked === false ? `<br><small>Première connexion — Accueil et Pointeuse</small>` : ""}</td>
+      <td>${badge(roleLabels[profile.role] || profile.role)}${profile.tabs_unlocked === false ? `<br><small>Première connexion — Accueil et Mon Quotidien Atlas</small>` : ""}</td>
       <td>${escapeHtml(managerName(profile.manager_id))}</td>
       <td class="admin-row-actions">
         <button type="button" class="outline-button admin-edit-profile" data-profile-id="${profile.id}">Gérer</button>
@@ -10303,10 +10339,38 @@ function planningDeptOf(profile) {
   return "cs";
 }
 
+function planningRosterProfiles() {
+  if (hasOrgWideAccess() || isPlanningVacationLead()) return appData.orgProfiles.filter(Boolean);
+  return getReportProfiles();
+}
+
 function getPlanningProfiles(dept = planningState.dept) {
-  return getReportProfiles()
+  return planningRosterProfiles()
     .filter((profile) => dept === "all" || planningDeptOf(profile) === dept)
     .sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr"));
+}
+
+function canReviewDelay(userId) {
+  if (canRectifyCollaboratorPunches(userId)) return true;
+  if (!userId || (userId === session?.user?.id && !isAdmin())) return false;
+  if (!isPlanningVacationLead()) return false;
+  return getPlanningProfiles("all").some((profile) => profile.id === userId);
+}
+
+function renderPlanningDelayInbox(model) {
+  if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return "";
+  const profiles = model?.profiles || getPlanningProfiles();
+  const range = model?.range || planningMonthRange();
+  const dailyRows = summarizeTeamPunchesByDay(getReportPunches(), range.start, range.end);
+  const deptLabel = PLANNING_DEPTS.find((item) => item.id === (model?.dept || planningState.dept))?.label || "Tous";
+  return renderPendingDelayInbox(dailyRows, {
+    range,
+    userIds: new Set(profiles.map((profile) => profile.id)),
+    canReview: canReviewDelay,
+    fold: true,
+    guide: "planning-delays",
+    intro: `Vacation ${deptLabel}. Un traffic manager ou un resource manager voit tous les collaborateurs affectés de cette vacation (R&D, CS ou CES), y compris ceux en congé. Validez le retard s'il est réel, ou rectifiez l'heure d'arrivée.`
+  });
 }
 
 function planningLeaveCode(type) {
@@ -10351,6 +10415,7 @@ function canJustifyAbsence(userId) {
   if (!userId) return false;
   if (userId === session?.user?.id) return isAdmin();
   if (isHr()) return true;
+  if (isPlanningVacationLead() && getPlanningProfiles("all").some((profile) => profile.id === userId)) return true;
   return getDirectReportProfiles().some((profile) => profile.id === userId);
 }
 
@@ -10427,12 +10492,11 @@ function renderUnjustifiedAbsenceInbox(model) {
   const start = (page - 1) * AI_INBOX_PAGE_SIZE;
   const visible = pending.slice(start, start + AI_INBOX_PAGE_SIZE);
   const showPager = pending.length > AI_INBOX_PAGE_SIZE;
+  const absenceCount = `${pending.length} absence${pending.length > 1 ? "s" : ""}`;
   return `
-    <article class="card table-card page-spacer ai-inbox">
-      <div class="toolbar">
-        <h3>Absences injustifiées à justifier</h3>
-        <span class="hierarchy-result-count">${pending.length} absence${pending.length > 1 ? "s" : ""}</span>
-      </div>
+    <details class="planning-fold" data-planning-fold="unjustified"${planningState.aiOpen ? " open" : ""}>
+      <summary>Absences injustifiées à justifier <span class="hierarchy-result-count">${absenceCount}</span></summary>
+      <div class="planning-fold-body">
       <p class="hierarchy-meta">Un collaborateur planifié sans pointage reste en <strong>absence injustifiée (AI)</strong> jusqu'à validation par le traffic manager (N+1) ou le RH. La validation passe le jour en <strong>absence justifiée (AJ)</strong>.</p>
       <div class="table-wrap">
         <table>
@@ -10465,7 +10529,252 @@ function renderUnjustifiedAbsenceInbox(model) {
         <span class="ai-pager__status">Page ${page} / ${totalPages}</span>
         <button type="button" class="outline-button" data-ai-page="${page + 1}"${page >= totalPages ? " disabled" : ""}>Suivant</button>
       </nav>` : ""}
-    </article>`;
+      </div>
+    </details>`;
+}
+
+const AJ_REVIEW_VALIDATION = "[[daylyx:validation]]";
+const AJ_REVIEW_ADJUSTMENT = "[[daylyx:ajustement]]";
+
+function justifiedReviewKind(item) {
+  const comment = String(item?.comment || "");
+  if (comment.includes(AJ_REVIEW_ADJUSTMENT)) return "ajustement";
+  if (comment.includes(AJ_REVIEW_VALIDATION)) return "validation";
+  return "";
+}
+
+function justifiedAbsenceAutoValidated(item) {
+  if (justifiedReviewKind(item)) return false;
+  const end = String(item?.end || item?.end_date || item?.start || item?.start_date || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return false;
+  return end.slice(0, 7) < edsClockMonth();
+}
+
+function justifiedAbsenceStatusLabel(item) {
+  const kind = justifiedReviewKind(item);
+  if (kind === "ajustement") return "Ajusté";
+  if (kind === "validation") return "Validé";
+  if (justifiedAbsenceAutoValidated(item)) return "Validé automatiquement";
+  return "À traiter";
+}
+
+function justifiedAbsenceDuration(item) {
+  const unit = item?.unit || (Number(item?.hours) > 0 && !Number(item?.days) ? "hours" : "days");
+  if (unit === "hours") return `${Number(item?.hours) || 0} h`;
+  if (unit === "half") return "Demi-journée";
+  const days = Number(item?.days) || 0;
+  return `${days} jour${days > 1 ? "s" : ""}`;
+}
+
+function listJustifiedAbsences(model) {
+  const ids = new Set((model?.profiles || getPlanningProfiles()).map((profile) => profile.id));
+  const range = model?.range || planningMonthRange();
+  return getPlanningLeaves()
+    .filter((item) => {
+      const userId = item.userId || item.user_id;
+      if (!ids.has(userId) || !canJustifyAbsence(userId)) return false;
+      if (leaveTypeKey(item.type || item.leave_type) !== "justified") return false;
+      const start = String(item.start || item.start_date || "").slice(0, 10);
+      const end = String(item.end || item.end_date || start).slice(0, 10);
+      return Boolean(start && end && start <= range.end && end >= range.start);
+    })
+    .sort((a, b) => String(b.start || b.start_date).localeCompare(String(a.start || a.start_date))
+      || String(a.name || "").localeCompare(String(b.name || ""), "fr"));
+}
+
+function renderJustifiedAbsenceInbox(model) {
+  if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return "";
+  const pending = listJustifiedAbsences(model);
+  const justifiedCount = `${pending.length} absence${pending.length > 1 ? "s" : ""}`;
+  return `
+    <details class="planning-fold" data-planning-fold="justified" data-guide="planning-justified"${planningState.justifiedOpen ? " open" : ""}>
+      <summary>Absences justifiées <span class="hierarchy-result-count">${justifiedCount}</span></summary>
+      <div class="planning-fold-body">
+      <p class="hierarchy-meta">Une demande sur une absence justifiée a deux finalités : <strong>validation</strong> pour confirmer l'absence déclarée, ou <strong>ajustement</strong> pour corriger les dates, la durée ou le type. Ce n'est pas arrêté à minuit le dernier jour du mois. Sans validation ni ajustement, elle est validée automatiquement, sans correction.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Collaborateur</th>
+              <th>Type</th>
+              <th>Du</th>
+              <th>Au</th>
+              <th>Durée</th>
+              <th>Statut</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${pending.length
+              ? pending.map((item) => {
+                const userId = item.userId || item.user_id;
+                const kind = justifiedReviewKind(item);
+                const open = !kind;
+                return `
+                <tr>
+                  <td><strong>${escapeHtml(item.name || profileById(userId)?.full_name || "Collaborateur")}</strong></td>
+                  <td>${escapeHtml(getAbsenceDef(item.type)?.label || item.type || "Absence justifiée")}</td>
+                  <td>${formatDate(item.start || item.start_date)}</td>
+                  <td>${formatDate(item.end || item.end_date || item.start)}</td>
+                  <td>${escapeHtml(justifiedAbsenceDuration(item))}</td>
+                  <td>${badge(justifiedAbsenceStatusLabel(item))}</td>
+                  <td class="delay-review-actions">
+                    ${open ? `
+                      <button type="button" class="primary" data-aj-validate data-leave-id="${escapeHtml(item.id)}">Valider</button>
+                      <button type="button" class="outline-button" data-aj-adjust data-leave-id="${escapeHtml(item.id)}">Ajuster</button>` : ""}
+                  </td>
+                </tr>`;
+              }).join("")
+              : `<tr><td colspan="7" class="empty-cell">Aucune absence justifiée sur ce mois.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      </div>
+    </details>`;
+}
+
+function absenceReviewComment(item, marker, note) {
+  const previous = String(item?.comment || "")
+    .replace(AJ_REVIEW_VALIDATION, "")
+    .replace(AJ_REVIEW_ADJUSTMENT, "")
+    .trim();
+  return [marker, previous, note].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 400);
+}
+
+function patchLocalLeave(id, patch) {
+  const apply = (row) => String(row.id) === String(id) ? { ...row, ...patch } : row;
+  if (Array.isArray(appData.leaveRequests)) appData.leaveRequests = appData.leaveRequests.map(apply);
+  if (Array.isArray(appData.teamLeaveRequests)) appData.teamLeaveRequests = appData.teamLeaveRequests.map(apply);
+  const stored = loadStore("leaveRequests", []);
+  if (stored.some((row) => String(row.id) === String(id))) saveStore("leaveRequests", stored.map(apply));
+}
+
+async function saveJustifiedAbsenceReview(id, patch) {
+  const current = getPlanningLeaves().find((item) => String(item.id) === String(id));
+  if (!current) throw new Error("Absence introuvable.");
+  const userId = current.userId || current.user_id;
+  if (!canJustifyAbsence(userId)) throw new Error("Seul le traffic manager, le resource manager ou le RH peut traiter cette absence.");
+  if (usesDatabase()) {
+    await updateWithOptionalFields("leave_requests", patch, "id", id, ["comment", "workflow_step"]);
+    dataStamp.leave = 0;
+    dataStamp.teamLeave = 0;
+    await loadOwnLeave();
+    if (canViewTeamLeaveCalendar()) await loadTeamLeaveRequests(planningMonthRange());
+    return;
+  }
+  patchLocalLeave(id, {
+    ...patch,
+    type: patch.leave_type || current.type,
+    start: patch.start_date || current.start,
+    end: patch.end_date || current.end,
+    comment: patch.comment
+  });
+}
+
+async function validateJustifiedAbsence(id) {
+  const current = getPlanningLeaves().find((item) => String(item.id) === String(id));
+  if (!current || justifiedReviewKind(current)) return;
+  await saveJustifiedAbsenceReview(id, {
+    status: "Validé",
+    comment: absenceReviewComment(current, AJ_REVIEW_VALIDATION, "Validation : absence confirmée.")
+  });
+}
+
+function closeAdjustAbsenceDialog() {
+  document.removeEventListener("keydown", onAdjustAbsenceKeydown);
+  document.getElementById("adjust-absence-overlay")?.remove();
+}
+
+function onAdjustAbsenceKeydown(event) {
+  if (event.key === "Escape") closeAdjustAbsenceDialog();
+}
+
+function openAdjustAbsenceDialog(id) {
+  const current = getPlanningLeaves().find((item) => String(item.id) === String(id));
+  if (!current || justifiedReviewKind(current)) return;
+  const userId = current.userId || current.user_id;
+  if (!canJustifyAbsence(userId)) return;
+  closeAdjustAbsenceDialog();
+  const types = ABSENCE_CODES.filter((item) => item.code !== "ABS INJUSTIFIER" && item.code !== "MISE A PIED");
+  const overlay = document.createElement("div");
+  overlay.id = "adjust-absence-overlay";
+  overlay.className = "punch-rectify-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "adjust-absence-title");
+  const unit = current.unit || "days";
+  overlay.innerHTML = `
+    <form id="adjust-absence-form" class="punch-rectify-card">
+      <h3 id="adjust-absence-title">Ajuster l'absence</h3>
+      <p class="hierarchy-meta">${escapeHtml(current.name || profileById(userId)?.full_name || "Collaborateur")}</p>
+      <p class="data-note">Corrige le type, les dates ou la durée. L'absence reste justifiée. Ce formulaire n'est pas fermé à minuit le dernier jour du mois.</p>
+      <label>
+        Type
+        <select name="type" required>
+          ${types.map((item) => `<option value="${escapeHtml(item.code)}"${item.code === current.type ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}
+        </select>
+      </label>
+      <div class="form-row">
+        <label>Du <input type="date" name="start" required value="${escapeHtml(String(current.start || "").slice(0, 10))}"></label>
+        <label>Au <input type="date" name="end" required value="${escapeHtml(String(current.end || current.start || "").slice(0, 10))}"></label>
+      </div>
+      <div class="form-row">
+        <label>
+          Unité
+          <select name="unit">
+            <option value="days"${unit === "days" ? " selected" : ""}>Jours</option>
+            <option value="half"${unit === "half" ? " selected" : ""}>Demi-journée</option>
+            <option value="hours"${unit === "hours" ? " selected" : ""}>Heures</option>
+          </select>
+        </label>
+        <label>
+          Durée
+          <input type="number" name="amount" min="0.5" max="365" step="0.5" required value="${escapeHtml(String(unit === "hours" ? (current.hours || 1) : (current.days || 1)))}">
+        </label>
+      </div>
+      <label class="popup-comment-field">
+        Commentaire
+        <textarea name="note" rows="4" maxlength="240" placeholder="Motif de l'ajustement"></textarea>
+      </label>
+      <div class="punch-rectify-actions">
+        <button type="button" class="outline-button" data-adjust-close>Annuler</button>
+        <button type="submit" class="primary">Enregistrer l'ajustement</button>
+      </div>
+    </form>`;
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) closeAdjustAbsenceDialog();
+  });
+  overlay.querySelector("[data-adjust-close]")?.addEventListener("click", closeAdjustAbsenceDialog);
+  overlay.querySelector("#adjust-absence-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    withAction(async () => {
+      const start = String(data.get("start") || "");
+      const end = String(data.get("end") || "");
+      const nextUnit = String(data.get("unit") || "days");
+      const amount = Number(data.get("amount"));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) {
+        throw new Error("Les dates de l'absence sont invalides.");
+      }
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error("Indiquez une durée supérieure à 0.");
+      const type = String(data.get("type") || current.type);
+      await saveJustifiedAbsenceReview(id, {
+        leave_type: type,
+        type,
+        start_date: start,
+        end_date: end,
+        unit: nextUnit,
+        days: nextUnit === "hours" ? 1 : amount,
+        hours: nextUnit === "hours" ? amount : 0,
+        status: "Validé",
+        comment: absenceReviewComment(current, AJ_REVIEW_ADJUSTMENT, String(data.get("note") || "Ajustement de l'absence déclarée."))
+      });
+      closeAdjustAbsenceDialog();
+    });
+  });
+  document.body.appendChild(overlay);
+  overlay.querySelector("[name='type']")?.focus();
+  document.addEventListener("keydown", onAdjustAbsenceKeydown);
 }
 
 function closeJustifyAbsenceDialog() {
@@ -12558,7 +12867,7 @@ const PAGE_COLLECTIONS = {
   "team-punches": ["org", "teamPunches", "gta", "planningEntries"],
   reports: ["orgFull", "leave", "teamLeave", "teamPunches", "planningEntries", "edsPayroll"],
   global: ["org", "teamPunches", "planningEntries", "leave", "teamLeave"],
-  planning: ["org", "teamPunches", "planningEntries", "leave", "teamLeave"],
+  planning: ["org", "teamPunches", "gta", "planningEntries", "leave", "teamLeave"],
   privacy: ["punches", "leave", "attestations", "documents"],
   bank: ["orgFull"]
 };
@@ -12832,11 +13141,12 @@ async function loadCollection(key, { force = false } = {}) {
     case "teamPunches":
       if (currentPage === "planning") {
         const range = planningMonthRange();
+        const wide = hasOrgWideAccess() || isPlanningVacationLead();
         teamPunchFilters = {
           ...teamPunchFilters,
           start: range.start,
           end: range.end,
-          scope: hasOrgWideAccess() ? (teamPunchFilters.scope || "all") : "team"
+          scope: wide ? "vacation" : "team"
         };
       }
       if (currentPage === "reports") {
@@ -12847,7 +13157,7 @@ async function loadCollection(key, { force = false } = {}) {
           end: range.end
         };
       }
-      if (canViewTeamPunches()) {
+      if (canViewTeamPunches() || (currentPage === "planning" && canLoadPlanningPunches())) {
         await loadTeamPunches();
         teamPunchesInitialLoadDone = true;
     } else {
@@ -12912,7 +13222,7 @@ async function loadGtaCollections(userId) {
   await Promise.all(kinds.map(async ({ table, store }) => {
     try {
       let query = supabaseClient.from(table).select("*").order("created_at", { ascending: false }).limit(200);
-      if (!canViewTeamPunches() && !hasOrgWideAccess()) {
+      if (!canViewTeamPunches() && !hasOrgWideAccess() && !isPlanningVacationLead()) {
         query = query.eq("user_id", userId);
       }
       const { data, error } = await query;
@@ -13464,7 +13774,7 @@ const GUIDE_STEPS = [
   {
     page: "home",
     selector: ".sidebar nav [data-page='pointeuse']",
-    title: "Pointeuse",
+    title: "Mon Quotidien Atlas",
     body: "Le détail de vos heures est ici. Les autres onglets apparaissent quand un administrateur vous ouvre les droits."
   },
   {
@@ -14668,7 +14978,7 @@ function bindPageEvents() {
 
   document.querySelector("#clock-toggle")?.addEventListener("click", () => {
     if (!canWriteModule("pointeuse")) {
-      alert("Droit d'écriture manquant sur la Pointeuse.");
+      alert("Droit d'écriture manquant sur Mon Quotidien Atlas.");
       return;
     }
     const starting = getClockState().isOut;
@@ -14740,7 +15050,7 @@ function bindPageEvents() {
   document.querySelector("#punch-correction-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!canWriteModule("pointeuse")) {
-      alert("Droit d'écriture manquant sur la Pointeuse.");
+      alert("Droit d'écriture manquant sur Mon Quotidien Atlas.");
       return;
     }
     if (correctionsThisMonth().length >= PUNCH_CORRECTION_QUOTA) {
@@ -15094,7 +15404,7 @@ function bindPageEvents() {
     resetTablePage("planning-log");
     const range = planningMonthRange();
     teamPunchFilters = { ...teamPunchFilters, start: range.start, end: range.end };
-    if (usesDatabase() && canViewTeamPunches()) {
+    if (usesDatabase() && (canViewTeamPunches() || canLoadPlanningPunches())) {
       teamPunchesInitialLoadDone = false;
       withAction(() => loadTeamPunches());
     } else {
@@ -15108,7 +15418,7 @@ function bindPageEvents() {
     resetTablePage("planning-log");
     const range = planningMonthRange();
     teamPunchFilters = { ...teamPunchFilters, start: range.start, end: range.end };
-    if (usesDatabase() && canViewTeamPunches()) {
+    if (usesDatabase() && (canViewTeamPunches() || canLoadPlanningPunches())) {
       teamPunchesInitialLoadDone = false;
       withAction(() => loadTeamPunches());
     } else {
@@ -15153,6 +15463,14 @@ function bindPageEvents() {
   };
   document.querySelector(".planning-assign")?.addEventListener("toggle", (event) => {
     planningState.assignOpen = event.currentTarget.open;
+  });
+  document.querySelectorAll("[data-planning-fold]").forEach((panel) => {
+    panel.addEventListener("toggle", () => {
+      const key = panel.dataset.planningFold;
+      if (key === "delays") planningState.delaysOpen = panel.open;
+      else if (key === "justified") planningState.justifiedOpen = panel.open;
+      else if (key === "unjustified") planningState.aiOpen = panel.open;
+    });
   });
   document.querySelector("#planning-assign-scope")?.addEventListener("change", () => {
     snapshotAssign();
@@ -15220,6 +15538,17 @@ function bindPageEvents() {
           dataStamp.teamPunches = 0;
         }
       });
+    });
+  });
+
+  document.querySelectorAll("[data-aj-validate]").forEach((button) => {
+    button.addEventListener("click", () => {
+      withAction(() => validateJustifiedAbsence(button.dataset.leaveId));
+    });
+  });
+  document.querySelectorAll("[data-aj-adjust]").forEach((button) => {
+    button.addEventListener("click", () => {
+      openAdjustAbsenceDialog(button.dataset.leaveId);
     });
   });
 
@@ -16282,7 +16611,21 @@ function hydrateDemoWorkspace() {
     if (isWorkingDayKey(key)) nextWork.push(key);
     probe.setDate(probe.getDate() + 1);
   }
+  const recentAbsence = companyDateKey(new Date(Date.now() - 2 * 86400000));
   saveStore("leaveRequests", [{
+    id: "leave-demo-aj",
+    userId: "u-lea",
+    name: "Léa Martin",
+    type: "ABS JUSTTIFIER",
+    start: recentAbsence,
+    end: recentAbsence,
+    days: 1,
+    unit: "days",
+    hours: 0,
+    status: "Validé",
+    comment: "",
+    created: new Date().toISOString()
+  }, {
     id: "leave-demo-1",
     userId: "u-lea",
     name: "Lea Martin",
@@ -16563,6 +16906,8 @@ window.humanaStartDemo = function () {
     renderOrgNode,
     renderOrgVignette,
     renderPendingDelayInbox,
+    renderPlanningDelayInbox,
+    renderJustifiedAbsenceInbox,
     renderPlanningAssignPanel,
     renderPlanningGaps,
     renderPlanningGrid,

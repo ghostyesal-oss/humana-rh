@@ -35,6 +35,8 @@
       ${H.canImportPlanning() ? `<p class="hierarchy-meta">Génération : R&amp;D 3 jours de télétravail par semaine et par collaborateur · CS et CES 2 jours · y compris les semaines à cheval entre deux mois · le bureau n'est jamais vide.</p>` : ""}
       ${H.planningState.importNotice ? `<p class="planning-import-notice">${H.escapeHtml(H.planningState.importNotice)}</p>` : ""}
       ${H.renderPlanningAssignPanel()}
+      ${H.renderPlanningDelayInbox(model)}
+      ${H.renderJustifiedAbsenceInbox(model)}
       ${H.renderUnjustifiedAbsenceInbox(model)}
       ${H.tableSearchBar("planning", "Nom, matricule, équipe…", "planning,planning-log")}
       ${H.planningState.tab === "log" ? H.renderPlanningLog(model)

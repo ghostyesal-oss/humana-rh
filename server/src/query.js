@@ -422,10 +422,60 @@ async function canApproveTarget(user, targetUserId) {
   return reports.includes(targetUserId);
 }
 
+function profileIsResourceManager(row) {
+  const text = `${row?.job_title || ""} ${row?.job_profile || ""} ${row?.job_family || ""}`
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return /(resource|ressource)/.test(text) && /(manager|responsable)/.test(text);
+}
+
+async function callerProfile(user) {
+  if (user?.callerProfile) return user.callerProfile;
+  let row = { role: user?.role || "" };
+  try {
+    const { rows } = await dbQuery(
+      "select role, job_title, job_profile, job_family from public.profiles where id = $1",
+      [user.sub]
+    );
+    row = rows[0] || row;
+  } catch (error) {
+    if (!/job_profile|job_family/i.test(String(error?.message || ""))) throw error;
+    const { rows } = await dbQuery(
+      "select role, job_title from public.profiles where id = $1",
+      [user.sub]
+    );
+    row = rows[0] || row;
+  }
+  if (user) user.callerProfile = row;
+  return row;
+}
+
+async function isVacationLead(user) {
+  if (user?.role === "traffic") return true;
+  const row = await callerProfile(user);
+  return row?.role === "traffic" || profileIsResourceManager(row);
+}
+
+function isJustifiedLeaveType(type) {
+  const text = String(type || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return text.includes("justifi") || text.includes("maladie");
+}
+
+async function canTouchJustifiedLeave(user, row) {
+  if (!row?.user_id || !isJustifiedLeaveType(row.leave_type || row.type)) return false;
+  if (row.user_id === user.sub && !isAdmin(user)) return false;
+  if (isHr(user) || await isVacationLead(user)) return true;
+  if (!isManager(user)) return false;
+  const reports = await reportIds(user.sub);
+  return reports.includes(row.user_id);
+}
+
 async function canReviewTeamTarget(user, actor, targetUserId) {
   if (await canApproveTarget(user, targetUserId)) return true;
-  if (!actor?.module_access || !actorCanWrite(actor, "team-punches")) return false;
   if (!targetUserId || targetUserId === user.sub) return false;
+  if (await isVacationLead(user)) return true;
+  if (!actor?.module_access || !actorCanWrite(actor, "team-punches")) return false;
   const reports = await reportIds(user.sub);
   return reports.includes(targetUserId);
 }
@@ -515,7 +565,7 @@ async function applyReadScope(table, user, filters) {
     return filters;
   }
   if (table === "profiles" || table === "profiles_directory") {
-    if (hr) return filters;
+    if (hr || await isVacationLead(user)) return filters;
     if (isManager(user)) {
       return [...filters, { op: "in", column: "id", value: await teamScopeIds(user) }];
     }
@@ -526,6 +576,10 @@ async function applyReadScope(table, user, filters) {
   }
   const userCol = ownerColumn(table);
   if (hr) return filters;
+  if (PERSONAL_TABLES.has(table) && await isVacationLead(user)
+      && ["time_punches", "punch_corrections", "delay_reviews", "planning_entries", "leave_requests"].includes(table)) {
+    return filters;
+  }
   if (PERSONAL_TABLES.has(table) && isManager(user)) {
     return [...filters, { op: "in", column: userCol, value: await teamScopeIds(user) }];
   }
@@ -629,7 +683,8 @@ async function prepareWriteRows(table, user, rows) {
       const owner = row.user_id || user.sub;
       const privileged = HR_REQUEST_TABLES.has(table)
         ? await canApproveHrTarget(user, owner)
-        : await canApproveTarget(user, owner);
+        : await canApproveTarget(user, owner)
+          || (table === "punch_corrections" && owner !== user.sub && await isVacationLead(user));
       if (table === "salary_advance_requests") {
         const kind = String(row.advance_kind || "").trim().toLowerCase();
         if (kind !== "normale" && kind !== "exceptionnelle") {
@@ -834,7 +889,7 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   }
 
   if (table === "delay_reviews" && op !== "select") {
-    requireModuleWrite(actor, "team-punches");
+    if (!(await isVacationLead(user))) requireModuleWrite(actor, "team-punches");
     if (op === "delete" && !isAdmin(user)) {
       throw denied("Seul un administrateur peut supprimer une revue de retard.");
     }
@@ -889,13 +944,13 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   }
 
   if (table === "time_punches" && op === "update") {
-    requireModuleWrite(actor, "team-punches");
+    if (!(await isVacationLead(user))) requireModuleWrite(actor, "team-punches");
     for (const row of rows) {
       if (!row) continue;
       redactPunchTelemetry(row);
       if (row.punched_at) row.punch_date = punchDateFromAt(row.punched_at);
     }
-    if (!isManager(user) && !(actor.module_access && actorCanWrite(actor, "team-punches"))) {
+    if (!isManager(user) && !(await isVacationLead(user)) && !(actor.module_access && actorCanWrite(actor, "team-punches"))) {
       throw denied("Un salarié ne peut pas modifier un pointage. Utilisez une demande de correction.");
     }
     const existingPunches = await loadScopedRows(fromSql, filters);
@@ -910,13 +965,14 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   if (PERSONAL_TABLES.has(table) && !isAdmin(user) && (op === "insert" || op === "upsert")) {
     for (const row of rows) {
       if (!row) continue;
-      if (!isManager(user)) {
+      if (!isManager(user) && !(table === "punch_corrections" && await isVacationLead(user))) {
         if (row[ownerCol] && row[ownerCol] !== user.sub) throw denied("Accès refusé.");
         row[ownerCol] = user.sub;
       } else if (row[ownerCol] && row[ownerCol] !== user.sub) {
         const allowed = HR_REQUEST_TABLES.has(table)
           ? await canApproveHrTarget(user, row[ownerCol])
-          : await canApproveTarget(user, row[ownerCol]);
+          : await canApproveTarget(user, row[ownerCol])
+            || (table === "punch_corrections" && await isVacationLead(user));
         if (!allowed) throw denied("Accès refusé.");
       } else if (!row[ownerCol]) {
         row[ownerCol] = user.sub;
@@ -940,7 +996,8 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
       if (!row) continue;
       const privileged = HR_REQUEST_TABLES.has(table)
         ? await canApproveHrTarget(user, row.user_id || user.sub)
-        : await canApproveTarget(user, row.user_id || user.sub);
+        : await canApproveTarget(user, row.user_id || user.sub)
+          || (table === "punch_corrections" && (row.user_id || user.sub) !== user.sub && await isVacationLead(user));
       const ownAuto = actor?.role === "admin_auto" && (row.user_id || user.sub) === user.sub;
       if (!privileged && !ownAuto && !isPendingStatus(row.status)) {
         throw denied("Impossible de créer une demande déjà validée.");
@@ -991,7 +1048,9 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
         }
         continue;
       }
-      if (!(await canApproveTarget(user, row.user_id))) {
+      if (!(await canApproveTarget(user, row.user_id))
+          && !(table === "punch_corrections" && await canReviewTeamTarget(user, actor, row.user_id))
+          && !(table === "leave_requests" && await canTouchJustifiedLeave(user, row))) {
         throw denied("Seul un manager ou un administrateur peut valider ou refuser cette demande.");
       }
     }
@@ -1003,7 +1062,8 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
       const ownPending = row.user_id === user.sub && isPendingStatus(row.status);
       const managing = HR_REQUEST_TABLES.has(table)
         ? await canApproveHrTarget(user, row.user_id)
-        : await canApproveTarget(user, row.user_id);
+        : await canApproveTarget(user, row.user_id)
+          || (table === "leave_requests" && await canTouchJustifiedLeave(user, row));
       if (!ownPending && !managing) {
         throw denied("Cette demande ne peut plus être modifiée.");
       }

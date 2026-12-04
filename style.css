@@ -7784,6 +7784,7 @@ small { font-size: 11px; }
   color: var(--text-secondary);
 }
 .planning-assign,
+.planning-fold,
 .admin-user-assign,
 .collapse-panel {
   margin: 0 0 12px;
@@ -7793,6 +7794,7 @@ small { font-size: 11px; }
   background: var(--surface);
 }
 .planning-assign > summary,
+.planning-fold > summary,
 .admin-user-assign > summary,
 .collapse-panel > summary {
   cursor: pointer;
@@ -7801,12 +7803,17 @@ small { font-size: 11px; }
   padding: 6px 0;
 }
 .planning-assign-form,
+.planning-fold-body,
 .admin-user-assign-form,
 .collapse-panel-form {
   margin-top: 10px;
 }
+.planning-fold > summary .hierarchy-result-count {
+  margin-left: 8px;
+}
 .collapse-panel:not([open]) > .collapse-panel-form,
 .planning-assign:not([open]) > .planning-assign-form,
+.planning-fold:not([open]) > .planning-fold-body,
 .admin-user-assign:not([open]) > .admin-user-assign-form {
   display: none;
 }
