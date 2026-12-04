@@ -78,9 +78,8 @@
     el.addEventListener("pointerleave", onLeave, { passive: true });
   }
 
-  function scanTilts(root) {
-    if (REDUCE_MOTION || COARSE_POINTER || !TILT_PAGES[currentPageId()]) return;
-    (root || document).querySelectorAll(TILT_SELECTOR).forEach(bindTilt);
+  function scanTilts() {
+    /* Le suivi de la souris inclinait les vignettes et les faisait vibrer. */
   }
 
   const revealObs = new IntersectionObserver(
