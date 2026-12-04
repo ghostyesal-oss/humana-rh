@@ -8190,7 +8190,8 @@ function renderOrgVignette(profile, options = {}) {
     : "";
 
   return `
-    <article class="org-vignette ${isMe ? "is-me" : ""} ${hasTeam ? "has-team" : ""}">
+    <article class="org-vignette ${isMe ? "is-me" : ""} ${hasTeam ? "has-team" : ""}" title="${escapeHtml(`${profile.full_name} · ${job} · ${matricule} · ${bu}`)}">
+      <span class="org-vignette-badge" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="8" r="4.2"/><path d="M3.8 21.5c0-4.6 3.7-7.6 8.2-7.6s8.2 3 8.2 7.6z"/></svg></span>
       <div class="org-vignette-name">
         <strong>${escapeHtml(name.nom)}</strong>
         <span>${escapeHtml(name.prenom)}</span>
@@ -15788,8 +15789,18 @@ function hydrateDemoWorkspace() {
     { id: "u-sarah", email: "sarah.nguyen@humaine.fr", full_name: "Sarah Nguyen", job_title: "Responsable commercial", department: "Commercial", role: "manager", manager_id: "u-camille", matricule: "HUM-1088", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2019-09-01", leave_balance_cp: 24, leave_balance_rtt: 8 },
     { id: "u-lea", email: "lea.martin@humaine.fr", full_name: "Léa Martin", job_title: "Chargée de paie", department: "Ressources humaines", role: "rh", manager_id: "u-thomas", matricule: "HUM-1214", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-01-08", leave_balance_cp: 18, leave_balance_rtt: 5 },
     { id: "u-hugo", email: "hugo.petit@humaine.fr", full_name: "Hugo Petit", job_title: "Ingénieur R&D", department: "R&D", role: "employee", manager_id: "u-thomas", matricule: "HUM-1307", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2023-06-12", leave_balance_cp: 18, leave_balance_rtt: 8 },
-    { id: "u-nina", email: "nina.rossi@humaine.fr", full_name: "Nina Rossi", job_title: "Commerciale", department: "CES", role: "employee", manager_id: "u-sarah", matricule: "HUM-1420", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-11-02", leave_balance_cp: 4, leave_balance_rtt: 2 }
+    { id: "u-nina", email: "nina.rossi@humaine.fr", full_name: "Nina Rossi", job_title: "Commerciale", department: "CES", role: "employee", manager_id: "u-sarah", matricule: "HUM-1420", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-11-02", leave_balance_cp: 4, leave_balance_rtt: 2 },
+    { id: "u-karim", email: "karim.haddad@humaine.fr", full_name: "Karim Haddad", job_title: "Chef d'équipe commercial", department: "Commercial", role: "manager", manager_id: "u-sarah", matricule: "HUM-1190", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2021-04-05", leave_balance_cp: 22, leave_balance_rtt: 6 },
+    { id: "u-julie", email: "julie.lambert@humaine.fr", full_name: "Julie Lambert", job_title: "Gestionnaire de paie", department: "Ressources humaines", role: "employee", manager_id: "u-lea", matricule: "HUM-1501", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2022-02-14", leave_balance_cp: 16, leave_balance_rtt: 5 },
+    { id: "u-mehdi", email: "mehdi.benali@humaine.fr", full_name: "Mehdi Benali", job_title: "Assistant paie", department: "Ressources humaines", role: "employee", manager_id: "u-lea", matricule: "HUM-1502", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-09-02", leave_balance_cp: 12, leave_balance_rtt: 3 },
+    { id: "u-chloe", email: "chloe.dubois@humaine.fr", full_name: "Chloé Dubois", job_title: "Développeuse", department: "R&D", role: "employee", manager_id: "u-hugo", matricule: "HUM-1503", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2023-03-20", leave_balance_cp: 15, leave_balance_rtt: 6 },
+    { id: "u-lucas", email: "lucas.garcia@humaine.fr", full_name: "Lucas Garcia", job_title: "Testeur QA", department: "R&D", role: "employee", manager_id: "u-hugo", matricule: "HUM-1504", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2024-05-13", leave_balance_cp: 11, leave_balance_rtt: 4 },
+    { id: "u-ines", email: "ines.lefevre@humaine.fr", full_name: "Inès Lefèvre", job_title: "Conseillère clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1505", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-01-06", leave_balance_cp: 8, leave_balance_rtt: 2 },
+    { id: "u-paul", email: "paul.roux@humaine.fr", full_name: "Paul Roux", job_title: "Conseiller clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1506", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-03-17", leave_balance_cp: 7, leave_balance_rtt: 2 },
+    { id: "u-emma", email: "emma.fontaine@humaine.fr", full_name: "Emma Fontaine", job_title: "Commerciale", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1507", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2023-10-09", leave_balance_cp: 14, leave_balance_rtt: 4 },
+    { id: "u-yanis", email: "yanis.morel@humaine.fr", full_name: "Yanis Morel", job_title: "Commercial", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1508", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-11-04", leave_balance_cp: 10, leave_balance_rtt: 3 }
   ];
+  profiles.forEach((profile) => { profile.division_name = profile.division_name || profile.department; });
   const me = profiles.find((profile) => profile.id === "u-camille") || profiles[0];
   session = {
     user: {

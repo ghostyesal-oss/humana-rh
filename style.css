@@ -8804,3 +8804,255 @@ button.presence-cell { cursor: pointer; }
 @media (max-width: 860px) {
   .presence-kpis { grid-template-columns: 1fr; }
 }
+
+/* Hiérarchie — organigramme en pyramide (pastilles rondes par niveau + flèches) */
+.org-vignette-badge {
+  display: none;
+}
+
+.hierarchy-org-card .org-tree {
+  --pyramid-line: #64748b;
+  --pyramid-gap: 46px;
+  align-items: flex-start;
+  gap: 36px;
+  padding-top: var(--s6);
+}
+
+.hierarchy-org-card .org-tree > .org-branch {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.hierarchy-org-card .org-tree .org-branch {
+  --level-color: #64748b;
+  align-items: center;
+  width: max-content;
+  max-width: none;
+}
+
+/* Couleurs par niveau : direction, managers, équipes, collaborateurs */
+.hierarchy-org-card .org-tree .org-branch[data-depth="0"] { --level-color: #d81b60; }
+.hierarchy-org-card .org-tree .org-branch[data-depth="1"] { --level-color: #1d9bf0; }
+.hierarchy-org-card .org-tree .org-branch[data-depth="2"] { --level-color: #f4511e; }
+.hierarchy-org-card .org-tree .org-branch[data-depth="3"] { --level-color: #7cb518; }
+.hierarchy-org-card .org-tree .org-branch[data-depth="4"] { --level-color: #8e44ad; }
+.hierarchy-org-card .org-tree .org-branch[data-depth="5"] { --level-color: #0f9d8a; }
+.hierarchy-org-card .org-tree .org-branch[data-depth="6"] { --level-color: #c9a227; }
+
+.hierarchy-org-card .org-tree .org-node {
+  justify-content: center;
+  align-self: center;
+  width: auto;
+}
+
+/* Vignette = pastille ronde + nom + poste */
+.hierarchy-org-card .org-tree .org-vignette {
+  width: 128px;
+  padding: 0;
+  gap: 4px;
+  align-items: center;
+  text-align: center;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.hierarchy-org-card .org-tree .org-vignette-badge {
+  display: grid;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  margin-bottom: 4px;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  background: var(--level-color);
+  color: #fff;
+  box-shadow:
+    0 0 0 1px rgba(0, 22, 44, 0.1),
+    0 8px 16px rgba(0, 22, 44, 0.22),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.14);
+  transition: transform 0.18s ease;
+}
+
+.hierarchy-org-card .org-tree .org-vignette-badge svg {
+  width: 36px;
+  height: 36px;
+  fill: currentColor;
+}
+
+.hierarchy-org-card .org-tree .org-vignette:hover .org-vignette-badge {
+  transform: translateY(-2px) scale(1.04);
+}
+
+.hierarchy-org-card .org-tree .org-branch[data-depth="0"] > .org-node .org-vignette-badge {
+  width: 78px;
+  height: 78px;
+}
+
+.hierarchy-org-card .org-tree .org-branch[data-depth="0"] > .org-node .org-vignette-badge svg {
+  width: 44px;
+  height: 44px;
+}
+
+.hierarchy-org-card .org-tree .org-vignette.is-me .org-vignette-badge {
+  box-shadow:
+    0 0 0 3px rgba(0, 70, 254, 0.55),
+    0 8px 16px rgba(0, 22, 44, 0.22),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.14);
+}
+
+.hierarchy-org-card .org-tree .org-vignette-name strong,
+.hierarchy-org-card .org-tree .org-vignette-name span {
+  text-align: center;
+}
+
+.hierarchy-org-card .org-tree .org-vignette-name strong {
+  font-size: 13px;
+}
+
+/* On ne garde que le poste ; matricule et BU sont dans l'infobulle */
+.hierarchy-org-card .org-tree .org-vignette-facts {
+  display: block;
+  width: 100%;
+}
+
+.hierarchy-org-card .org-tree .org-vignette-facts > div {
+  display: none;
+}
+
+.hierarchy-org-card .org-tree .org-vignette-facts > div:nth-child(2) {
+  display: block;
+}
+
+.hierarchy-org-card .org-tree .org-vignette-facts dt {
+  display: none;
+}
+
+.hierarchy-org-card .org-tree .org-vignette-facts dd {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.hierarchy-org-card .org-tree .org-vignette-toggle {
+  align-self: center;
+  margin-top: 4px;
+}
+
+/* Rangée des équipes */
+.hierarchy-org-card .org-tree .org-children {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: center;
+  flex-wrap: nowrap;
+  margin: 0;
+  padding: var(--pyramid-gap) 0 0;
+}
+
+/* Flèche : trait vertical du responsable vers la rangée */
+.hierarchy-org-card .org-tree .org-branch:not(.is-collapsed) > .org-node::after {
+  left: 50%;
+  right: auto;
+  top: 100%;
+  bottom: auto;
+  width: 2px;
+  height: var(--pyramid-gap);
+  margin-left: -1px;
+  background: var(--pyramid-line);
+}
+
+.hierarchy-org-card .org-tree .org-branch.is-collapsed > .org-node::after,
+.hierarchy-org-card .org-tree .org-branch:not(:has(.org-children)) > .org-node::after {
+  display: none;
+}
+
+/* Chaque collaborateur : branche + barre horizontale commune */
+.hierarchy-org-card .org-tree .org-children > .org-branch {
+  padding: var(--pyramid-gap) 6px 0;
+}
+
+.hierarchy-org-card .org-tree .org-children > .org-branch::before,
+.hierarchy-org-card .org-tree .org-children > .org-branch::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: auto;
+  width: 50%;
+  height: var(--pyramid-gap);
+  transform: none;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  border-top: 2px solid var(--pyramid-line);
+}
+
+.hierarchy-org-card .org-tree .org-children > .org-branch::before {
+  left: 0;
+  right: auto;
+  border-right: 2px solid var(--pyramid-line);
+}
+
+.hierarchy-org-card .org-tree .org-children > .org-branch::after {
+  left: 50%;
+  right: auto;
+  border-right: 0;
+}
+
+.hierarchy-org-card .org-tree .org-children > .org-branch:first-child::before {
+  border-top-color: transparent;
+}
+
+.hierarchy-org-card .org-tree .org-children > .org-branch:last-child::after {
+  border-top-color: transparent;
+}
+
+.hierarchy-org-card .org-tree .org-children > .org-branch:last-child::before {
+  bottom: auto;
+  height: var(--pyramid-gap);
+}
+
+/* Pointe de flèche vers la pastille de l'enfant */
+.hierarchy-org-card .org-tree .org-children > .org-branch > .org-node::before {
+  content: "";
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  width: 0;
+  height: 0;
+  margin-left: -7px;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 10px solid var(--pyramid-line);
+}
+
+[data-theme="dark"] .hierarchy-org-card .org-tree {
+  --pyramid-line: #8ea6c9;
+}
+
+[data-theme="dark"] .hierarchy-org-card .org-tree .org-vignette-badge {
+  border-color: rgba(255, 255, 255, 0.92);
+}
+
+[data-theme="dark"] .hierarchy-org-card .org-tree .org-children > .org-branch::before,
+[data-theme="dark"] .hierarchy-org-card .org-tree .org-children > .org-branch::after {
+  background: none;
+}
+
+[data-theme="dark"] .hierarchy-org-card .org-tree .org-children > .org-branch:first-child::before,
+[data-theme="dark"] .hierarchy-org-card .org-tree .org-children > .org-branch:last-child::after {
+  border-top-color: transparent;
+}
+
+@media (max-width: 640px) {
+  .hierarchy-org-card .org-tree {
+    --pyramid-gap: 38px;
+  }
+  .hierarchy-org-card .org-tree .org-vignette {
+    width: 124px;
+  }
+  .hierarchy-org-card .org-tree .org-vignette-badge {
+    width: 54px;
+    height: 54px;
+  }
+}
