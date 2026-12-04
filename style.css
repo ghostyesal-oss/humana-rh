@@ -2065,10 +2065,10 @@ button.brand:focus-visible {
 
 .eds-payroll-card {
   display: grid;
-  gap: 16px;
+  gap: 18px;
   width: min(920px, 100%);
-  margin: auto;
-  padding: 24px;
+  margin: 24px auto;
+  padding: 22px 24px 20px;
   border-radius: var(--radius-lg);
   background: var(--surface);
   border: 1px solid var(--line, rgba(15, 23, 42, 0.08));
@@ -2111,13 +2111,36 @@ button.brand:focus-visible {
 
 .eds-payroll-org-filters {
   margin: 0;
+  padding: 0;
 }
 
-.eds-payroll-org-filters label {
+.eds-payroll-org-filters label,
+.eds-payroll-pane[data-eds-pane="one"] label,
+.eds-payroll-fields label {
   display: grid;
-  gap: 4px;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
+}
+
+.eds-payroll-card input:not([type="checkbox"]),
+.eds-payroll-card select {
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--input-bg);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.eds-payroll-pane[data-eds-pane="one"] {
+  margin: 0;
+  padding: 0;
 }
 
 .eds-payroll-mass-tools {
@@ -2128,7 +2151,9 @@ button.brand:focus-visible {
 }
 
 .eds-payroll-mass-tools input[type="search"] {
+  width: auto;
   flex: 1 1 220px;
+  min-width: 180px;
 }
 
 .eds-payroll-people {
@@ -2157,21 +2182,32 @@ button.brand:focus-visible {
 
 .eds-payroll-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px 14px;
+  margin: 0;
+  padding: 2px 0 0;
 }
 
 .eds-payroll-fields label {
   display: grid;
-  gap: 4px;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .eds-payroll-actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+  margin: 0;
+  padding-top: 4px;
+}
+
+#eds-payroll-import {
+  margin: 0;
+  padding: 16px 16px 8px;
 }
 
 .table-wrap {

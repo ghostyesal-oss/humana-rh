@@ -13516,36 +13516,15 @@ const GUIDE_STEPS = [
   }
 ];
 
-const GUIDE_CONNECTION_LIMIT = 6;
-
-function guideStorageKey() {
-  return `daylyx-guide:${session?.user?.id || "local"}`;
-}
-
 function guideVisitKey(userId) {
   return `daylyx-guide-visit:${userId || session?.user?.id || "local"}`;
-}
-
-function guideSeenCount() {
-  try {
-    const raw = localStorage.getItem(guideStorageKey());
-    if (raw === "done") return 1;
-    const count = Number(raw);
-    return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
-  } catch (_) {
-    return GUIDE_CONNECTION_LIMIT;
-  }
 }
 
 function guideBeginVisit() {
   try {
     const visit = sessionStorage.getItem(guideVisitKey()) || "";
     if (visit === "closed") return false;
-    if (visit === "open") return true;
-    const count = guideSeenCount();
-    if (count >= GUIDE_CONNECTION_LIMIT) return false;
-    sessionStorage.setItem(guideVisitKey(), "open");
-    localStorage.setItem(guideStorageKey(), String(count + 1));
+    if (visit !== "open") sessionStorage.setItem(guideVisitKey(), "open");
     return true;
   } catch (_) {
     return false;
