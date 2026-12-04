@@ -131,7 +131,7 @@
 
     const adminForm = admin
       ? `
-        <aside class="events-composer">
+        <aside class="events-composer" data-guide="events-form">
           <article class="card events-composer__card">
             <div class="events-composer__head">
               <div>
@@ -216,7 +216,7 @@
 
     const upcomingGrid = rest.length
       ? `
-        <section class="events-section">
+        <section class="events-section" data-guide="events-list">
           <div class="events-section__head">
             <h3>Prochains rendez-vous</h3>
             <span class="events-section__count">${rest.length} événement${rest.length > 1 ? "s" : ""}</span>
@@ -249,6 +249,7 @@
 
     return `
       ${tableMissingWarning}
+      ${H.renderHomeBirthdayCard()}
       <div class="events-page">
         <div class="events-main">
           ${stats}

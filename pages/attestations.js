@@ -8,8 +8,7 @@
     const quota = H.getSalaryAdvanceQuota();
     const blocked = !quota.ok;
     return `
-        <article class="card form-card">
-          ${H.cardHeading("Avance sur salaire")}
+        <article class="card form-card" data-guide="hr-advance">
           ${quota.reason ? `<p class="data-note">${H.escapeHtml(quota.reason)}</p>` : ""}
           <p class="data-note">Demandée pour le mois en cours. Versement le 15 ou le 16.</p>
           <form id="salary-advance-form" class="feature-form">
@@ -101,8 +100,7 @@
             <button type="submit" class="primary"${attestationBlocked ? " disabled" : ""}>Envoyer la demande</button>
           </form>
         </article>` : ""}
-        <article class="card form-card">
-          ${H.cardHeading("Autres demandes")}
+        <article class="card form-card" data-guide="hr-other">
           <form id="other-request-form" class="feature-form">
             <label class="hr-select">
               Type de demande
@@ -120,8 +118,7 @@
           </form>
         </article>
       </div>
-      <article class="card table-card page-spacer">
-        <div class="toolbar"><h3>Mes demandes RH</h3></div>
+      <article class="card table-card page-spacer" data-guide="hr-mine">
         ${H.tableSearchBar("hr-mine", "Type, détail, statut…")}
         <p class="hierarchy-meta">Prise en charge (dépôt) → Validé ou Refusé par le RH ou le Directeur.</p>
         <div class="table-wrap">

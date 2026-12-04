@@ -14,15 +14,13 @@
     });
 
     return `
-      <section class="home-welcome">
+      <section class="home-welcome" data-guide="welcome">
         <h2 class="home-title">${H.dayGreeting()}, <b>${firstName}</b></h2>
         <p class="home-subtitle">Nous sommes ${todayLabel}. Voici votre espace du jour.</p>
       </section>
 
-      ${H.renderHomeBirthdayCard()}
-
       <section class="home-day-wrap page-spacer">
-        <article class="card home-widget home-day-widget">
+        <article class="card home-widget home-day-widget" data-guide="day">
           <div class="card-heading">
             <h3>Ma journée</h3>
             <button type="button" class="home-link" data-goto-page="pointeuse">Historique</button>

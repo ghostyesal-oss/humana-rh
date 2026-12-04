@@ -15,8 +15,7 @@
       ${H.renderGtaTeamInbox()}
       ${H.edsFilterMarkup()}
       ${H.edsPayrollImportMarkup()}
-      <article class="card form-card page-spacer">
-        ${H.cardHeading("Exports")}
+      <article class="card form-card page-spacer" data-guide="eds-exports">
         <div class="team-punches-actions">
           ${H.canModifyCurrentEds() ? `<button type="button" id="eds-payroll-open" class="primary">Éléments de paie</button>` : ""}
           <button type="button" id="export-eds" class="${H.canEditEdsPayroll() ? "outline-button" : "primary"}">Export EDS consolidé</button>
@@ -24,8 +23,7 @@
           <button type="button" id="export-retards" class="outline-button">Retards et heures manquantes</button>
         </div>
       </article>
-      <article class="card table-card page-spacer">
-        <div class="toolbar"><h3>Aperçu EDS ${H.escapeHtml(H.edsPeriodLabel(range))}</h3></div>
+      <article class="card table-card page-spacer" data-guide="eds-preview">
         ${H.tableSearchBar("eds", "Nom, matricule, département…")}
         <div class="table-wrap eds-table-wrap">
           <table class="eds-table">

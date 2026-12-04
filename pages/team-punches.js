@@ -30,7 +30,7 @@
 
     return `
       <p class="data-note">Périmètre : ${scopeLabel} · ${profiles.length} collaborateur${profiles.length > 1 ? "s" : ""}. Un manager, HR ou la Direction peut valider un retard ou rectifier l'entrée, la pause et la sortie. Sans action, le retard reste compté.</p>
-      <details class="collapse-panel page-spacer"${H.isFilterPanelOpen("teamPunches") ? " open" : ""} data-filter-panel="teamPunches">
+      <details class="collapse-panel page-spacer"${H.isFilterPanelOpen("teamPunches") ? " open" : ""} data-filter-panel="teamPunches" data-guide="team-filters">
         <summary>Filtres</summary>
         <form id="team-punches-filter" class="feature-form team-punches-filter collapse-panel-form">
           ${H.isAdmin() ? `

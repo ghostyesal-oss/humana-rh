@@ -2352,7 +2352,7 @@ function renderPendingDelayInbox(dailyRows) {
   ].join(" "));
   const page = paginateList("delay-inbox", filtered);
   return `
-    <article class="card table-card page-spacer">
+    <article class="card table-card page-spacer" data-guide="team-delays">
       <div class="toolbar">
         <h3>Retards à valider</h3>
         <span class="hierarchy-result-count">${filtered.length} retard${filtered.length > 1 ? "s" : ""}</span>
@@ -2766,7 +2766,7 @@ function renderTeamPunchRoster(profiles, range) {
   ].join(" "));
   const page = paginateList("team-roster", filtered);
   return `
-    <article class="card table-card page-spacer">
+    <article class="card table-card page-spacer" data-guide="team-roster">
       <div class="toolbar"><h3>Collaborateurs</h3></div>
       ${tableSearchBar("team-roster")}
       <div class="table-wrap">
@@ -3237,7 +3237,7 @@ function renderLeaveCalendar() {
   }).join("");
 
   return `
-    <article class="card leave-calendar-card page-spacer">
+    <article class="card leave-calendar-card page-spacer" data-guide="leave-calendar">
       <div class="card-heading leave-cal-heading">
         <h3>${teamScope ? `Calendrier des congés — ${teamLabel}` : "Calendrier des congés"}</h3>
         <div class="leave-cal-nav">
@@ -3274,6 +3274,7 @@ async function reloadLeavePageContent() {
   if (!content) return;
   content.innerHTML = pageContent();
   bindPageEvents();
+  if (guideActive) syncFirstLoginGuide();
 }
 
 async function shiftLeaveCalendarMonth(delta) {
@@ -3628,7 +3629,7 @@ function renderHomeBirthdayCard() {
     ? `<p class="birthday-empty">Pas d'anniversaire prévu</p>`
     : `${birthdayLine("Aujourd'hui", groups.today)}${birthdayLine("Demain", groups.tomorrow)}`;
   return `
-    <article class="card page-spacer home-birthday">
+    <article class="card page-spacer home-birthday" data-guide="events-birthdays">
       <img class="birthday-logo" src="assets/birthday-cake.png" alt="">
       <div class="birthday-copy">
         <h3>Souhaitons-leur un joyeux anniversaire !</h3>
@@ -4302,7 +4303,7 @@ function renderUserAccountSection() {
         <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
         <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
       </article>
-      <article class="card table-card admin-user-list">
+      <article class="card table-card admin-user-list" data-guide="admin-users">
         <div class="toolbar">
           <h3>Utilisateurs <span id="admin-user-count" class="admin-user-count">${userPage.total} / ${appData.orgProfiles.length}</span></h3>
           <label class="admin-user-search">
@@ -5855,7 +5856,7 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
   const page = paginateList(view === "status" ? "team-status" : "team-punches", filtered);
   if (view === "status") {
     return `
-      <article class="card table-card page-spacer">
+      <article class="card table-card page-spacer" data-guide="team-detail">
         <div class="toolbar">
           <h3>Détail des statuts</h3>
           <div class="toolbar-actions">
@@ -5883,7 +5884,7 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
       </article>`;
   }
   return `
-    <article class="card table-card page-spacer">
+    <article class="card table-card page-spacer" data-guide="team-detail">
       <div class="toolbar">
         <h3>Détail des pointages</h3>
         <div class="toolbar-actions">
@@ -7500,7 +7501,7 @@ function renderGtaTeamInbox() {
   ].join(" "));
   const page = paginateList("gta-inbox", filtered);
   return `
-    <article class="card table-card page-spacer">
+    <article class="card table-card page-spacer" data-guide="eds-inbox">
       <div class="toolbar"><h3>Validations GTA</h3></div>
       ${tableSearchBar("gta-inbox")}
       <p class="hierarchy-meta">Corrections de pointage, heures supplémentaires et feuilles de temps.</p>
@@ -7819,6 +7820,7 @@ function refreshPageContent() {
   if (!content) return;
   content.innerHTML = pageContent();
   bindPageEvents();
+  if (guideActive) syncFirstLoginGuide();
 }
 
 function applyJournalFullscreenUi() {
@@ -8081,7 +8083,7 @@ function renderHrValidationInbox() {
   ].join(" "));
   const page = paginateList("hr-inbox", filtered);
   return `
-    <article class="card table-card page-spacer hr-validation-inbox">
+    <article class="card table-card page-spacer hr-validation-inbox" data-guide="hr-inbox">
       <div class="toolbar"><h3>Demandes RH à valider</h3></div>
       ${tableSearchBar("hr-inbox")}
       <p class="hierarchy-meta">Visa RH ou Directeur. Un seul visa suffit. La demande passe en « Prise en charge », puis « Validé » ou « Refusé ».</p>
@@ -8120,8 +8122,7 @@ function renderHrTeamFollowup() {
   ].join(" "));
   const page = paginateList("hr-team", filtered);
   return `
-    <article class="card table-card page-spacer">
-      <div class="toolbar"><h3>Demandes de l'équipe</h3></div>
+    <article class="card table-card page-spacer" data-guide="hr-team">
       ${tableSearchBar("hr-team")}
       <p class="hierarchy-meta">Suivi des avances et attestations de votre équipe. La validation et le refus sont réservés au RH.</p>
       <div class="table-wrap">
@@ -8270,8 +8271,7 @@ function renderGtaSettingsSection() {
   const timezone = getCompanyTimezoneId();
   const hours = getConfiguredShiftHours();
   return `
-    <article class="card form-card page-spacer">
-      ${cardHeading("Paramétrage des horaires")}
+    <article class="card form-card page-spacer" data-guide="admin-hours">
       <form id="admin-gta-settings-form" class="feature-form">
         <label>
           Fuseau horaire de l'entreprise
@@ -11387,8 +11387,7 @@ function renderPlanningGrid(model) {
   const weekday = (dayKey) => parseLocalDate(dayKey).toLocaleDateString("fr-FR", { weekday: "short" });
   const dayNum = (dayKey) => dayKey.slice(8);
   return `
-    <article class="card planning-card">
-+
+    <article class="card planning-card" data-guide="planning-grid">
       <div class="planning-legend">
         ${PLANNING_CODES.map((item) => `<span class="pl-legend pl-cell--${item.code}"><b>${item.code}</b> ${escapeHtml(item.label)}</span>`).join("")}
       </div>
@@ -12058,7 +12057,7 @@ function renderGlobalKpiCards(data) {
   const delayOccurrences = data.topDelays.reduce((sum, item) => sum + item.occurrences, 0);
 
   return `
-    <section class="global-kpi-grid">
+    <section class="global-kpi-grid" data-guide="global-kpi">
       <article class="global-kpi-card global-kpi-card--primary">
         <span class="global-kpi-label">Heures réalisées</span>
         <strong class="global-kpi-value">${workingHours.toFixed(1)} h</strong>
@@ -12273,7 +12272,7 @@ function renderGlobalAbsenceTable(data) {
   const list = filterTableRows("global-abs", data.absenceRows || [], (row) => [row.matricule, row.name, row.department, row.jobTitle].join(" "));
   if (!list.length && !tableSearchQuery("global-abs").trim()) {
     return `
-      <article class="card global-abs-card">
+      <article class="card global-abs-card" data-guide="global-abs">
         <div class="toolbar"><h3>Absences et retards</h3></div>
         <p class="empty-state">Aucun collaborateur sur le périmètre.</p>
       </article>`;
@@ -12546,11 +12545,11 @@ async function fetchOrgDirectoryRows() {
 }
 
 const PAGE_COLLECTIONS = {
-  home: ["punches", "events", "hrAlerts", "planningEntries", "birthdays"],
+  home: ["punches", "events", "hrAlerts", "planningEntries"],
   pointeuse: ["punches", "gta", "planningEntries"],
   leave: ["leave", "teamLeave"],
   attestations: ["attestations", "documents"],
-  events: ["events"],
+  events: ["events", "birthdays"],
   hierarchy: ["org"],
   presence: ["org", "directorBoard"],
   admin: ["orgFull", "invites"],
@@ -13017,6 +13016,8 @@ async function signOutUser({ expired = false } = {}) {
     }
   }
   stopLateReminderWatcher();
+  guideClose(false);
+  guideForgetVisit();
   try {
     const orphans = [];
     for (let i = 0; i < localStorage.length; i += 1) {
@@ -13449,6 +13450,394 @@ function openOwnProfile() {
   document.body.appendChild(overlay);
 }
 
+let guideActive = false;
+let guideIndex = 0;
+let guideNavPending = false;
+const GUIDE_STEPS = [
+  {
+    page: "home",
+    selector: ".sidebar nav [data-page='home']",
+    title: "Accueil",
+    body: "C'est votre page du jour : le message d'accueil et le pointage."
+  },
+  {
+    page: "home",
+    selector: ".sidebar nav [data-page='pointeuse']",
+    title: "Pointeuse",
+    body: "Le détail de vos heures est ici. Les autres onglets apparaissent quand un administrateur vous ouvre les droits."
+  },
+  {
+    page: "home",
+    selector: "[data-guide='welcome']",
+    title: "Bienvenue",
+    body: "Daylyx vous salue avec votre prénom et la date du jour."
+  },
+  {
+    page: "home",
+    selector: "[data-guide='day']",
+    title: "Ma journée",
+    body: "Vous voyez si vous êtes arrivé et le temps déjà fait. J'arrive ouvre la journée, puis la pause et Je pars deviennent disponibles."
+  },
+  {
+    page: "home",
+    selector: ".work-status-picker",
+    title: "Statut de travail",
+    body: "Production, Réunion, Formation, Coaching ou Break se choisissent ici pendant que vous êtes en service."
+  },
+  {
+    page: "home",
+    selector: "#open-own-profile",
+    title: "Votre profil",
+    body: "Votre nom ouvre votre fiche. Vous y retrouvez vos informations."
+  },
+  {
+    page: "pointeuse",
+    selector: "[data-guide='timeline']",
+    title: "Chronologie",
+    body: "La frise résume la journée : arrivée, pause et départ."
+  },
+  {
+    page: "pointeuse",
+    selector: "[data-guide='hours']",
+    title: "Vos heures",
+    body: "Aujourd'hui, la pause déjeuner et le total de la semaine."
+  },
+  {
+    page: "pointeuse",
+    selector: "[data-guide='punches']",
+    title: "Pointages du jour",
+    body: "Chaque pointage de la journée apparaît dans cette liste, avec son heure."
+  },
+  {
+    page: "pointeuse",
+    selector: "[data-guide='history']",
+    title: "Historique",
+    body: "Les jours précédents sont ici. Le bouton Extraire Excel télécharge ce tableau."
+  }
+];
+
+const GUIDE_CONNECTION_LIMIT = 6;
+
+function guideStorageKey() {
+  return `daylyx-guide:${session?.user?.id || "local"}`;
+}
+
+function guideVisitKey(userId) {
+  return `daylyx-guide-visit:${userId || session?.user?.id || "local"}`;
+}
+
+function guideSeenCount() {
+  try {
+    const raw = localStorage.getItem(guideStorageKey());
+    if (raw === "done") return 1;
+    const count = Number(raw);
+    return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  } catch (_) {
+    return GUIDE_CONNECTION_LIMIT;
+  }
+}
+
+function guideBeginVisit() {
+  try {
+    const visit = sessionStorage.getItem(guideVisitKey()) || "";
+    if (visit === "closed") return false;
+    if (visit === "open") return true;
+    const count = guideSeenCount();
+    if (count >= GUIDE_CONNECTION_LIMIT) return false;
+    sessionStorage.setItem(guideVisitKey(), "open");
+    localStorage.setItem(guideStorageKey(), String(count + 1));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function guideForgetVisit(userId) {
+  try { sessionStorage.removeItem(guideVisitKey(userId)); } catch (_) { /* navigation privée */ }
+}
+
+const GUIDE_HOME_STEPS = [
+  {
+    page: "home",
+    selector: "[data-guide='welcome']",
+    title: "Bienvenue",
+    body: "Daylyx vous salue avec votre prénom et la date du jour."
+  },
+  {
+    page: "home",
+    selector: "[data-guide='day']",
+    title: "Ma journée",
+    body: "Vous voyez si vous êtes arrivé et le temps déjà fait. J'arrive ouvre la journée, puis la pause et Je pars deviennent disponibles."
+  },
+  {
+    page: "home",
+    selector: ".work-status-picker",
+    title: "Statut de travail",
+    body: "Production, Réunion, Formation, Coaching ou Break se choisissent ici pendant que vous êtes en service."
+  },
+  {
+    page: "home",
+    selector: "#open-own-profile",
+    title: "Votre profil",
+    body: "Votre nom ouvre votre fiche. Vous y retrouvez vos informations."
+  }
+];
+
+const GUIDE_POINTEUSE_STEPS = [
+  {
+    page: "pointeuse",
+    selector: "[data-guide='timeline']",
+    title: "Chronologie",
+    body: "La frise résume la journée : arrivée, pause et départ."
+  },
+  {
+    page: "pointeuse",
+    selector: "[data-guide='hours']",
+    title: "Vos heures",
+    body: "Aujourd'hui, la pause déjeuner et le total de la semaine."
+  },
+  {
+    page: "pointeuse",
+    selector: "[data-guide='punches']",
+    title: "Pointages du jour",
+    body: "Chaque pointage de la journée apparaît dans cette liste, avec son heure."
+  },
+  {
+    page: "pointeuse",
+    selector: "[data-guide='history']",
+    title: "Historique",
+    body: "Les jours précédents sont ici. Le bouton Extraire Excel télécharge ce tableau."
+  }
+];
+
+const GUIDE_TAB_COPY = {
+  home: "C'est votre page du jour : le message d'accueil et le pointage.",
+  pointeuse: "Le détail de vos heures : chronologie, totaux et historique.",
+  global: "Le tableau de bord des pointages : indicateurs, tendances et retards.",
+  "team-punches": "Les pointages de l'équipe, les retards à valider et les rectifications.",
+  reports: "L'EDS du 21 au 20 : temps, absences, retards et export paie.",
+  leave: "Les congés : soldes, demandes et validations.",
+  attestations: "Les demandes RH : attestations et avance sur salaire.",
+  planning: "Le planning d'équipe, le journal et les écarts.",
+  events: "Les annonces, les réunions et les anniversaires du jour et du lendemain.",
+  hierarchy: "Le manager, l'équipe et l'organigramme.",
+  presence: "Les administrateurs indiquent qui est sur site et qui est en télétravail.",
+  journal: "L'historique des connexions.",
+  admin: "Les comptes, les rôles et les droits de lecture ou d'écriture.",
+  creator: "La visibilité des onglets pour chaque profil."
+};
+
+const GUIDE_INNER = {
+  global: [
+    { page: "global", selector: "[data-guide='global-period']", title: "Période", body: "Du et Au limitent le tableau. Le périmètre choisit toute l'organisation ou seulement votre équipe directe." },
+    { page: "global", selector: "[data-guide='global-kpi']", title: "Indicateurs", body: "Heures réalisées, collaborateurs actifs, absentéisme, retards, heures supplémentaires et rectifications." },
+    { page: "global", selector: "[data-guide='global-charts']", title: "Graphiques", body: "La charge du jour, la répartition sur site ou télétravail, les retards et les départements." },
+    { page: "global", selector: "[data-guide='global-abs']", title: "Absences et retards", body: "Le tableau détaille, par personne, les absences justifiées, injustifiées et les retards." }
+  ],
+  "team-punches": [
+    { page: "team-punches", selector: "[data-guide='team-filters']", title: "Filtres", body: "Périmètre, dates et collaborateur. Actualiser recharge la liste. Exporter CSV télécharge le résultat." },
+    { page: "team-punches", selector: "[data-guide='team-delays']", title: "Retards à valider", body: "Chaque ligne est un retard ou une rectification d'entrée. Validez-le, ou corrigez l'heure d'arrivée." },
+    { page: "team-punches", selector: "[data-guide='team-roster']", title: "Collaborateurs", body: "Matricule, manager, nom, prénom, BU, présence et nombre de demandes de rectification." },
+    { page: "team-punches", selector: "[data-guide='team-detail']", title: "Détail du jour", body: "Entrée, pause, sortie, heure rectifiée, personne qui a modifié et motif." }
+  ],
+  reports: [
+    { page: "reports", selector: "[data-guide='eds-inbox']", title: "Validations", body: "Les rectifications et demandes encore à traiter pour la paie." },
+    { page: "reports", selector: "[data-guide='eds-period']", title: "Période EDS", body: "Le cycle va du 21 au 20. La colonne Date, par exemple 12-2026, est le mois de paie." },
+    { page: "reports", selector: "[data-guide='eds-exports']", title: "Exports", body: "Éléments de paie pour le mois ouvert, puis l'EDS consolidé, les absences et les retards." },
+    { page: "reports", selector: "[data-guide='eds-preview']", title: "Aperçu", body: "Le tableau du cycle. La recherche filtre par nom ou matricule. Un mois clos ne se modifie plus." }
+  ],
+  leave: [
+    { page: "leave", selector: "[data-guide='leave-balances']", title: "Soldes", body: "Congés payés et RTT restants." },
+    { page: "leave", selector: "[data-guide='leave-calendar']", title: "Calendrier", body: "Les absences du mois. Les jours en surbrillance signalent plusieurs personnes absentes en même temps." },
+    { page: "leave", selector: "[data-guide='leave-pending']", title: "À valider", body: "Les demandes qui attendent votre visa. Valider ou Refuser s'applique à la ligne." },
+    { page: "leave", selector: "[data-guide='leave-form']", title: "Nouvelle demande", body: "Le type proposé est Retard ou Départ anticipé. Indiquez les dates, la durée et un commentaire." },
+    { page: "leave", selector: "[data-guide='leave-mine']", title: "Mes demandes", body: "L'historique de vos propres demandes et leur statut." }
+  ],
+  attestations: [
+    { page: "attestations", selector: "[data-guide='hr-inbox']", title: "À valider", body: "Les demandes RH de l'équipe en attente. Un visa RH ou Direction suffit." },
+    { page: "attestations", selector: "[data-guide='hr-advance']", title: "Avance sur salaire", body: "Type Normale ou Exceptionnelle, montant supérieur à 0 et motif. Versement le 15 ou le 16 du mois en cours." },
+    { page: "attestations", selector: "[data-guide='hr-other']", title: "Autres demandes", body: "Le type de demande et le motif. Envoyer transmet la demande au RH." },
+    { page: "attestations", selector: "[data-guide='hr-mine']", title: "Mes demandes", body: "Le suivi : prise en charge, validé ou refusé." }
+  ],
+  planning: [
+    { page: "planning", selector: "[data-guide='planning-tools']", title: "Outils", body: "Planning, Log ou Écarts. Le département et le mois changent la vue. Générer propose le télétravail du mois." },
+    { page: "planning", selector: "[data-guide='planning-grid']", title: "Grille", body: "Une ligne par personne. La recherche au-dessus filtre par nom ou matricule. Les couleurs indiquent le lieu du jour." }
+  ],
+  events: [
+    { page: "events", selector: "[data-guide='events-birthdays']", title: "Anniversaires", body: "Aujourd'hui et demain. Les initiales suffisent. Le nom complet apparaît au survol." },
+    { page: "events", selector: "[data-guide='events-form']", title: "Publier", body: "Titre, type, visibilité, dates, lieu et affiche. L'événement apparaît ensuite dans la liste." },
+    { page: "events", selector: "[data-guide='events-list']", title: "À venir", body: "Les prochains événements. Ouvrir une carte affiche le détail." }
+  ],
+  hierarchy: [
+    { page: "hierarchy", selector: "[data-guide='hierarchy-line']", title: "Ligne et équipe", body: "Votre manager au-dessus, puis les personnes qui vous sont rattachées." },
+    { page: "hierarchy", selector: "[data-guide='hierarchy-tree']", title: "Arborescence", body: "Recherche par nom ou matricule. Les vignettes sont repliées : développez-en une pour voir son équipe." }
+  ],
+  presence: [
+    { page: "presence", selector: "[data-guide='presence-kpis']", title: "Le jour choisi", body: "Combien d'administrateurs sont sur site, en télétravail, ou n'ont rien indiqué." },
+    { page: "presence", selector: "[data-guide='presence-board']", title: "Semaine", body: "Votre ligne se modifie au clic : Site, Télétravail, puis vide. Les autres lignes sont en lecture seule." }
+  ],
+  journal: [
+    { page: "journal", selector: "[data-guide='journal-filters']", title: "Filtres", body: "Dates et recherche par nom ou matricule. Actualiser recharge le journal. Exporter CSV télécharge les lignes." },
+    { page: "journal", selector: "[data-guide='journal-summary']", title: "Synthèse", body: "Nombre de sessions, connexions encore ouvertes et sessions déjà closes." },
+    { page: "journal", selector: "[data-guide='journal-table']", title: "Tableau", body: "Entrée, sortie, durée et statut. Le titre d'une colonne trie ou filtre. Plein écran agrandit le tableau." }
+  ],
+  admin: [
+    { page: "admin", selector: "[data-guide='admin-users']", title: "Comptes", body: "Recherche, rôle, manager. Gérer ouvre la fiche : rôle, équipe, et les cases Lecture et Écriture de chaque module." },
+    { page: "admin", selector: "[data-guide='admin-hours']", title: "Horaires", body: "Le fuseau de l'entreprise et l'heure d'entrée et de sortie de chaque département." }
+  ],
+  creator: [
+    { page: "creator", selector: "[data-guide='creator-matrix']", title: "Visibilité", body: "Une case par onglet et par profil : administrateur, manager, collaborateur. Décocher masque l'onglet. Les droits de sécurité restent appliqués." }
+  ]
+};
+
+function guideSteps() {
+  if (!demoMode) return GUIDE_STEPS;
+  const steps = [];
+  getNavigationItems().forEach(([pageId, label]) => {
+    steps.push({
+      page: pageId,
+      selector: `.sidebar nav [data-page='${pageId}']`,
+      title: label,
+      body: GUIDE_TAB_COPY[pageId] || pages[pageId]?.[1] || ""
+    });
+    if (pageId === "home") steps.push(...GUIDE_HOME_STEPS);
+    else if (pageId === "pointeuse") steps.push(...GUIDE_POINTEUSE_STEPS);
+    else if (GUIDE_INNER[pageId]) steps.push(...GUIDE_INNER[pageId]);
+  });
+  return steps;
+}
+
+function resetDemoGuide() {
+  guideActive = false;
+  guideIndex = 0;
+  guideNavPending = false;
+  document.getElementById("first-login-guide")?.remove();
+  document.body.classList.remove("guide-open");
+}
+
+function guideShouldShow() {
+  if (!session?.user && !demoMode) return false;
+  if (appData.loading || appData.error) return false;
+  if (!demoMode && !hasFirstLoginTabs()) return false;
+  return guideBeginVisit();
+}
+
+function guideClose(done) {
+  guideActive = false;
+  guideIndex = 0;
+  guideNavPending = false;
+  if (done) {
+    try { sessionStorage.setItem(guideVisitKey(), "closed"); } catch (_) { /* navigation privée */ }
+  }
+  document.getElementById("first-login-guide")?.remove();
+  document.body.classList.remove("guide-open");
+}
+
+function guidePlace(step, target) {
+  let node = target;
+  while (node) {
+    if (node.tagName === "DETAILS") node.open = true;
+    node = node.parentElement;
+  }
+  if (target.closest(".sidebar") && window.innerWidth < 980) {
+    document.querySelector(".sidebar")?.classList.add("open");
+  }
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const rect = target.getBoundingClientRect();
+  let layer = document.getElementById("first-login-guide");
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.id = "first-login-guide";
+    layer.className = "guide-layer";
+    document.body.appendChild(layer);
+  }
+  const steps = guideSteps();
+  const last = guideIndex >= steps.length - 1;
+  const below = rect.bottom + 16 + 190 < window.innerHeight;
+  const top = Math.min(window.innerHeight - 16, rect.bottom + 12);
+  const left = Math.max(12, Math.min(rect.left, window.innerWidth - 372));
+  const cardFrame = below
+    ? { top: `${top}px`, left: `${left}px`, bottom: "auto" }
+    : { top: "auto", bottom: `${Math.max(12, window.innerHeight - rect.top + 12)}px`, left: `${left}px` };
+  layer.innerHTML = `
+    <div class="guide-spot"></div>
+    <div class="guide-card" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+      <div class="guide-progress">Étape ${guideIndex + 1} / ${steps.length}</div>
+      <h3 id="guide-title">${escapeHtml(step.title)}</h3>
+      <p>${escapeHtml(step.body)}</p>
+      <div class="guide-actions">
+        <button type="button" class="outline-button" data-guide-skip>Passer</button>
+        <span>
+          ${guideIndex > 0 ? `<button type="button" class="outline-button" data-guide-prev>Précédent</button>` : ""}
+          <button type="button" class="primary" data-guide-next>${last ? "Terminer" : "Suivant"}</button>
+        </span>
+      </div>
+    </div>`;
+  const pin = (el, frame) => {
+    if (!el || typeof el.animate !== "function") return;
+    el.getAnimations().forEach((anim) => anim.cancel());
+    el.animate([frame], { duration: 1, fill: "forwards" });
+  };
+  pin(layer.querySelector(".guide-spot"), {
+    top: `${Math.max(8, rect.top - 6)}px`,
+    left: `${Math.max(8, rect.left - 6)}px`,
+    width: `${Math.max(24, rect.width + 12)}px`,
+    height: `${Math.max(24, rect.height + 12)}px`
+  });
+  pin(layer.querySelector(".guide-card"), cardFrame);
+  document.body.classList.add("guide-open");
+  layer.querySelector("[data-guide-skip]")?.addEventListener("click", () => guideClose(true));
+  layer.querySelector("[data-guide-prev]")?.addEventListener("click", () => {
+    guideIndex = Math.max(0, guideIndex - 1);
+    syncFirstLoginGuide();
+  });
+  layer.querySelector("[data-guide-next]")?.addEventListener("click", () => {
+    if (last) guideClose(true);
+    else {
+      guideIndex += 1;
+      syncFirstLoginGuide();
+    }
+  });
+  layer.querySelector("[data-guide-next]")?.focus();
+}
+
+function syncFirstLoginGuide() {
+  if (!guideShouldShow()) {
+    if (guideActive || document.getElementById("first-login-guide")) guideClose(false);
+    return;
+  }
+  if (!guideActive) {
+    guideActive = true;
+    guideIndex = 0;
+  }
+  const step = guideSteps()[guideIndex];
+  if (!step) {
+    guideClose(true);
+    return;
+  }
+  if (currentPage !== step.page) {
+    if (!guideNavPending) {
+      guideNavPending = true;
+      Promise.resolve(navigateToPage(step.page)).finally(() => { guideNavPending = false; });
+    }
+    return;
+  }
+  const target = document.querySelector(step.selector);
+  if (!target) {
+    guideIndex += 1;
+    syncFirstLoginGuide();
+    return;
+  }
+  guidePlace(step, target);
+}
+
+if (!window.__humanaGuideBound) {
+  window.__humanaGuideBound = true;
+  window.addEventListener("resize", () => {
+    if (guideActive) syncFirstLoginGuide();
+  });
+}
+
 function renderApp() {
   if (!ensureAccessiblePage()) return;
   clearJournalFsRoot();
@@ -13495,6 +13884,7 @@ function renderApp() {
   bindAppEvents();
   playViewAnimations();
   window.HumanaAnimations?.scan?.(document);
+  syncFirstLoginGuide();
 }
 
 function minutesFromHhmm(value) {
@@ -13845,8 +14235,7 @@ function edsFilterMarkup() {
   const range = getEdsRange();
   const count = getReportProfiles().length;
   return `
-    <article class="card form-card page-spacer">
-      ${cardHeading("Période du rapport")}
+    <article class="card form-card page-spacer" data-guide="eds-period">
       <p class="data-note">Retards, absences, jours travaillés et heures supplémentaires sont calculés depuis les pointages, congés et plannings de la période.</p>
       <form id="eds-filter" class="feature-form team-punches-filter">
         <div class="form-row">
@@ -15672,6 +16061,7 @@ async function initialize() {
         ensureAppContainer();
         showAuthBootScreen();
         hydrateDemoWorkspace();
+        resetDemoGuide();
         renderApp();
         hideAuthBootScreen();
         scheduleDemoExpiry();
@@ -16012,6 +16402,7 @@ function hydrateDemoWorkspace() {
 
 window.humanaStartDemo = function () {
   if (!isLocalDevHost()) return;
+  guideForgetVisit("u-camille");
   try { sessionStorage.setItem("humana_demo_mode", "1"); } catch (_) { /* ignore */ }
   markDemoStarted(true);
   if (!mpaMode) {
@@ -16022,6 +16413,7 @@ window.humanaStartDemo = function () {
   ensureAppContainer();
   showAuthBootScreen();
   hydrateDemoWorkspace();
+  resetDemoGuide();
   renderApp();
   hideAuthBootScreen();
   scheduleDemoExpiry();

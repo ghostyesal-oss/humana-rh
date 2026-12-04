@@ -15,11 +15,11 @@
 
     return `
       ${dbNote}
-      <article class="card">
+      <article class="card" data-guide="timeline">
         ${H.cardHeading("Chronologie du jour")}
         ${H.renderDayTimeline(todayPunches, H.appData.profile || {})}
       </article>
-      <section class="hours-grid page-spacer">
+      <section class="hours-grid page-spacer" data-guide="hours">
         ${H.hoursCard("Aujourd'hui", hours.today)}
         ${H.hoursCard("Pause dej", breakDuration, { liveBreak: true })}
         ${H.hoursCard("Cette semaine", hours.week)}
@@ -31,7 +31,7 @@
           ${H.renderClockActions()}
           <p class="clock-hint">${new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
         </article>
-        <article class="card">
+        <article class="card" data-guide="punches">
           ${H.cardHeading("Pointages du jour")}
           <div class="punch-list">
             ${todayPunches.length
@@ -47,7 +47,7 @@
           </div>
         </article>
       </section>
-      <article class="card page-spacer punch-history-card">
+      <article class="card page-spacer punch-history-card" data-guide="history">
         <div class="card-heading">
           <h3>Historique récent</h3>
           <button type="button" id="export-punch-history" class="export-excel-btn">Extraire Excel</button>

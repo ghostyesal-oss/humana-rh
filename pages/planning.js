@@ -10,7 +10,7 @@
     const model = H.filterPlanningModel(H.buildPlanningModel());
     const monthLabel = model.cursor.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
     return `
-      <div class="planning-toolbar">
+      <div class="planning-toolbar" data-guide="planning-tools">
         <div class="segmented" role="tablist">
           <button type="button" class="planning-tab${H.planningState.tab === "grid" ? " is-active" : ""}" data-planning-tab="grid">Planning</button>
           <button type="button" class="planning-tab${H.planningState.tab === "log" ? " is-active" : ""}" data-planning-tab="log">Log</button>

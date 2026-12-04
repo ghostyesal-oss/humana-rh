@@ -33,13 +33,12 @@
     return `
       ${carryFlag ? `<p class="data-note">Alerte de report : plus de 3 jours de CP restants au 31/12. Le solde non consommé est reportable une seule année.</p>` : ""}
       ${months < 6 && !H.hasOrgWideAccess() ? `<p class="data-note">Ancienneté : ${months} mois. La durée légale requise est de 6 mois, sauf dérogation RH.</p>` : ""}
-      <section class="balance-grid">
+      <section class="balance-grid" data-guide="leave-balances">
         ${balances.map((balance) => H.balanceCard(balance)).join("")}
       </section>
       ${H.renderLeaveCalendar()}
       ${pendingAll.length ? `
-      <article class="card table-card page-spacer">
-        <div class="toolbar"><h3>Demandes à valider</h3></div>
+      <article class="card table-card page-spacer" data-guide="leave-pending">
         ${H.tableSearchBar("leave-pending")}
         <p class="hierarchy-meta">Après le N+1 (et le N+2 s'il existe), le Directeur ou le RH valide — un seul visa suffit.</p>
         <div class="table-wrap">
@@ -63,8 +62,7 @@
         ${H.renderTablePager(pendingPage)}
       </article>` : ""}
       <div class="feature-grid page-spacer">
-        <article class="card form-card">
-          ${H.cardHeading("Nouvelle demande")}
+        <article class="card form-card" data-guide="leave-form">
           <form id="leave-form" class="feature-form">
             <label>
               Code d'absence
@@ -113,8 +111,7 @@
           </form>
           <p class="hierarchy-meta">Validation : ${H.escapeHtml(H.leaveChainLabel(chain) || "N+1 → Directeur / RH")}. Directeur et RH sont interchangeables. Les absences ne peuvent pas se chevaucher.</p>
         </article>
-        <article class="card table-card">
-          <div class="toolbar"><h3>Mes demandes</h3></div>
+        <article class="card table-card" data-guide="leave-mine">
           ${H.tableSearchBar("leave-mine", "Type, période, statut…")}
           <div class="table-wrap">
             <table>

@@ -139,12 +139,12 @@
             <button type="button" class="outline-button" data-presence-week="remote">Ma semaine en télétravail</button>
           </div>` : ""}
         </div>
-        <div class="presence-kpis">
+        <div class="presence-kpis" data-guide="presence-kpis">
           <article class="presence-kpi is-site"><span>Sur site</span><strong>${onsite.length}</strong><p>${H.escapeHtml(namesOf(onsite))}</p><small>${H.escapeHtml(dayTitle(focusDate))}</small></article>
           <article class="presence-kpi is-remote"><span>Télétravail</span><strong>${remote.length}</strong><p>${H.escapeHtml(namesOf(remote))}</p><small>${H.escapeHtml(dayTitle(focusDate))}</small></article>
           <article class="presence-kpi is-open"><span>Non indiqué</span><strong>${open.length}</strong><p>${H.escapeHtml(namesOf(open))}</p><small>${H.escapeHtml(dayTitle(focusDate))}</small></article>
         </div>
-        <div class="presence-board">
+        <div class="presence-board" data-guide="presence-board">
           ${H.tableSearchBar("presence", "Nom, matricule, équipe…")}
           <table>
             <thead><tr><th>Administrateur</th>${head}</tr></thead>

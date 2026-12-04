@@ -16,7 +16,7 @@
 
     return `
       <p class="data-note">Périmètre : ${data.profiles.length} collaborateur${data.profiles.length > 1 ? "s" : ""} · Période du ${H.formatDate(data.range.start)} au ${H.formatDate(data.range.end)}.</p>
-      <details class="collapse-panel page-spacer"${H.isFilterPanelOpen("global") ? " open" : ""} data-filter-panel="global">
+      <details class="collapse-panel page-spacer"${H.isFilterPanelOpen("global") ? " open" : ""} data-filter-panel="global" data-guide="global-period">
         <summary>Période</summary>
         <form id="global-filter" class="feature-form team-punches-filter collapse-panel-form">
           <div class="form-row">
@@ -43,7 +43,7 @@
         </form>
       </details>
       ${H.renderGlobalKpiCards(data)}
-      <div class="global-charts-grid">
+      <div class="global-charts-grid" data-guide="global-charts">
         ${H.renderGlobalDailyChart(data)}
         ${H.renderGlobalDonut(data)}
         ${H.renderGlobalTopDelays(data)}

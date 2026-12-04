@@ -23,7 +23,7 @@
     const visibleCount = H.countOrgNodes(displayTree);
 
     return `
-      <section class="hierarchy-grid">
+      <section class="hierarchy-grid" data-guide="hierarchy-line">
         <article class="card">
           ${H.cardHeading("Ma ligne hierarchique")}
           <div class="chain-list">
@@ -52,7 +52,7 @@
           </div>
         </article>
       </section>
-      <article class="card page-spacer hierarchy-org-card">
+      <article class="card page-spacer hierarchy-org-card" data-guide="hierarchy-tree">
         <div class="card-heading hierarchy-org-heading">
           <h3>Arborescence</h3>
           <span class="hierarchy-result-count" id="hierarchy-result-count">${searching ? `${visibleCount} resultat${visibleCount > 1 ? "s" : ""}` : `${profiles.length} collaborateurs`}</span>

@@ -11,8 +11,7 @@
     const visibility = H.getNavVisibility();
 
     return `
-      <article class="card form-card">
-        ${H.cardHeading("Visibilité des onglets")}
+      <article class="card form-card" data-guide="creator-matrix">
         <p class="creator-intro">Activez ou masquez chaque onglet pour les administrateurs (y compris le rôle RH), les managers et les collaborateurs. Les droits de sécurité propres à chaque onglet restent appliqués.</p>
         <form id="creator-nav-form" class="feature-form creator-nav-form">
           <div class="table-wrap">

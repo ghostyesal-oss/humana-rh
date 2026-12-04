@@ -23,7 +23,7 @@
 
     return `
       ${dbNote}
-      <details class="collapse-panel page-spacer"${H.isFilterPanelOpen("journal") ? " open" : ""} data-filter-panel="journal">
+      <details class="collapse-panel page-spacer"${H.isFilterPanelOpen("journal") ? " open" : ""} data-filter-panel="journal" data-guide="journal-filters">
         <summary>Filtres</summary>
         <form id="journal-filter" class="feature-form team-punches-filter collapse-panel-form">
           <div class="form-row">
@@ -57,7 +57,7 @@
           </div>
         </form>
       </details>
-      <section class="team-punches-summary page-spacer">
+      <section class="team-punches-summary page-spacer" data-guide="journal-summary">
         <article class="hours-card team-punch-summary-card">
           <span>Sessions</span>
           <strong>${sessions.length}</strong>
@@ -75,7 +75,7 @@
         </article>
       </section>
       <div class="journal-table-host">
-      <article class="card table-card page-spacer journal-card${H.journalFullscreen ? " is-journal-expanded" : ""}">
+      <article class="card table-card page-spacer journal-card${H.journalFullscreen ? " is-journal-expanded" : ""}" data-guide="journal-table">
         <div class="toolbar">
           <h3>Journal</h3>
           <div class="toolbar-actions">
