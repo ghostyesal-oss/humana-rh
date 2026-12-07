@@ -2304,18 +2304,10 @@ function countPendingDelays() {
   return collectDelayInboxItems(dailyRows, range).length;
 }
 
-function delayBreakdownText(stats) {
-  const parts = [];
-  if (stats?.startDelayMin) parts.push(`arrivée ${stats.startDelayMin} min`);
-  if (stats?.lunchDelayMin) parts.push(`pause déj. ${stats.lunchDelayMin} min`);
-  return parts.join(" · ");
-}
-
-function formatDelayCell(userId, dayKey, delayMin, canManage, stats = null) {
+function formatDelayCell(userId, dayKey, delayMin, canManage) {
   if (!delayMin) return "—";
   const review = delayReviewRecord(userId, dayKey);
-  const detail = delayBreakdownText(stats);
-  const minutes = `${delayMin} min${detail ? ` <small class="delay-breakdown">${escapeHtml(detail)}</small>` : ""}`;
+  const minutes = `${delayMin} min`;
   if (review) return `${minutes} ${badge(review.status)}`;
   if (canManage) return `${minutes} ${badge("A valider")}`;
   return minutes;
@@ -2466,7 +2458,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
                   <td>${escapeHtml(planned || "—")}</td>
                   <td>${row.startTime ? formatTime(row.startTime) : "—"}</td>
                   <td>${escapeHtml(motif || "—")}</td>
-                  <td><strong>${stats.delayMin} min</strong>${delayBreakdownText(stats) ? ` <small class="delay-breakdown">${escapeHtml(delayBreakdownText(stats))}</small>` : ""}</td>
+                  <td><strong>${stats.delayMin} min</strong></td>
                   <td>${request ? `Oui ${badge(request.status || "A valider")}` : "Non"}</td>
                   <td>${badge(request?.status || "A valider")}</td>
                   <td class="delay-review-actions">
@@ -2713,7 +2705,7 @@ function manualDelayMinutes({ userId, dayKey, kind, time, breakStart }) {
     if (start == null) return 0;
     return end - start - (Number(shift.lunchMin) || 60);
   }
-  return end - minutesFromHhmm(shift.lateAfter);
+  return end - minutesFromHhmm(shift.start);
 }
 
 function manualDelayProblem(input) {
@@ -2740,7 +2732,7 @@ function manualDelayProblem(input) {
       const limitText = `${String(Math.floor(limit / 60) % 24).padStart(2, "0")}:${String(limit % 60).padStart(2, "0")}`;
       return `La pause déjeuner autorisée est de ${lunch} min : avec un début à ${parseHhmm(breakStart)}, le retour doit être après ${limitText}.`;
     }
-    return `L'heure d'arrivée doit être après ${shift.lateAfter} pour compter un retard.`;
+    return `L'heure d'arrivée doit être après ${shift.start} pour compter un retard.`;
   }
   return "";
 }
@@ -6091,7 +6083,7 @@ function renderTeamPunchRows(dailyRows, options = {}) {
         <td>${row.breakDurationMs ? formatDuration(row.breakDurationMs) : "—"}</td>
         <td>${formatDuration(stats.plannedMs)}</td>
         <td><strong>${formatDuration(stats.realizedMs)}</strong></td>
-        <td>${formatDelayCell(row.userId, row.dayKey, stats.delayMin, canRectify, stats)}</td>
+        <td>${formatDelayCell(row.userId, row.dayKey, stats.delayMin, canRectify)}</td>
         <td>${stats.missingMs ? formatDuration(stats.missingMs) : "—"}</td>
         <td>${stats.payableOtMs ? formatDuration(stats.payableOtMs) : "—"}</td>
         <td>${formatDayPunchLog(row)}</td>
@@ -6319,7 +6311,7 @@ function renderDayTimeline(punches, profile, options = {}) {
   if (!sorted.length && variant === "history") return "";
 
   const shift = getActiveShift(profile);
-  const lateAfterMin  = minutesFromHhmm(shift.lateAfter);
+  const lateAfterMin  = minutesFromHhmm(shift.start);
 
   // Plage commune : 6h → 21h (prises de poste 7h / 8h / 9h, journée 10h dont 1h de pause)
   const dispStart = 6 * 60;
@@ -7028,7 +7020,7 @@ function notifyLateArrivalIfNeeded() {
   const shift = getActiveShift();
   const now = new Date();
   const nowMin = companyMinutesOfDay(now);
-  const lateAfterMin = minutesFromHhmm(shift.lateAfter);
+  const lateAfterMin = minutesFromHhmm(shift.start);
   const delayMin = nowMin - lateAfterMin;
   if (delayMin <= 0) return;
   const storeKey = gtaNotifStorageKey("late-arrival");
@@ -7036,7 +7028,7 @@ function notifyLateArrivalIfNeeded() {
   gtaNotifMarkShown(storeKey);
   fireWindowsNotification({
     title: "Retard enregistré",
-    body: `Arrivée ${formatNotifClock(now)} — heure max attendue ${String(shift.lateAfter).replace(":", "h")} (retard ${formatNotifMinutes(delayMin)}).`,
+    body: `Arrivée ${formatNotifClock(now)} — début de vacation ${String(shift.start).replace(":", "h")} (retard ${formatNotifMinutes(delayMin)}).`,
     tag: "humana-late-arrival",
     page: "pointeuse"
   });
@@ -15017,8 +15009,8 @@ function analyzeWorkedDay(row, profile) {
   const plannedMs = plannedHours * 3600000;
   const realizedMs = row.workedMs || 0;
   const startMin = row.startTime ? Math.floor(companyMinutesOfDay(row.startTime)) : null;
-  const lateAfter = minutesFromHhmm(shift.lateAfter);
-  const startDelayMin = plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - lateAfter);
+  const shiftStart = minutesFromHhmm(shift.start);
+  const startDelayMin = plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - shiftStart);
   const breakMin = Math.round((Number(row.breakDurationMs) || 0) / 60000);
   const lunchDelayMin = plannedMs <= 0 ? 0 : Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
   const delayMin = startDelayMin + lunchDelayMin;
