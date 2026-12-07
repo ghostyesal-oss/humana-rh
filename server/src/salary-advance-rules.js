@@ -66,7 +66,7 @@ export function latestNetSalary(edsPayroll, userId) {
 }
 
 export const ADVANCE_KINDS = Object.freeze({
-  normale: "Normale",
+  normale: "Standard",
   exceptionnelle: "Exceptionnelle"
 });
 

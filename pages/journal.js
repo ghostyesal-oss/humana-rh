@@ -74,6 +74,7 @@
           <small>sessions closes</small>
         </article>
       </section>
+      ${H.renderJournalAuditCard()}
       <div class="journal-table-host">
       <article class="card table-card page-spacer journal-card${H.journalFullscreen ? " is-journal-expanded" : ""}" data-guide="journal-table">
         <div class="toolbar">

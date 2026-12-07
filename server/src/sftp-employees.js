@@ -200,7 +200,7 @@ export function employeeFromCells(cells, keys, today) {
     subdivision_name: raw.subdivisionName || "",
     job_family: raw.jobFamily || "",
     job_profile: raw.jobProfile || "",
-    hired_at: parseHrDate(raw.hiredAt),
+    hired_at: parseHrDate(raw.startDate) || parseHrDate(raw.hiredAt),
     phone: String(raw.phone || "").trim(),
     birth_date: parseCivilDate(raw.birthDate),
     birth_country: raw.birthCountry || "",

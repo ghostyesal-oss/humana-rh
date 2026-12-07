@@ -107,7 +107,7 @@ export async function runMigrations() {
 const DIRECTORY_FIELDS = [
   "id", "email", "full_name", "job_title", "department", "division_name", "subdivision_name",
   "job_family", "job_profile", "role", "manager_id",
-  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar", "tabs_unlocked",
+  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar", "telework_days", "tabs_unlocked",
   "left_at", "employment_status", "left_reason"
 ];
 
@@ -124,6 +124,7 @@ export async function ensureEmployeeDirectory() {
       add column if not exists subdivision_name text,
       add column if not exists job_family text,
       add column if not exists job_profile text,
+      add column if not exists telework_days smallint,
       add column if not exists birth_date date,
       add column if not exists birth_country text,
       add column if not exists birth_region text,

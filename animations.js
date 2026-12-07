@@ -94,13 +94,8 @@
     { threshold: 0.08, rootMargin: "0px 0px -32px 0px" }
   );
   let revealIndex = 0;
-  function armReveal(root) {
-    (root || document).querySelectorAll(REVEAL_SELECTOR).forEach((el) => {
-      if (el.dataset.huReveal === "1") return;
-      el.dataset.huReveal = "1";
-      el.classList.add("hu-reveal", "hu-reveal-d" + (revealIndex++ % 12));
-      revealObs.observe(el);
-    });
+  function armReveal() {
+    /* Le flip 3D se rejouait à chaque recherche, parce que la page est redessinée. */
   }
 
   function onPointerDown(ev) {

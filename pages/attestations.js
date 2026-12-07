@@ -16,17 +16,17 @@
               Type d'avance
               <select name="advance_kind" required${blocked ? " disabled" : ""}>
                 <option value="">Choisir</option>
-                <option value="normale">Normale</option>
                 <option value="exceptionnelle">Exceptionnelle</option>
+                <option value="normale">Standard</option>
               </select>
             </label>
             <label>
               Montant
-              <input type="number" name="amount" min="1" step="0.01" required placeholder="Ex. 2000"${blocked ? " disabled" : ""}>
+              <input type="number" name="amount" min="1" step="0.01" required placeholder="..."${blocked ? " disabled" : ""}>
             </label>
             <label>
-              Motif
-              <textarea name="reason" rows="4" placeholder="Ex. urgence familiale, frais exceptionnels..." required${blocked ? " disabled" : ""}></textarea>
+              Commentaire
+              <textarea name="reason" rows="4" placeholder="..." required${blocked ? " disabled" : ""}></textarea>
             </label>
             <button type="submit" class="primary"${blocked ? " disabled" : ""}>Envoyer la demande</button>
           </form>

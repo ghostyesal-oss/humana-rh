@@ -34,6 +34,7 @@ const COLUMN_SQL = Object.freeze({
   left_reason: '"left_reason"',
   leave_grade: '"leave_grade"',
   holiday_calendar: '"holiday_calendar"',
+  telework_days: '"telework_days"',
   tabs_unlocked: '"tabs_unlocked"',
   module_access: '"module_access"',
   avatar_url: '"avatar_url"',
@@ -156,7 +157,7 @@ const COLUMN_SQL = Object.freeze({
 const DIRECTORY_COLUMNS = [
   "id", "email", "full_name", "job_title", "department", "division_name", "subdivision_name",
   "job_family", "job_profile", "role", "manager_id",
-  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar",
+  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar", "telework_days",
   "tabs_unlocked", "left_at", "employment_status", "left_reason"
 ];
 
@@ -817,6 +818,19 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     return;
   }
 
+  if (table === "profiles" && op === "update") {
+    const locked = ["email", "full_name", "job_title", "department", "hired_at", "leave_grade", "leave_balance_cp", "leave_balance_rtt", "leave_balance_recup"];
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      locked.forEach((key) => { delete row[key]; });
+      if (Object.prototype.hasOwnProperty.call(row, "telework_days")) {
+        const days = Number(row.telework_days);
+        if (days === 0 || days === 1 || days === 2 || days === 3) row.telework_days = days;
+        else delete row.telework_days;
+      }
+    }
+  }
+
   if (table === "profiles" && !canManageDirectory(user, actor)) {
     for (const row of rows) {
       if (row && Object.prototype.hasOwnProperty.call(row, "role")) {
@@ -1164,7 +1178,23 @@ function auditTargetUserId(table, row) {
   return row.user_id || null;
 }
 
-async function auditPersonalWrite(user, table, op, rows, payload) {
+const AUDITED_PROFILE_FIELDS = ["manager_id", "shift_code", "holiday_calendar", "telework_days", "module_access", "tabs_unlocked"];
+const AUDITED_PROFILE_LABELS = {
+  manager_id: "Manager",
+  shift_code: "Vacation",
+  holiday_calendar: "Jours fériés",
+  telework_days: "Télétravail",
+  module_access: "Droits des onglets",
+  tabs_unlocked: "Ouverture des onglets"
+};
+
+function auditValue(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "object") return "modifié";
+  return clipLabel(String(value)) || "—";
+}
+
+async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
   const list = (rows || []).filter((row) => row && typeof row === "object");
   if (!list.length) return;
   const keys = payload && typeof payload === "object" && !Array.isArray(payload) ? Object.keys(payload) : [];
@@ -1174,13 +1204,18 @@ async function auditPersonalWrite(user, table, op, rows, payload) {
   if (table === "time_punches" && op === "insert") return;
 
   if (table === "app_settings") {
-    const payroll = list.some((row) => row.key === "eds_payroll") || payload?.key === "eds_payroll";
-    if (!payroll) return;
+    const key = String(list[0]?.key || payload?.key || "");
+    const settingAction = {
+      nav_visibility: "settings.tabs",
+      studio_creators: "settings.studio",
+      ibi_operators: "settings.canva",
+      eds_payroll: "payroll.import"
+    }[key] || "settings.change";
     await logSensitiveAccess({
       actor: user,
-      action: "payroll.import",
+      action: settingAction,
       table: "app_settings",
-      meta: { key: "eds_payroll" }
+      meta: { key: key || "app_settings" }
     });
     return;
   }
@@ -1210,6 +1245,19 @@ async function auditPersonalWrite(user, table, op, rows, payload) {
     const leaveType = clipLabel(row.leave_type);
     if (status) meta.status = status;
     if (leaveType) meta.leaveType = leaveType;
+    if (table === "profiles" && op === "update") {
+      const prior = before.find((item) => item.id === row.id) || {};
+      const changes = AUDITED_PROFILE_FIELDS
+        .filter((key) => keys.includes(key))
+        .filter((key) => JSON.stringify(prior[key] === "" ? null : prior[key] ?? null)
+          !== JSON.stringify(row[key] === "" ? null : row[key] ?? null))
+        .map((key) => key === "module_access" || key === "manager_id"
+          ? AUDITED_PROFILE_LABELS[key]
+          : `${AUDITED_PROFILE_LABELS[key]} ${auditValue(prior[key])} → ${auditValue(row[key])}`);
+      if (!changes.length) continue;
+      meta.fields = changes;
+      meta.name = clipLabel(row.full_name);
+    }
     await logSensitiveAccess({
       actor: user,
       action,
@@ -1262,7 +1310,33 @@ export async function runQuery(user, body) {
 
 const QUERY_OPS = new Set(["select", "insert", "update", "delete", "upsert"]);
 
+async function selectAuditLog(user, body) {
+  if (!isAdmin(user)) return { data: null, error: { message: "Accès refusé." } };
+  const filters = Array.isArray(body?.filters) ? body.filters : [];
+  const params = [];
+  const parts = ["action not like '%.read'"];
+  for (const filter of filters) {
+    if (filter?.column !== "at") continue;
+    if (filter.op === "gte" || filter.op === "lte") {
+      params.push(filter.value);
+      parts.push(`at ${filter.op === "gte" ? ">=" : "<="} $${params.length}`);
+    }
+  }
+  const limit = Math.min(200, Math.max(1, Number(body?.limit) || 200));
+  params.push(limit);
+  const { rows } = await adminQuery(
+    `select id, at, actor_email, action, target_table, meta
+     from public.audit_log
+     where ${parts.join(" and ")}
+     order by at desc
+     limit $${params.length}`,
+    params
+  );
+  return { data: rows, error: null };
+}
+
 async function executeQuery(user, body) {
+  if (String(body?.table || "") === "audit_log") return selectAuditLog(user, body);
   const { table, fromSql } = resolveLogicalTable(String(body.table || ""));
   const op = QUERY_OPS.has(body.op) ? body.op : (body.op ? "" : "select");
   if (!op) return { data: null, error: { message: `Opération inconnue: ${body.op}` } };
@@ -1367,8 +1441,19 @@ async function executeQuery(user, body) {
     const sets = keys.map((key, index) => `${COLUMN_SQL[key]} = $${index + 1}`);
     const whereSql = sql.replace(/\$(\d+)/g, (_, n) => `$${Number(n) + keys.length}`);
     const text = `update public.${fromSql} set ${sets.join(", ")}${whereSql} returning *`;
+    let before = [];
+    if (table === "profiles") {
+      const tracked = AUDITED_PROFILE_FIELDS.filter((key) => keys.includes(key));
+      if (tracked.length) {
+        const prior = await dbQuery(
+          `select id, ${tracked.map((key) => COLUMN_SQL[key]).join(", ")} from public.${fromSql}${sql}`,
+          params
+        );
+        before = prior.rows;
+      }
+    }
     const result = await execWrite(text, [...setParams, ...params]);
-    await auditPersonalWrite(user, table, op, result.rows, payload);
+    await auditPersonalWrite(user, table, op, result.rows, payload, before);
     return { data: result.rows, error: null };
   }
 

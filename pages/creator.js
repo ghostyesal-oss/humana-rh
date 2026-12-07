@@ -62,6 +62,7 @@
           </div>
           <button type="submit" class="primary">Enregistrer les accès IBI</button>
         </form>
+        ${H.renderIbiAccessTable()}
       </article>
       ${H.renderCreatorAccountsSection()}`;
   }

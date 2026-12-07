@@ -7,6 +7,12 @@ export function ttQuotaForDept(dept) {
   return TT_QUOTA[key] || 2;
 }
 
+function personTtQuota(person) {
+  const days = Number(person?.teleworkDays);
+  if (days === 0 || days === 1 || days === 2 || days === 3) return days;
+  return ttQuotaForDept(person?.dept);
+}
+
 export function monthRotationOffset(year, monthIndex) {
   const y = Number(year);
   const m = Number(monthIndex);
@@ -137,7 +143,7 @@ function rebalanceWeeklyQuota(assign, people, dates, skip) {
   });
   datesByWeek(weekSource).forEach((weekDates) => {
     people.forEach((person) => {
-      const quota = ttQuotaForDept(person.dept);
+      const quota = personTtQuota(person);
       const available = weekDates.filter((date) => (
         !skip.has(`${person.id}|${date}`) && (assign[`${person.id}|${date}`] === "TT" || assign[`${person.id}|${date}`] === "PR")
       ));
@@ -188,7 +194,7 @@ export function assignTtRotation(people, workDates, options = {}) {
 
   Object.entries(buckets).forEach(([, members]) => {
     members.forEach((person, index) => {
-      const ttDays = new Set(ttWeekdaysForPerson(index, offset, ttQuotaForDept(person.dept)));
+      const ttDays = new Set(ttWeekdaysForPerson(index, offset, personTtQuota(person)));
       dates.forEach((date) => {
         const key = `${person.id}|${date}`;
         if (skip.has(key) || Object.prototype.hasOwnProperty.call(locked, key)) return;

@@ -206,6 +206,12 @@ async function importPlanningEntries(user, args) {
       replaced = deleted.rowCount || 0;
     }
     if (!entries.length) {
+      await logSensitiveAccess({
+        actor: user,
+        action: "planning.change",
+        table: "planning_entries",
+        meta: { imported: 0, replaced, from: replaceFrom, to: replaceTo }
+      });
       return { data: { imported: 0, replaced }, error: null };
     }
     await client.query(
@@ -228,6 +234,12 @@ async function importPlanningEntries(user, args) {
        )`,
       [JSON.stringify(entries), user.sub]
     );
+    await logSensitiveAccess({
+      actor: user,
+      action: "planning.change",
+      table: "planning_entries",
+      meta: { imported: entries.length, replaced, from: replaceFrom, to: replaceTo }
+    });
     return { data: { imported: entries.length, replaced }, error: null };
   });
 }

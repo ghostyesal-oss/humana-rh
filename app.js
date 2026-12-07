@@ -162,7 +162,7 @@ let workStatusColumnEnabled = false;
 let journalFullscreen = false;
 let journalFullscreenListenerBound = false;
 let leaveCalendarMonth = null;
-let planningState = { tab: "grid", dept: "cs", cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false };
+let planningState = { tab: "grid", dept: "cs", cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false, detailOpen: false };
 const AI_INBOX_PAGE_SIZE = 5;
 const OWN_PUNCH_DAYS = 62;
 const OWN_PUNCH_LIMIT = 1500;
@@ -353,6 +353,7 @@ let appData = {
   punches: [],
   teamPunches: [],
   journalPunches: [],
+  auditLog: [],
   journalMetaMissing: false,
   teamLeaveRequests: [],
   leaveRequests: [],
@@ -604,7 +605,7 @@ const pages = {
   home: ["Accueil", "Tout ce dont vous avez besoin, au même endroit."],
   pointeuse: ["Mon Quotidien Atlas", "Enregistrez vos arrivées et vos départs."],
   global: ["Global", "Tableau de bord synthétique des pointages : KPI, tendances, top retards."],
-  journal: ["Journal", "Consultez l'historique des connexions et les détails techniques."],
+  journal: ["Journal", "Connexions et modifications des profils, du planning, des rôles, des onglets et de Canva."],
   leave: ["Congés", "Demandes, soldes, validations et justificatifs."],
   attestations: ["Demande RH", "Attestations et avance sur salaire."],
   planning: ["Planning", "Grille d'équipe, journal et écarts par département."],
@@ -1252,7 +1253,7 @@ function isOtherHrType(type) {
 
 function hrKindLabel(request) {
   if (request?.kind === "advance") {
-    const kind = request.advanceKind === "exceptionnelle" ? "Exceptionnelle" : request.advanceKind === "normale" ? "Normale" : "";
+    const kind = request.advanceKind === "exceptionnelle" ? "Exceptionnelle" : request.advanceKind === "normale" ? "Standard" : "";
     return kind ? `Avance ${kind.toLowerCase()}` : "Avance sur salaire";
   }
   if (request?.kind === "other") return "Autre demande";
@@ -1481,6 +1482,7 @@ async function saveNavVisibility(settings) {
   if (!usesDatabase()) {
     saveStore("navVisibility", normalized);
     appData.navVisibility = normalized;
+    recordLocalAudit("settings.tabs", "Visibilité des onglets mise à jour");
     return;
   }
 
@@ -1546,6 +1548,7 @@ async function saveStudioCreators(emails) {
   if (!usesDatabase()) {
     saveStore("studioCreators", normalized);
     appData.studioCreators = normalized;
+    recordLocalAudit("settings.studio", "Comptes créateur mis à jour");
     return;
   }
 
@@ -1594,6 +1597,7 @@ async function saveIbiOperators(emails) {
     saveStore("ibiOperators", normalized);
     appData.ibiOperators = normalized;
     appData.ibiAllowed = false;
+    recordLocalAudit("settings.canva", "Accès Canva mis à jour");
     return;
   }
   const { error } = await supabaseClient
@@ -1697,6 +1701,38 @@ function normalizeIbiOperators(value) {
 
 function getIbiOperators() {
   return normalizeIbiOperators(appData.ibiOperators);
+}
+
+function renderIbiAccessTable() {
+  const rows = getIbiOperators().map((email) => {
+    const profile = (appData.orgProfiles || []).find((item) => String(item.email || "").trim().toLowerCase() === email);
+    return {
+      email,
+      name: profile?.full_name || "—",
+      matricule: profile ? (getProfileMatricule(profile.id) || "—") : "—",
+      job: profile?.job_title || "—"
+    };
+  });
+  return `
+    <div class="table-wrap page-spacer">
+      <table>
+        <thead>
+          <tr><th>Nom</th><th>Matricule</th><th>Email</th><th>Poste</th><th></th></tr>
+        </thead>
+        <tbody>
+          ${rows.length
+            ? rows.map((row) => `
+              <tr>
+                <td><strong>${escapeHtml(row.name)}</strong></td>
+                <td>${escapeHtml(row.matricule)}</td>
+                <td>${escapeHtml(row.email)}</td>
+                <td>${escapeHtml(row.job)}</td>
+                <td><button type="button" class="outline-button danger" data-ibi-remove="${escapeHtml(row.email)}">Retirer</button></td>
+              </tr>`).join("")
+            : `<tr><td colspan="5" class="empty-cell">Aucune personne n'a accès à Canva IBI.</td></tr>`}
+        </tbody>
+      </table>
+    </div>`;
 }
 
 function ibiPagePath() {
@@ -2004,7 +2040,7 @@ async function insertTimePunch(payload) {
 }
 
 const LEAVE_GTA_FIELDS = ["unit", "half_day", "hours", "motif", "attachment_name", "workflow_step"];
-const PROFILE_GTA_FIELDS = ["hired_at", "shift_code", "leave_grade", "holiday_calendar"];
+const PROFILE_GTA_FIELDS = ["hired_at", "shift_code", "leave_grade", "holiday_calendar", "telework_days"];
 const PROFILE_DIRECTORY_FIELDS = [
   "id",
   "email",
@@ -2020,6 +2056,7 @@ const PROFILE_DIRECTORY_FIELDS = [
   "shift_code",
   "leave_grade",
   "holiday_calendar",
+  "telework_days",
   "matricule",
   "hired_at",
   "tabs_unlocked",
@@ -2381,6 +2418,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
               <th>Heure d'arrivée effective</th>
               <th>Motif</th>
               <th>Retard</th>
+              <th>Demande de correction</th>
               <th>Statut</th>
               <th></th>
             </tr>
@@ -2401,6 +2439,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
                   <td>${row.startTime ? formatTime(row.startTime) : "—"}</td>
                   <td>${escapeHtml(motif || "—")}</td>
                   <td><strong>${stats.delayMin} min</strong></td>
+                  <td>${request ? `Oui ${badge(request.status || "A valider")}` : "Non"}</td>
                   <td>${badge(request?.status || "A valider")}</td>
                   <td class="delay-review-actions">
                     <button type="button" class="primary" data-delay-confirm data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}" data-delay-min="${stats.delayMin}">Valider</button>
@@ -2408,7 +2447,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
                   </td>
                 </tr>`;
               }).join("")
-              : `<tr><td colspan="9" class="empty-cell">${searchMissText("delay-inbox", "Aucun retard à valider sur cette période.")}</td></tr>`}
+              : `<tr><td colspan="10" class="empty-cell">${searchMissText("delay-inbox", "Aucun retard à valider sur cette période.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -2952,20 +2991,17 @@ function auditReportExport(action, range, count) {
   }).catch(() => {});
 }
 
-function exportTeamPunchesCsv() {
-  const range = teamPunchFilters.start && teamPunchFilters.end
-    ? teamPunchFilters
-    : getDefaultTeamPunchRange();
-  const dailyRows = summarizeTeamPunchesByDay(appData.teamPunches, range.start, range.end);
+function exportPunchDetailCsv(dailyRows, range, kind, filenamePrefix) {
   if (!dailyRows.length) {
-    alert("Aucun pointage à exporter pour cette période.");
+    alert(kind === "status" ? "Aucun statut à exporter pour cette période." : "Aucun pointage à exporter pour cette période.");
     return;
   }
-  auditReportExport("export.team", range, dailyRows.length);
+  const prefix = filenamePrefix || (kind === "status" ? "statuts-equipe" : "pointages-equipe");
+  auditReportExport(kind === "status" ? "export.team.status" : "export.team", range, dailyRows.length);
 
-  if (getTeamPunchDetailView() === "status") {
+  if (kind === "status") {
     downloadCsv(
-      `statuts-equipe_${range.start}_${range.end}.csv`,
+      `${prefix}_${range.start}_${range.end}.csv`,
       ["Matricule", "Nom", "E-mail", "Date", ...WORK_STATUSES.map((status) => status.label), "Pause déjeuner", "Durée totale"],
       dailyRows.map((row) => {
         const durations = computeDayStatusDurations(row.punches, row.dayKey);
@@ -2984,7 +3020,7 @@ function exportTeamPunchesCsv() {
   }
 
   downloadCsv(
-    `pointages-equipe_${range.start}_${range.end}.csv`,
+    `${prefix}_${range.start}_${range.end}.csv`,
     ["Matricule", "Nom", "E-mail", "Manager", "Date", "Lieu", "Début", "Fin", "Pause déjeuner", "Planifié", "Réalisé", "Retard (min)", "Manquant", "HS payables", "Journal du service", "Heure rectifiée", "Modifié par", "Motif"],
     dailyRows.map((row) => {
       const stats = analyzeWorkedDay(row, profileById(row.userId) || {});
@@ -3011,6 +3047,14 @@ function exportTeamPunchesCsv() {
       ];
     })
   );
+}
+
+function exportTeamPunchesCsv() {
+  const range = teamPunchFilters.start && teamPunchFilters.end
+    ? teamPunchFilters
+    : getDefaultTeamPunchRange();
+  const dailyRows = summarizeTeamPunchesByDay(appData.teamPunches, range.start, range.end);
+  exportPunchDetailCsv(dailyRows, range, getTeamPunchDetailView());
 }
 
 function canLoadPlanningPunches() {
@@ -4004,17 +4048,20 @@ function parseUserAccountForm(data) {
     profileId,
     inviteId: String(data.get("invite_id") || ""),
     payload: {
-      full_name: String(data.get("full_name") || "").trim(),
-      job_title: String(data.get("job_title") || "Collaborateur").trim(),
-      department: String(data.get("department") || "General").trim(),
+      ...(profileId ? {} : {
+        full_name: String(data.get("full_name") || "").trim(),
+        job_title: "Collaborateur",
+        department: "General",
+        leave_balance_cp: 25,
+        leave_balance_rtt: 0,
+        hired_at: null,
+        leave_grade: "employee"
+      }),
       role,
       manager_id: String(data.get("manager_id") || "") || null,
-      leave_balance_cp: Number(data.get("leave_balance_cp") || 25),
-      leave_balance_rtt: Number(data.get("leave_balance_rtt") || 0),
-      hired_at: String(data.get("hired_at") || "") || null,
       shift_code: String(data.get("shift_code") || "cs"),
-      leave_grade: String(data.get("leave_grade") || "employee"),
       holiday_calendar: normalizeHolidayCalendar(data.get("holiday_calendar"), data.get("shift_code")),
+      telework_days: normalizeTeleworkDays(data.get("telework_days")),
       module_access: moduleAccess,
       tabs_unlocked: moduleAccessOpensTabs(moduleAccess)
     }
@@ -4048,8 +4095,10 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
     if (profileId) {
       const profile = appData.orgProfiles.find((item) => item.id === profileId);
       const next = { ...payload };
+      const detail = auditProfileDetail(profile || {}, payload, profile?.full_name || email);
       if (profile) Object.assign(profile, next, { email: email || profile.email });
       if (appData.profile?.id === profileId) Object.assign(appData.profile, next);
+      if (detail) recordLocalAudit("account.update", detail);
       return;
     }
     if (inviteId) {
@@ -4256,24 +4305,39 @@ function renderUserAccountSection() {
         <form id="admin-user-form" class="feature-form admin-user-assign-form">
           <input type="hidden" name="profile_id" value="${editingProfile?.id || ""}">
           <input type="hidden" name="invite_id" value="${editingInvite?.id || ""}">
+          <p class="hierarchy-meta">L'adresse, le nom, le poste, l'équipe, le solde de congés, la date d'entrée et le grade viennent de Core RH. Ils ne se modifient pas ici.</p>
           <label>
             Adresse e-mail
             <input type="email" name="email" required value="${escapeHtml(editing?.email || "")}" ${editingProfile ? "readonly" : ""}>
           </label>
           <label>
             Nom complet
-            <input type="text" name="full_name" required value="${escapeHtml(editing?.full_name || "")}">
+            <input type="text" name="full_name" ${editingProfile ? "readonly" : "required"} value="${escapeHtml(editing?.full_name || "")}">
           </label>
           <div class="form-row">
             <label>
               Poste
-              <input type="text" name="job_title" value="${escapeHtml(editing?.job_title || "Collaborateur")}">
+              <input type="text" value="${escapeHtml(editing?.job_title || "—")}" readonly>
             </label>
             <label>
               Équipe
-              <input type="text" name="department" value="${escapeHtml(editing?.department || "General")}">
+              <input type="text" value="${escapeHtml(editing?.department || "—")}" readonly>
             </label>
           </div>
+          <div class="form-row">
+            <label>
+              Solde de congés payés (jours)
+              <input type="text" value="${escapeHtml(editing?.leave_balance_cp ?? "—")}" readonly>
+            </label>
+            <label>
+              Date d'entrée
+              <input type="text" value="${escapeHtml(editing?.hired_at ? formatDate(editing.hired_at) : "—")}" readonly>
+            </label>
+          </div>
+          <label>
+            Grade de congés
+            <input type="text" value="${escapeHtml(leaveGradeLabel(editing?.leave_grade))}" readonly>
+          </label>
           <div class="form-row">
             <label>
               Rôle
@@ -4286,29 +4350,9 @@ function renderUserAccountSection() {
           </div>
           <div class="form-row">
             <label>
-              Solde de congés payés (jours)
-              <input type="number" min="0" step="0.5" name="leave_balance_cp" value="${escapeHtml(editing?.leave_balance_cp ?? 25)}">
-            </label>
-          </div>
-          <div class="form-row">
-            <label>
-              Date d'entrée
-              <input type="date" name="hired_at" value="${escapeHtml(editing?.hired_at || "")}">
-            </label>
-            <label>
               Vacation
               <select name="shift_code">
                 ${shiftSelectOptions(editing?.shift_code || "cs")}
-              </select>
-            </label>
-          </div>
-          <div class="form-row">
-            <label>
-              Grade de congés
-              <select name="leave_grade">
-                <option value="employee"${(editing?.leave_grade || "employee") === "employee" ? " selected" : ""}>Collaborateur — 1,5 j/mois</option>
-                <option value="manager"${editing?.leave_grade === "manager" ? " selected" : ""}>Responsable — 2 j/mois</option>
-                <option value="codir"${editing?.leave_grade === "codir" ? " selected" : ""}>CODIR — 2,5 j/mois</option>
               </select>
             </label>
             <label>
@@ -4318,7 +4362,13 @@ function renderUserAccountSection() {
               </select>
             </label>
           </div>
-          <p class="hierarchy-meta">Par défaut : CS / CES → jours fériés français, R&amp;D → jours fériés marocains (modifiable ici).</p>
+          <label>
+            Règle de télétravail
+            <select name="telework_days">
+              ${teleworkDaysOptions(editing?.telework_days, editing)}
+            </select>
+          </label>
+          <p class="hierarchy-meta">Aucun, 1, 2 ou 3 jours par semaine. Sans règle enregistrée, R&amp;D reste à 3 jours et CS / CES à 2 jours. CS / CES chôment les jours fériés français, R&amp;D les jours fériés marocains.</p>
           ${renderModuleAccessEditor(editingProfile || editing)}
           ${editingProfile && coreDossierLines(editingProfile).length ? `
             <p class="hierarchy-meta">Dossier Core RH, repris du fichier employés. Une case vide du fichier ne l'efface pas.</p>
@@ -4383,6 +4433,40 @@ function renderUserAccountSection() {
       </div>
       ${renderTablePager(invitePage)}
     </article>` : ""}`;
+}
+
+function leaveGradeLabel(grade) {
+  if (grade === "manager") return "Responsable — 2 j/mois";
+  if (grade === "codir") return "CODIR — 2,5 j/mois";
+  return grade ? "Collaborateur — 1,5 j/mois" : "—";
+}
+
+function normalizeTeleworkDays(value) {
+  if (value == null || value === "") return null;
+  const days = Number(value);
+  return days === 0 || days === 1 || days === 2 || days === 3 ? days : null;
+}
+
+function teleworkDaysOptions(selected, profile, { emptyLabel } = {}) {
+  const stored = normalizeTeleworkDays(selected);
+  const current = stored == null && profile ? effectiveTeleworkDays(profile) : stored;
+  const empty = emptyLabel ? `<option value="">${escapeHtml(emptyLabel)}</option>` : "";
+  const options = [
+    [0, "Aucun"],
+    [1, "1 jour"],
+    [2, "2 jours"],
+    [3, "3 jours"]
+  ];
+  return `
+    ${empty}
+    ${options.map(([value, label]) => `<option value="${value}"${current === value ? " selected" : ""}>${label}</option>`).join("")}`;
+}
+
+function effectiveTeleworkDays(profile) {
+  const stored = normalizeTeleworkDays(profile?.telework_days);
+  if (stored != null) return stored;
+  const dept = planningDeptOf(profile || {});
+  return ttQuotaForDept(dept);
 }
 
 function holidayCalendarLabel(calendar) {
@@ -4468,7 +4552,7 @@ function adminAssignPreviewText(count = getFilteredAdminProfiles().length) {
 function renderAdminAssignPanel(count = getFilteredAdminProfiles().length) {
   return `
     <details class="admin-user-assign"${adminAssignOpen ? " open" : ""} id="admin-assign-panel">
-      <summary>Affecter un rôle, une équipe, un grade…</summary>
+      <summary>Affecter un rôle, un manager, une vacation…</summary>
       <form id="admin-assign-form" class="feature-form admin-user-assign-form">
         <p class="hierarchy-meta" id="admin-assign-preview">${escapeHtml(adminAssignPreviewText(count))}</p>
         <p class="hierarchy-meta">Choisir un rôle applique les droits Lecture / Écriture de ce rôle. Le détail se règle avec Gérer. Les RH, un administrateur ou un créateur peut le faire.</p>
@@ -4493,31 +4577,15 @@ function renderAdminAssignPanel(count = getFilteredAdminProfiles().length) {
         </div>
         <div class="form-row">
           <label>
-            Équipe
-            <select name="department">
-              <option value="">Inchangée</option>
-              ${adminDepartmentList().map((dept) => `<option value="${escapeHtml(dept)}">${escapeHtml(dept)}</option>`).join("")}
-            </select>
-          </label>
-          <label>
-            Nouvelle équipe
-            <input type="text" name="department_custom" placeholder="Laisser vide pour ne pas créer">
-          </label>
-        </div>
-        <div class="form-row">
-          <label>
-            Grade de congés
-            <select name="leave_grade">
-              <option value="">Inchangé</option>
-              <option value="employee">Collaborateur — 1,5 j/mois</option>
-              <option value="manager">Responsable — 2 j/mois</option>
-              <option value="codir">CODIR — 2,5 j/mois</option>
-            </select>
-          </label>
-          <label>
             Jours fériés
             <select name="holiday_calendar">
               ${holidayCalendarOptions("", { emptyLabel: "Inchangés" })}
+            </select>
+          </label>
+          <label>
+            Règle de télétravail
+            <select name="telework_days">
+              ${teleworkDaysOptions(null, null, { emptyLabel: "Inchangée" })}
             </select>
           </label>
         </div>
@@ -4544,11 +4612,8 @@ function parseAdminAssignPatch(data) {
   const managerId = String(data.get("manager_id") || "");
   if (managerId === "__none__") patch.manager_id = null;
   else if (managerId) patch.manager_id = managerId;
-  const customDept = String(data.get("department_custom") || "").trim();
-  const department = customDept || String(data.get("department") || "").trim();
-  if (department) patch.department = department;
-  const leaveGrade = String(data.get("leave_grade") || "");
-  if (["employee", "manager", "codir"].includes(leaveGrade)) patch.leave_grade = leaveGrade;
+  const telework = normalizeTeleworkDays(data.get("telework_days"));
+  if (telework != null && String(data.get("telework_days") || "") !== "") patch.telework_days = telework;
   const holiday = String(data.get("holiday_calendar") || "");
   if (holiday === "ma" || holiday === "fr") patch.holiday_calendar = holiday;
   const shift = String(data.get("shift_code") || "").toLowerCase();
@@ -4626,6 +4691,7 @@ async function persistAdminAssign(profiles, patch) {
     }
     updated += 1;
   }
+  if (!usesDatabase() && updated) recordLocalAudit("account.update", "Affectation groupée sur les profils");
   return { updated, skipped };
 }
 
@@ -5831,15 +5897,17 @@ function renderTeamPunchDetailViewToggle() {
     </div>`;
 }
 
-function renderTeamPunchRows(dailyRows) {
+function renderTeamPunchRows(dailyRows, options = {}) {
+  const searchKey = options.searchKey || "team-detail";
+  const canRectifyOf = typeof options.canRectify === "function" ? options.canRectify : canRectifyCollaboratorPunches;
   if (!dailyRows.length) {
-    return `<tr><td colspan="16" class="empty-cell">${searchMissText("team-detail", "Aucun pointage pour cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
+    return `<tr><td colspan="16" class="empty-cell">${searchMissText(searchKey, "Aucun pointage pour cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
   }
   return dailyRows.map((row) => {
     const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
     const stats = analyzeWorkedDay(row, profile);
     const correction = formatDayCorrectionSummary(row.userId, row.dayKey);
-    const canRectify = canRectifyCollaboratorPunches(row.userId);
+    const canRectify = canRectifyOf(row.userId);
     return `
       <tr>
         <td><strong>${escapeHtml(row.name)}</strong></td>
@@ -5864,10 +5932,11 @@ function renderTeamPunchRows(dailyRows) {
   }).join("");
 }
 
-function renderTeamStatusRows(dailyRows) {
+function renderTeamStatusRows(dailyRows, options = {}) {
+  const searchKey = options.searchKey || "team-detail";
   const statusCols = WORK_STATUSES.length + 4;
   if (!dailyRows.length) {
-    return `<tr><td colspan="${statusCols}" class="empty-cell">${searchMissText("team-detail", "Aucun statut pour cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
+    return `<tr><td colspan="${statusCols}" class="empty-cell">${searchMissText(searchKey, "Aucun statut pour cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
   }
   return dailyRows.map((row) => {
     const durations = computeDayStatusDurations(row.punches, row.dayKey);
@@ -5885,14 +5954,20 @@ function renderTeamStatusRows(dailyRows) {
 function renderTeamPunchDetailCard(dailyRows, options = {}) {
   const view = getTeamPunchDetailView();
   const showLocationHint = Boolean(options.showLocationHint);
-  const filtered = filterTableRows("team-detail", dailyRows, (row) => {
+  const searchKey = options.searchKey || "team-detail";
+  const punchPageKey = options.pageKey || "team-punches";
+  const statusPageKey = options.statusPageKey || (options.pageKey ? `${options.pageKey}-status` : "team-status");
+  const rowOptions = { searchKey, canRectify: options.canRectify };
+  const filtered = filterTableRows(searchKey, dailyRows, (row) => {
     const profile = profileById(row.userId);
     return [row.name, profileSearchText(profile), row.dayKey].join(" ");
   });
-  const page = paginateList(view === "status" ? "team-status" : "team-punches", filtered);
+  const page = paginateList(view === "status" ? statusPageKey : punchPageKey, filtered);
+  const shell = options.embedded ? "div" : "article";
+  const shellClass = options.embedded ? "team-detail-embedded" : "card table-card page-spacer";
   if (view === "status") {
     return `
-      <article class="card table-card page-spacer" data-guide="team-detail">
+      <${shell} class="${shellClass}" data-guide="team-detail">
         <div class="toolbar">
           <h3>Détail des statuts</h3>
           <div class="toolbar-actions">
@@ -5900,7 +5975,7 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
             <span class="hierarchy-result-count">${filtered.length} jour${filtered.length > 1 ? "s" : ""}</span>
           </div>
         </div>
-        ${tableSearchBar("team-detail", "Nom, matricule, date…", "team-punches,team-status")}
+        ${tableSearchBar(searchKey, "Nom, matricule, date…", `${punchPageKey},${statusPageKey}`)}
         <p class="hierarchy-meta">Temps passé en production, réunion, formation, coaching, break et pause déjeuner, d'après les pointages et les changements d'activité.</p>
         <div class="table-wrap">
           <table>
@@ -5913,22 +5988,22 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
                 <th>Durée totale</th>
               </tr>
             </thead>
-            <tbody>${renderTeamStatusRows(page.items)}</tbody>
+            <tbody>${renderTeamStatusRows(page.items, rowOptions)}</tbody>
           </table>
         </div>
         ${renderTablePager(page)}
-      </article>`;
+      </${shell}>`;
   }
   return `
-    <article class="card table-card page-spacer" data-guide="team-detail">
+    <${shell} class="${shellClass}" data-guide="team-detail">
       <div class="toolbar">
         <h3>Détail des pointages</h3>
         <div class="toolbar-actions">
           ${renderTeamPunchDetailViewToggle()}
-          <span class="hierarchy-result-count">${dailyRows.length} jour${dailyRows.length > 1 ? "s" : ""}</span>
+          <span class="hierarchy-result-count">${filtered.length} jour${filtered.length > 1 ? "s" : ""}</span>
         </div>
       </div>
-      ${tableSearchBar("team-detail", "Nom, matricule, date…", "team-punches,team-status")}
+      ${tableSearchBar(searchKey, "Nom, matricule, date…", `${punchPageKey},${statusPageKey}`)}
       ${showLocationHint ? `<p class="data-note">Le lieu n'est renseigné que sur les pointages d'entrée. S'il reste vide après un nouveau pointage, redémarrez l'API pour appliquer les migrations.</p>` : ""}
       <div class="table-wrap">
         <table>
@@ -5952,11 +6027,11 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
               <th></th>
             </tr>
           </thead>
-          <tbody>${renderTeamPunchRows(page.items)}</tbody>
+          <tbody>${renderTeamPunchRows(page.items, rowOptions)}</tbody>
         </table>
       </div>
       ${renderTablePager(page)}
-    </article>`;
+    </${shell}>`;
 }
 
 function lastMeaningfulPunch(sorted) {
@@ -7381,6 +7456,46 @@ function punchClockOnDay(dayKey, kind) {
   return punch ? formatTime(punch.time) : "";
 }
 
+function ownDelayChoices() {
+  const userId = session?.user?.id;
+  const profile = appData.profile;
+  if (!userId || !profile) return [];
+  const end = companyDateKey();
+  const startDate = parseLocalDate(end);
+  if (Number.isNaN(startDate.getTime())) return [];
+  startDate.setDate(startDate.getDate() - OWN_PUNCH_DAYS);
+  const punches = getPunches().map((punch) => ({
+    user_id: userId,
+    punch_type: punch.type || punch.punch_type,
+    punched_at: punch.time || punch.punched_at
+  }));
+  return summarizeTeamPunchesByDay(punches, toDateKey(startDate), end)
+    .map((row) => {
+      const stats = analyzeWorkedDay({ ...row, userId }, profile);
+      if (!stats.delayMin || delayReviewRecord(userId, row.dayKey)) return null;
+      return {
+        dayKey: row.dayKey,
+        delayMin: stats.delayMin,
+        planned: stats.shift?.start || "",
+        actual: row.startTime ? formatTime(row.startTime) : "",
+        requested: Boolean(arrivalCorrectionForDay(userId, row.dayKey))
+      };
+    })
+    .filter(Boolean);
+}
+
+function ownDelayOptionsHtml() {
+  const choices = ownDelayChoices();
+  if (!choices.length) return `<option value="">Aucun retard à rectifier</option>`;
+  return [
+    `<option value="">Choisir un retard</option>`,
+    ...choices.map((item) => {
+      const label = `${formatDate(item.dayKey)} · ${item.delayMin} min · prévu ${item.planned || "—"} · arrivée ${item.actual || "—"}${item.requested ? " · demande déjà envoyée" : ""}`;
+      return `<option value="${escapeHtml(item.dayKey)}"${item.requested ? " disabled" : ""}>${escapeHtml(label)}</option>`;
+    })
+  ].join("");
+}
+
 function punchCorrectionContextText(dayKey, kind, requested) {
   const shift = getActiveShift(appData.profile, dayKey || toDateKey(new Date()));
   const asked = String(requested || "").trim();
@@ -7437,6 +7552,9 @@ function renderGtaClockTools() {
             <select name="punch_kind" required>
               ${PUNCH_KIND_OPTIONS.map((item) => `<option value="${item.value}">${item.label}</option>`).join("")}
             </select>
+          </label>
+          <label id="punch-delay-wrap">Retard à rectifier
+            <select name="delay_day" id="punch-delay-day">${ownDelayOptionsHtml()}</select>
           </label>
           <p id="punch-correction-context" class="hierarchy-meta"></p>
           <label>Heure demandée
@@ -7789,6 +7907,149 @@ function uniqueJournalValues(key) {
   return [...new Set(getUnfilteredJournalSessions().map((session) => String(session[key] || "—")))]
     .filter(Boolean)
     .sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
+}
+
+function auditProfileDetail(before, payload, name) {
+  const labels = {
+    role: "Rôle",
+    manager_id: "Manager",
+    shift_code: "Vacation",
+    holiday_calendar: "Jours fériés",
+    telework_days: "Télétravail",
+    module_access: "Droits des onglets"
+  };
+  const blank = (value) => (value === "" || value === undefined ? null : value);
+  const shown = (key, value) => {
+    if (value === null || value === undefined || value === "") return "—";
+    if (key === "role") return (roleLabels[value] || value);
+    return String(value);
+  };
+  const previous = (key) => {
+    if (key === "module_access" && !before?.module_access) return moduleTemplateForRole(before?.role);
+    if (key === "telework_days" && blank(before?.telework_days) === null) return effectiveTeleworkDays(before);
+    return blank(before?.[key]);
+  };
+  const changes = Object.keys(labels)
+    .filter((key) => Object.prototype.hasOwnProperty.call(payload || {}, key))
+    .filter((key) => JSON.stringify(previous(key)) !== JSON.stringify(blank(payload[key])))
+    .map((key) => (key === "module_access" || key === "manager_id"
+      ? labels[key]
+      : `${labels[key]} ${shown(key, previous(key))} → ${shown(key, payload[key])}`));
+  if (!changes.length) return "";
+  return `${name ? `${name} : ` : ""}${changes.join(", ")}`;
+}
+
+function recordLocalAudit(action, detail) {
+  if (usesDatabase()) return;
+  const rows = [{
+    id: `local-${Date.now()}`,
+    at: new Date().toISOString(),
+    actor_email: session?.user?.email || getUserName(),
+    action,
+    meta: { detail }
+  }, ...loadStore("auditLog", [])].slice(0, 200);
+  saveStore("auditLog", rows);
+  appData.auditLog = rows;
+}
+
+const AUDIT_PLACE = {
+  "role.change": "Rôle",
+  "account.update": "Profil",
+  "account.create": "Profil",
+  "account.delete": "Profil",
+  "account.import": "Import Core RH",
+  "planning.change": "Planning",
+  "settings.tabs": "Onglets",
+  "settings.studio": "Studio créateur",
+  "settings.canva": "Accès Canva",
+  "settings.change": "Réglage",
+  "payroll.import": "EDS",
+  "leave.decide": "Congé",
+  "absence.justify": "Absence",
+  "delay.review": "Retard",
+  "punch.correct": "Pointage"
+};
+
+function auditDetailText(row) {
+  const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
+  if (meta.detail) return String(meta.detail);
+  if (Array.isArray(meta.fields) && meta.fields.length) {
+    return `${meta.name ? `${meta.name} : ` : ""}${meta.fields.join(", ")}`;
+  }
+  if (row?.action === "role.change") {
+    return `${meta.from ? (roleLabels[meta.from] || meta.from) : "—"} → ${meta.to ? (roleLabels[meta.to] || meta.to) : "—"}`;
+  }
+  if (meta.from || meta.to) return `${meta.from || "—"} → ${meta.to || "—"}`;
+  if (row?.action === "planning.change") {
+    const span = meta.from && meta.to ? `, du ${meta.from} au ${meta.to}` : "";
+    return `${Number(meta.imported) || 0} ligne(s)${span}`;
+  }
+  if (meta.status) return String(meta.status);
+  return "Modification enregistrée";
+}
+
+function getJournalAuditRows() {
+  const range = journalFilters.start && journalFilters.end ? journalFilters : getDefaultTeamPunchRange();
+  const source = usesDatabase() ? (appData.auditLog || []) : loadStore("auditLog", []);
+  return source.filter((row) => {
+    const day = String(row.at || "").slice(0, 10);
+    if (range.start && day && day < range.start) return false;
+    if (range.end && day && day > range.end) return false;
+    return !String(row.action || "").endsWith(".read");
+  });
+}
+
+function renderJournalAuditCard() {
+  const rows = filterTableRows("journal-audit", getJournalAuditRows(), (row) => [
+    row.actor_email,
+    AUDIT_PLACE[row.action] || row.action,
+    auditDetailText(row)
+  ].join(" "));
+  const page = paginateList("journal-audit", rows);
+  return `
+    <article class="card table-card page-spacer" data-guide="journal-audit">
+      <div class="toolbar">
+        <h3>Modifications</h3>
+        <span class="hierarchy-result-count">${rows.length} ligne${rows.length > 1 ? "s" : ""}</span>
+      </div>
+      <p class="hierarchy-meta">Qui a modifié un profil, un rôle, le planning, les onglets, le Studio créateur ou l'accès Canva.</p>
+      ${tableSearchBar("journal-audit", "Nom, rôle, planning, Canva…", "journal-audit")}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Quand</th><th>Qui</th><th>Où</th><th>Détail</th></tr></thead>
+          <tbody>
+            ${page.items.length
+              ? page.items.map((row) => `
+                <tr>
+                  <td>${escapeHtml(formatDate(row.at))} ${escapeHtml(formatTime(row.at))}</td>
+                  <td><strong>${escapeHtml(row.actor_email || "—")}</strong></td>
+                  <td>${escapeHtml(AUDIT_PLACE[row.action] || "Modification")}</td>
+                  <td>${escapeHtml(auditDetailText(row))}</td>
+                </tr>`).join("")
+              : `<tr><td colspan="4" class="empty-cell">${searchMissText("journal-audit", "Aucune modification sur cette période.")}</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      ${renderTablePager(page)}
+    </article>`;
+}
+
+async function loadJournalAudit() {
+  if (!canViewJournal() || !usesDatabase()) return;
+  const range = journalFilters.start && journalFilters.end ? journalFilters : getDefaultTeamPunchRange();
+  try {
+    const { data, error } = await supabaseClient
+      .from("audit_log")
+      .select("id, at, actor_email, action, target_table, meta")
+      .gte("at", `${range.start}T00:00:00`)
+      .lte("at", `${range.end}T23:59:59`)
+      .order("at", { ascending: false })
+      .limit(200);
+    if (error) throw error;
+    appData.auditLog = data || [];
+  } catch (_) {
+    appData.auditLog = appData.auditLog || [];
+  }
 }
 
 async function loadJournalPunches(filters = journalFilters) {
@@ -10373,6 +10634,64 @@ function renderPlanningDelayInbox(model) {
   });
 }
 
+function planningDetailDateRange(monthRange) {
+  const month = monthRange || planningMonthRange();
+  const valid = (value, fallback) => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) ? String(value) : fallback);
+  let start = valid(planningState.detailStart, month.start);
+  let end = valid(planningState.detailEnd, month.end);
+  if (start < month.start) start = month.start;
+  if (start > month.end) start = month.end;
+  if (end > month.end) end = month.end;
+  if (end < month.start) end = month.start;
+  if (end < start) end = start;
+  return { start, end };
+}
+
+function planningPunchDailyRows(model) {
+  const range = model?.range || planningMonthRange();
+  const dates = planningDetailDateRange(range);
+  const profiles = model?.profiles || getPlanningProfiles();
+  const ids = new Set(profiles.map((profile) => profile.id));
+  return summarizeTeamPunchesByDay(getReportPunches(), dates.start, dates.end)
+    .filter((row) => ids.has(row.userId));
+}
+
+function renderPlanningPunchDetail(model) {
+  if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return "";
+  const range = model?.range || planningMonthRange();
+  const dates = planningDetailDateRange(range);
+  const dailyRows = planningPunchDailyRows(model);
+  const deptLabel = PLANNING_DEPTS.find((item) => item.id === (model?.dept || planningState.dept))?.label || "Tous";
+  const countLabel = `${dailyRows.length} jour${dailyRows.length > 1 ? "s" : ""}`;
+  return `
+    <details class="planning-fold" data-planning-fold="detail" data-guide="planning-detail"${planningState.detailOpen ? " open" : ""}>
+      <summary>Détail des pointages <span class="hierarchy-result-count">${countLabel}</span></summary>
+      <div class="planning-fold-body">
+        <p class="hierarchy-meta">Vacation ${escapeHtml(deptLabel)}, mois affiché. Le traffic manager et le resource manager retrouvent ici le détail des pointages et le détail des statuts.</p>
+        <form id="planning-detail-dates" class="feature-form team-punches-filter">
+          <div class="form-row">
+            <label>Du
+              <input type="date" name="start" min="${escapeHtml(range.start)}" max="${escapeHtml(range.end)}" value="${escapeHtml(dates.start)}" required>
+            </label>
+            <label>Au
+              <input type="date" name="end" min="${escapeHtml(range.start)}" max="${escapeHtml(range.end)}" value="${escapeHtml(dates.end)}" required>
+            </label>
+          </div>
+        </form>
+        <div class="team-punches-actions">
+          <button type="button" class="outline-button" id="planning-export-punches"${dailyRows.length ? "" : " disabled"}>Exporter les pointages</button>
+          <button type="button" class="outline-button" id="planning-export-status"${dailyRows.length ? "" : " disabled"}>Exporter les statuts</button>
+        </div>
+        ${renderTeamPunchDetailCard(dailyRows, {
+          embedded: true,
+          searchKey: "planning-detail",
+          pageKey: "planning-detail",
+          canRectify: canReviewDelay
+        })}
+      </div>
+    </details>`;
+}
+
 function planningLeaveCode(type) {
   const text = foldAbsenceText(type);
   if (text.includes("telework") || text.includes("teletravail")) return "TT";
@@ -11129,6 +11448,7 @@ async function savePlanningEntries(entries, { replaceFrom, replaceTo, userIds })
         created_at: new Date().toISOString()
       }))
     ];
+    recordLocalAudit("planning.change", `Planning du ${replaceFrom || "—"} au ${replaceTo || "—"}`);
     return { imported: entries.length };
   }
   if (!entries.length) {
@@ -11188,6 +11508,12 @@ const TT_QUOTA_BY_DEPT = { rnd: 3, cs: 2, ces: 2 };
 
 function ttQuotaForDept(dept) {
   return TT_QUOTA_BY_DEPT[String(dept || "").toLowerCase()] || 2;
+}
+
+function personTtQuota(person) {
+  const days = Number(person?.teleworkDays);
+  if (days === 0 || days === 1 || days === 2 || days === 3) return days;
+  return ttQuotaForDept(person?.dept);
 }
 
 function monthRotationOffset(year, monthIndex) {
@@ -11263,7 +11589,7 @@ function rebalanceWeeklyTtQuota(assign, people, dates, skip) {
   });
   groups.forEach((weekDates) => {
     people.forEach((person) => {
-      const quota = ttQuotaForDept(person.dept);
+      const quota = personTtQuota(person);
       const available = weekDates.filter((date) => {
         const kind = assign[`${person.id}|${date}`];
         return !skip.has(`${person.id}|${date}`) && (kind === "TT" || kind === "PR");
@@ -11314,7 +11640,7 @@ function assignTtRotation(people, workDates, options = {}) {
   ])];
   Object.values(buckets).forEach((members) => {
     members.forEach((person, index) => {
-      const ttDays = new Set(ttWeekdaysForPerson(index, offset, ttQuotaForDept(person.dept)));
+      const ttDays = new Set(ttWeekdaysForPerson(index, offset, personTtQuota(person)));
       workDates.forEach((date) => {
         const key = `${person.id}|${date}`;
         if (skip.has(key) || Object.prototype.hasOwnProperty.call(locked, key)) return;
@@ -11474,7 +11800,11 @@ async function applyTtRotationMonth() {
   const replaceFrom = range.start < todayKey ? todayKey : range.start;
   const dates = planningTtWorkDates(cursor).filter((day) => day >= replaceFrom);
   if (!dates.length) throw new Error("Aucun jour ouvré restant sur ce mois.");
-  const people = profiles.map((profile) => ({ id: profile.id, dept: planningDeptOf(profile) }));
+  const people = profiles.map((profile) => ({
+    id: profile.id,
+    dept: planningDeptOf(profile),
+    teleworkDays: profile.telework_days
+  }));
   const skip = planningTtSkipSet(profiles, dates);
   const locked = collectLockedTtAssign(profiles, dates);
   const assign = assignTtRotation(people, dates, {
@@ -11516,7 +11846,7 @@ async function applyTtRotationMonth() {
   const keptCount = entries.length - generated.length;
   const keptNote = keptCount ? ` · ${keptCount} jour${keptCount > 1 ? "s" : ""} d'absence conservé${keptCount > 1 ? "s" : ""}` : "";
   planningState.dept = "all";
-  planningState.importNotice = `Rotation TT ${range.start.slice(0, 7)} : ${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${ttCount} jour${ttCount > 1 ? "s" : ""} TT · ${prCount} sur site · R&D 3 j/sem. · CS/CES 2 j/sem. · semaines à cheval incluses · bureau non vide${keptNote}.`;
+  planningState.importNotice = `Rotation TT ${range.start.slice(0, 7)} : ${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${ttCount} jour${ttCount > 1 ? "s" : ""} TT · ${prCount} sur site · règle de chaque personne, sinon R&D 3 j et CS/CES 2 j · semaines à cheval incluses · bureau non vide${keptNote}.`;
 }
 
 async function applyMassPlanning(formOrData) {
@@ -13167,6 +13497,7 @@ async function loadCollection(key, { force = false } = {}) {
     case "journal":
       if (canViewJournal()) {
         await loadJournalPunches();
+        await loadJournalAudit();
         journalPunchesInitialLoadDone = true;
     } else {
         appData.journalPunches = [];
@@ -13365,6 +13696,7 @@ async function signOutUser({ expired = false } = {}) {
     punches: [],
     teamPunches: [],
     journalPunches: [],
+    auditLog: [],
     journalMetaMissing: false,
     teamLeaveRequests: [],
     leaveRequests: [],
@@ -13567,20 +13899,7 @@ async function signInWithMicrosoft() {
 }
 
 function playViewAnimations() {
-  const shell = document.querySelector(".app-shell");
-  const content = document.querySelector("#page-content");
-  const topbar = document.querySelector(".topbar-page");
-  const heading = document.querySelector(".page-heading");
-
-  [shell, content, topbar, heading].forEach((el) => {
-    if (!el) return;
-    el.classList.remove("is-animating");
-  });
-
-  requestAnimationFrame(() => {
-    shell?.classList.add("is-animating");
-    [content, topbar, heading].forEach((el) => el?.classList.add("is-animating"));
-  });
+  document.querySelectorAll(".is-animating").forEach((el) => el.classList.remove("is-animating"));
 }
 
 function ownProfileRecord() {
@@ -13945,7 +14264,7 @@ const GUIDE_INNER = {
   ],
   attestations: [
     { page: "attestations", selector: "[data-guide='hr-inbox']", title: "À valider", body: "Les demandes RH de l'équipe en attente. Un visa RH ou Direction suffit." },
-    { page: "attestations", selector: "[data-guide='hr-advance']", title: "Avance sur salaire", body: "Type Normale ou Exceptionnelle, montant supérieur à 0 et motif. Versement le 15 ou le 16 du mois en cours." },
+    { page: "attestations", selector: "[data-guide='hr-advance']", title: "Avance sur salaire", body: "Type Exceptionnelle ou Standard, montant supérieur à 0 et commentaire. Versement le 15 ou le 16 du mois en cours." },
     { page: "attestations", selector: "[data-guide='hr-other']", title: "Autres demandes", body: "Le type de demande et le motif. Envoyer transmet la demande au RH." },
     { page: "attestations", selector: "[data-guide='hr-mine']", title: "Mes demandes", body: "Le suivi : prise en charge, validé ou refusé." }
   ],
@@ -15038,9 +15357,15 @@ function bindPageEvents() {
     const target = document.querySelector("#punch-correction-context");
     if (!form || !target) return;
     const data = new FormData(form);
+    const kind = String(data.get("punch_kind") || "in");
+    const delayWrap = document.querySelector("#punch-delay-wrap");
+    const dateInput = form.querySelector("[name='date']");
+    const delayDay = String(data.get("delay_day") || "");
+    if (delayWrap) delayWrap.hidden = kind !== "in";
+    if (kind === "in" && delayDay && dateInput) dateInput.value = delayDay;
     target.textContent = punchCorrectionContextText(
-      String(data.get("date") || ""),
-      String(data.get("punch_kind") || "in"),
+      String(dateInput?.value || data.get("date") || ""),
+      kind,
       requestedTimeValue(data)
     );
   };
@@ -15058,11 +15383,22 @@ function bindPageEvents() {
       return;
     }
     const data = new FormData(event.currentTarget);
+    const punchKind = String(data.get("punch_kind") || "in");
+    const delayDay = String(data.get("delay_day") || "");
+    if (punchKind === "in" && ownDelayChoices().some((item) => !item.requested) && !delayDay) {
+      alert("Choisissez le retard à rectifier dans la liste.");
+      return;
+    }
+    const date = punchKind === "in" && delayDay ? delayDay : String(data.get("date") || "");
+    if (punchKind === "in" && arrivalCorrectionForDay(session?.user?.id, date)) {
+      alert("Une demande de correction existe déjà pour ce retard.");
+      return;
+    }
     withAction(async () => {
       const payload = {
-        date: data.get("date"),
+        date,
         time: requestedTimeValue(data),
-        punchKind: data.get("punch_kind") || "in",
+        punchKind,
         reason: data.get("reason"),
         status: isAutoValidationRole() ? "Approuve" : "A valider"
       };
@@ -15395,12 +15731,16 @@ function bindPageEvents() {
     planningState.dept = event.currentTarget.value || "cs";
     planningState.aiPage = 1;
     resetTablePage("planning-log");
+    resetTablePage("planning-detail");
+    resetTablePage("planning-detail-status");
     renderApp();
   });
   document.querySelector("#planning-prev")?.addEventListener("click", () => {
     const cursor = getPlanningCursor();
     planningState.cursor = new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1);
     planningState.aiPage = 1;
+    planningState.detailStart = "";
+    planningState.detailEnd = "";
     resetTablePage("planning-log");
     const range = planningMonthRange();
     teamPunchFilters = { ...teamPunchFilters, start: range.start, end: range.end };
@@ -15415,6 +15755,8 @@ function bindPageEvents() {
     const cursor = getPlanningCursor();
     planningState.cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
     planningState.aiPage = 1;
+    planningState.detailStart = "";
+    planningState.detailEnd = "";
     resetTablePage("planning-log");
     const range = planningMonthRange();
     teamPunchFilters = { ...teamPunchFilters, start: range.start, end: range.end };
@@ -15470,6 +15812,7 @@ function bindPageEvents() {
       if (key === "delays") planningState.delaysOpen = panel.open;
       else if (key === "justified") planningState.justifiedOpen = panel.open;
       else if (key === "unjustified") planningState.aiOpen = panel.open;
+      else if (key === "detail") planningState.detailOpen = panel.open;
     });
   });
   document.querySelector("#planning-assign-scope")?.addEventListener("change", () => {
@@ -15510,6 +15853,26 @@ function bindPageEvents() {
 
   document.querySelector("#team-punches-export")?.addEventListener("click", () => {
     exportTeamPunchesCsv();
+  });
+
+  document.querySelector("#planning-detail-dates")?.addEventListener("change", (event) => {
+    const data = new FormData(event.currentTarget);
+    planningState.detailStart = String(data.get("start") || "");
+    planningState.detailEnd = String(data.get("end") || "");
+    planningState.detailOpen = true;
+    resetTablePage("planning-detail");
+    resetTablePage("planning-detail-status");
+    renderApp();
+  });
+  document.querySelector("#planning-export-punches")?.addEventListener("click", () => {
+    const range = planningDetailDateRange();
+    const dept = planningState.dept || "all";
+    exportPunchDetailCsv(planningPunchDailyRows(), range, "punches", `pointages-planning_${dept}`);
+  });
+  document.querySelector("#planning-export-status")?.addEventListener("click", () => {
+    const range = planningDetailDateRange();
+    const dept = planningState.dept || "all";
+    exportPunchDetailCsv(planningPunchDailyRows(), range, "status", `statuts-planning_${dept}`);
   });
 
   document.querySelectorAll("[data-team-detail-view]").forEach((button) => {
@@ -15726,6 +16089,18 @@ function bindPageEvents() {
     });
   });
 
+  document.querySelectorAll("[data-ibi-remove]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const email = String(button.dataset.ibiRemove || "").trim().toLowerCase();
+      if (!email) return;
+      if (!confirm(`Retirer l'accès Canva IBI de ${email} ?`)) return;
+      withAction(async () => {
+        await saveIbiOperators(getIbiOperators().filter((item) => item !== email));
+        currentPage = "creator";
+      });
+    });
+  });
+
   document.querySelector("#creator-nav-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -15902,7 +16277,7 @@ function bindPageEvents() {
     }
     const advanceKind = String(data.get("advance_kind") || "").trim().toLowerCase();
     if (advanceKind !== "normale" && advanceKind !== "exceptionnelle") {
-      alert("Choisissez le type d'avance : normale ou exceptionnelle.");
+      alert("Choisissez le type d'avance : exceptionnelle ou standard.");
       return;
     }
 
@@ -16799,6 +17174,7 @@ window.humanaStartDemo = function () {
     ensureIbiStepUp,
     ibiStepUpHref,
     getIbiOperators,
+    renderIbiAccessTable,
     ibiPagePath,
     canViewPlanning,
     canViewReports,
@@ -16901,12 +17277,14 @@ window.humanaStartDemo = function () {
     renderHrTeamFollowup,
     renderHrValidationInbox,
     renderJournalColumnMenu,
+    renderJournalAuditCard,
     renderJournalStatus,
     renderLeaveCalendar,
     renderOrgNode,
     renderOrgVignette,
     renderPendingDelayInbox,
     renderPlanningDelayInbox,
+    renderPlanningPunchDetail,
     renderJustifiedAbsenceInbox,
     renderPlanningAssignPanel,
     renderPlanningGaps,
