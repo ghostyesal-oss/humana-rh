@@ -391,6 +391,7 @@ let appData = {
 const roleLabels = {
   employee: "Standard (Collaborateur)",
   talent_acquisition: "Talent acquisition",
+  charge_com: "Chargé de com",
   manager: "Manager",
   traffic: "Traffic manager",
   assistant_rh: "Assistant RH",
@@ -401,7 +402,7 @@ const roleLabels = {
   creator: "Créateur"
 };
 
-const ASSIGNABLE_ROLES = ["employee", "talent_acquisition", "manager", "traffic", "assistant_rh", "admin", "admin_auto"];
+const ASSIGNABLE_ROLES = ["employee", "talent_acquisition", "charge_com", "manager", "traffic", "assistant_rh", "admin", "admin_auto"];
 
 const SHOW_DEFERRED_ADMIN_CARDS = false;
 
@@ -484,6 +485,7 @@ function moduleTemplateForRole(role) {
   const writes = {
     employee: ["pointeuse", "leave", "attestations"],
     talent_acquisition: ["pointeuse", "leave", "attestations"],
+    charge_com: ["pointeuse", "leave", "attestations", "events"],
     support: ["pointeuse", "leave", "attestations"],
     manager: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
     traffic: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
@@ -559,12 +561,21 @@ function legacyModuleWrite(role, pageId) {
   if (pageId === "planning" || pageId === "team-punches") {
     return ["manager", "traffic", "rh", "assistant_rh"].includes(value);
   }
+  if (pageId === "events") return ["charge_com", "rh", "assistant_rh"].includes(value);
   if (pageId === "reports") return value === "rh" || value === "assistant_rh" || payrollEmails().includes(currentUserEmail());
   if (pageId === "admin") return value === "rh" || value === "assistant_rh";
   return false;
 }
 
+function canManageEvents(profile = appData.profile) {
+  const role = String(profile?.role || "").toLowerCase();
+  if (role === "creator") return true;
+  if ((!profile?.id || profile.id === appData.profile?.id) && isCreator()) return true;
+  return ["charge_com", "admin", "admin_auto", "rh", "assistant_rh"].includes(role);
+}
+
 function canWriteModule(pageId, profile = appData.profile) {
+  if (pageId === "events") return canManageEvents(profile);
   if (isCreator()) return true;
   const explicit = explicitModuleAccess(profile);
   if (explicit) return Boolean(explicit[pageId]?.write);
@@ -1422,6 +1433,7 @@ function renderUserRolePills() {
   else if (role === "rh" || (isHr() && !isAdmin() && !isCreator())) {
     pills.push(`<span class="admin-pill">RH</span>`);
   }
+  if (role === "charge_com") pills.push(`<span class="admin-pill">Chargé de com</span>`);
   if (role === "support") pills.push(`<span class="admin-pill">Support</span>`);
   if (role === "traffic") pills.push(`<span class="admin-pill">Traffic manager</span>`);
   if (role === "manager") pills.push(`<span class="admin-pill">Manager</span>`);

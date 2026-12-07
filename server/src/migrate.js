@@ -273,7 +273,7 @@ export async function ensureEmployeeDirectory() {
   await adminQuery(`
     alter table public.profiles
       add constraint profiles_role_check
-      check (role in ('employee', 'talent_acquisition', 'support', 'manager', 'traffic', 'rh', 'assistant_rh', 'admin', 'admin_auto', 'creator'))
+      check (role in ('employee', 'talent_acquisition', 'charge_com', 'support', 'manager', 'traffic', 'rh', 'assistant_rh', 'admin', 'admin_auto', 'creator'))
   `);
   const { rows } = await adminQuery(`
     select column_name

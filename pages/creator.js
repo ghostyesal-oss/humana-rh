@@ -14,7 +14,7 @@
 
     return `
       <article class="card form-card" data-guide="creator-matrix">
-        <p class="creator-intro">Activez ou masquez chaque onglet pour chaque rôle. Le rôle Talent acquisition suit la colonne Collaborateur. Un collaborateur qui a une équipe suit la colonne Manager. Le créateur voit toujours tout. Les droits de sécurité propres à chaque onglet restent appliqués.</p>
+        <p class="creator-intro">Activez ou masquez chaque onglet pour chaque rôle. Les rôles Talent acquisition et Chargé de com suivent la colonne Collaborateur. Un collaborateur qui a une équipe suit la colonne Manager. Le créateur voit toujours tout. Les droits de sécurité propres à chaque onglet restent appliqués.</p>
         ${canSave ? "" : `<p class="data-note">Lecture seule : seul un administrateur ou le créateur peut enregistrer ces réglages.</p>`}
         <form id="creator-nav-form" class="feature-form creator-nav-form">
           <div class="table-wrap">

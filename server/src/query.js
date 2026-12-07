@@ -741,6 +741,9 @@ async function loadActorAccess(user) {
 
 function actorCanWrite(actor, moduleId) {
   if (!actor || actor.bypass || actor.role === "creator") return true;
+  if (moduleId === "events") {
+    return ["charge_com", "admin", "admin_auto", "rh", "assistant_rh"].includes(actor.role);
+  }
   if (actor.module_access) return Boolean(actor.module_access[moduleId]?.write);
   if (actor.role === "admin" || actor.role === "admin_auto") return true;
   if (moduleId === "pointeuse" || moduleId === "leave" || moduleId === "attestations") return true;
@@ -863,7 +866,7 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   }
 
   if (table === "profiles" && canManageDirectory(user, actor) && !isAdmin(user)) {
-    const assignable = new Set(["employee", "talent_acquisition", "support", "manager", "traffic", "rh", "assistant_rh", "admin", "admin_auto"]);
+    const assignable = new Set(["employee", "talent_acquisition", "charge_com", "support", "manager", "traffic", "rh", "assistant_rh", "admin", "admin_auto"]);
     for (const row of rows) {
       if (row?.role === "creator" || (row?.role && !assignable.has(row.role))) {
         throw denied("Rôle refusé.");

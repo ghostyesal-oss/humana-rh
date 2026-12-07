@@ -210,7 +210,7 @@
           <div class="event-hero__overlay">
             <span class="event-type-pill event-type--general">📣 Aucun événement</span>
             <h2 class="event-hero__title">${admin ? "Rien de prévu pour l'instant" : "Aucune annonce à venir"}</h2>
-            <p class="event-hero__desc">${admin ? "Utilisez le formulaire pour publier votre première annonce à toute l'équipe." : "Les administrateurs partageront ici les prochains temps forts."}</p>
+            <p class="event-hero__desc">${admin ? "Utilisez le formulaire pour publier votre première annonce à toute l'équipe." : "Le Chargé de com, le RH ou un administrateur partagera ici les prochains temps forts."}</p>
           </div>
         </article>`;
 
