@@ -462,35 +462,16 @@ export async function finishMicrosoftLogin(req, res) {
       }
     }
     if (!profile) {
-      let row = null;
-      try {
-        const invite = await adminQuery(
-          "select * from public.pending_invites where lower(email) = $1 limit 1",
-          [email]
-        );
-        row = invite.rows[0];
-      } catch (_) {
-        row = null;
+      if (!isPrivilegedCreatorEmail(email)) {
+        return res.redirect(`/?error=${encodeURIComponent("Ce compte n'est pas enregistré dans Daylyx. Un compte Cegid ne suffit pas : la personne doit déjà figurer dans la base.")}`);
       }
-      const privileged = isPrivilegedCreatorEmail(email);
-      const role = row?.role || (privileged ? "creator" : "employee");
       const created = await adminQuery(
         `insert into public.profiles (id, email, full_name, role, job_title, department, tabs_unlocked)
-         values (gen_random_uuid(), $1, $2, $3, $4, $5, $6)
+         values (gen_random_uuid(), $1, $2, 'creator', 'Administrateur', 'General', true)
          returning *`,
-        [
-          email,
-          row?.full_name || fullName || email,
-          role,
-          row?.job_title || (privileged ? "Administrateur" : "Collaborateur"),
-          row?.department || "General",
-          privileged || ["admin", "admin_auto", "creator", "rh", "assistant_rh"].includes(role)
-        ]
+        [email, fullName || email]
       );
       profile = created.rows[0];
-      if (row?.id) {
-        await adminQuery("delete from public.pending_invites where id = $1", [row.id]);
-      }
     }
 
     profile = await adoptImportedIdentity(profile, fullName);

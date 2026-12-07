@@ -13106,39 +13106,70 @@ function formatAbsHours(value) {
   return (Math.round((Number(value) || 0) * 10) / 10).toFixed(1);
 }
 
+const GLOBAL_ABSENCE_HEADERS = [
+  "Matricule", "Nom & Prénom", "Dprmt", "Job Title",
+  "%ABS M-1", "% ABS",
+  "NB ABS JUST", "H ABS JUST", "NB ABS INJUST", "H ABS INJUSTE",
+  "NB ABS DEPART", "H ABS DEPART", "NB ABS RETARD", "H ABS RETARD",
+  "Nb Occ ABS YTD", "Nb Occ RETARD YTD"
+];
+
+function globalAbsenceCells(row) {
+  return [
+    row.matricule || "—",
+    row.name,
+    row.department || "—",
+    row.jobTitle || "—",
+    formatAbsPct(row.absM1Hours, row.plannedM1Hours),
+    formatAbsPct(row.absHours, row.plannedHours),
+    row.nbJust,
+    formatAbsHours(row.hJust),
+    row.nbUnjust,
+    formatAbsHours(row.hUnjust),
+    row.nbEarly,
+    formatAbsHours(row.hEarly),
+    row.nbDelay,
+    formatAbsHours(row.hDelay),
+    row.occAbsYtd,
+    row.occDelayYtd
+  ];
+}
+
+function exportGlobalAbsenceCsv() {
+  const data = buildGlobalDashboardData();
+  const list = filterTableRows("global-abs", data.absenceRows || [], (row) => [row.matricule, row.name, row.department, row.jobTitle].join(" "));
+  if (!list.length) {
+    alert("Aucun collaborateur à exporter.");
+    return;
+  }
+  auditReportExport("export.global.absences", data.range, list.length);
+  downloadCsv(
+    `absences-retards_${data.range.start}_${data.range.end}.csv`,
+    GLOBAL_ABSENCE_HEADERS,
+    list.map(globalAbsenceCells)
+  );
+}
+
 function renderGlobalAbsenceTable(data) {
   const list = filterTableRows("global-abs", data.absenceRows || [], (row) => [row.matricule, row.name, row.department, row.jobTitle].join(" "));
+  const exportButton = `<button type="button" id="export-global-absences" class="outline-button">Exporter CSV</button>`;
   if (!list.length && !tableSearchQuery("global-abs").trim()) {
     return `
       <article class="card global-abs-card" data-guide="global-abs">
-        <div class="toolbar"><h3>Absences et retards</h3></div>
+        <div class="toolbar"><h3>Absences et retards</h3>${exportButton}</div>
         <p class="empty-state">Aucun collaborateur sur le périmètre.</p>
       </article>`;
   }
   const page = paginateList("global-abs", list, 10);
   const body = page.items.length ? page.items.map((row) => `
     <tr>
-      <td>${escapeHtml(row.matricule || "—")}</td>
-      <td>${escapeHtml(row.name)}</td>
-      <td>${escapeHtml(row.department || "—")}</td>
-      <td>${escapeHtml(row.jobTitle || "—")}</td>
-      <td class="is-num">${formatAbsPct(row.absM1Hours, row.plannedM1Hours)}</td>
-      <td class="is-num">${formatAbsPct(row.absHours, row.plannedHours)}</td>
-      <td class="is-num">${row.nbJust}</td>
-      <td class="is-num">${formatAbsHours(row.hJust)}</td>
-      <td class="is-num">${row.nbUnjust}</td>
-      <td class="is-num">${formatAbsHours(row.hUnjust)}</td>
-      <td class="is-num">${row.nbEarly}</td>
-      <td class="is-num">${formatAbsHours(row.hEarly)}</td>
-      <td class="is-num">${row.nbDelay}</td>
-      <td class="is-num">${formatAbsHours(row.hDelay)}</td>
-      <td class="is-num">${row.occAbsYtd}</td>
-      <td class="is-num">${row.occDelayYtd}</td>
+      ${globalAbsenceCells(row).map((cell, index) => `<td${index >= 4 ? ` class="is-num"` : ""}>${escapeHtml(cell)}</td>`).join("")}
     </tr>`).join("") : `<tr><td colspan="16" class="empty-cell">${searchMissText("global-abs", "Aucun collaborateur sur le périmètre.")}</td></tr>`;
   return `
-    <article class="card global-abs-card">
+    <article class="card global-abs-card" data-guide="global-abs">
       <div class="toolbar">
         <h3>Absences et retards</h3>
+        ${exportButton}
       </div>
       ${tableSearchBar("global-abs")}
       <div class="table-wrap">
@@ -15899,6 +15930,10 @@ function bindPageEvents() {
         renderApp();
       });
   }
+
+  document.querySelector("#export-global-absences")?.addEventListener("click", () => {
+    exportGlobalAbsenceCsv();
+  });
 
   const globalFilter = document.querySelector("#global-filter");
   if (globalFilter) {
