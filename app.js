@@ -418,7 +418,8 @@ const NAV_VISIBILITY_PAGES = [
   { id: "hierarchy", label: "Hiérarchie" },
   { id: "presence", label: "Présence direction" },
   { id: "journal", label: "Journal" },
-  { id: "admin", label: "Administration" }
+  { id: "admin", label: "Administration" },
+  { id: "creator", label: "Studio créateur" }
 ];
 
 const NAV_VISIBILITY_AUDIENCES = [
@@ -454,7 +455,8 @@ function getDefaultNavVisibility() {
     hierarchy: { admin: true, manager: true, employee: true },
     presence: { admin: true, manager: false, employee: false },
     journal: { admin: true, manager: false, employee: false },
-    admin: { admin: true, manager: false, employee: false }
+    admin: { admin: true, manager: false, employee: false },
+    creator: { admin: false, manager: false, employee: false }
   };
 }
 
@@ -1838,7 +1840,7 @@ function canAccessPage(pageId) {
 
   if (hasFirstLoginTabs()) return pageId === "home" || pageId === "pointeuse";
   if (pageId === "privacy") return canViewPrivacy();
-  if (pageId === "creator") return isCreator();
+  if (pageId === "creator") return isCreator() || (Boolean(session?.user || demoMode) && isNavPageVisible("creator"));
   if (pageId === "admin") {
     const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
     if (explicit) return Boolean(explicit.admin?.read);
@@ -2302,10 +2304,18 @@ function countPendingDelays() {
   return collectDelayInboxItems(dailyRows, range).length;
 }
 
-function formatDelayCell(userId, dayKey, delayMin, canManage) {
+function delayBreakdownText(stats) {
+  const parts = [];
+  if (stats?.startDelayMin) parts.push(`arrivée ${stats.startDelayMin} min`);
+  if (stats?.lunchDelayMin) parts.push(`pause déj. ${stats.lunchDelayMin} min`);
+  return parts.join(" · ");
+}
+
+function formatDelayCell(userId, dayKey, delayMin, canManage, stats = null) {
   if (!delayMin) return "—";
   const review = delayReviewRecord(userId, dayKey);
-  const minutes = `${delayMin} min`;
+  const detail = delayBreakdownText(stats);
+  const minutes = `${delayMin} min${detail ? ` <small class="delay-breakdown">${escapeHtml(detail)}</small>` : ""}`;
   if (review) return `${minutes} ${badge(review.status)}`;
   if (canManage) return `${minutes} ${badge("A valider")}`;
   return minutes;
@@ -2456,7 +2466,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
                   <td>${escapeHtml(planned || "—")}</td>
                   <td>${row.startTime ? formatTime(row.startTime) : "—"}</td>
                   <td>${escapeHtml(motif || "—")}</td>
-                  <td><strong>${stats.delayMin} min</strong></td>
+                  <td><strong>${stats.delayMin} min</strong>${delayBreakdownText(stats) ? ` <small class="delay-breakdown">${escapeHtml(delayBreakdownText(stats))}</small>` : ""}</td>
                   <td>${request ? `Oui ${badge(request.status || "A valider")}` : "Non"}</td>
                   <td>${badge(request?.status || "A valider")}</td>
                   <td class="delay-review-actions">
@@ -2661,20 +2671,7 @@ async function rectifyCollaboratorPunchDay({ userId, dayKey, times, reason }) {
     });
   }
   await closeArrivalCorrection(userId, dayKey, "Approuve");
-  const refreshed = await loadPunchesForUserDay(userId, dayKey);
-  const punches = refreshed.map((row) => ({
-    type: row.punch_type || row.type,
-    time: row.punched_at || row.time,
-    workLocation: row.work_location || row.workLocation || null
-  }));
-  const summary = getDayShiftSummaryFromPunches(punches);
-  const profile = profileById(userId);
-  const stats = analyzeWorkedDay({
-    ...summary,
-    userId,
-    dayKey,
-    punches
-  }, profile);
+  const stats = await dayStatsFromPunches(userId, dayKey);
   try {
     await upsertDelayReview({
       userId,
@@ -2687,6 +2684,161 @@ async function rectifyCollaboratorPunchDay({ userId, dayKey, times, reason }) {
       throw error;
     }
   }
+}
+
+async function dayStatsFromPunches(userId, dayKey) {
+  const refreshed = await loadPunchesForUserDay(userId, dayKey);
+  const punches = refreshed.map((row) => ({
+    type: row.punch_type || row.type,
+    time: row.punched_at || row.time,
+    workLocation: row.work_location || row.workLocation || null
+  }));
+  const summary = getDayShiftSummaryFromPunches(punches);
+  return analyzeWorkedDay({ ...summary, userId, dayKey, punches }, profileById(userId));
+}
+
+function knownPunchTimesForDay(userId, dayKey) {
+  return currentPunchTimesForDay((appData.teamPunches || []).filter((row) => {
+    const normalized = normalizeTeamPunchRow(row);
+    return normalized.userId === userId && normalized.punchDate === dayKey;
+  }));
+}
+
+function manualDelayMinutes({ userId, dayKey, kind, time, breakStart }) {
+  const end = hhmmToMinutes(time);
+  if (end == null) return 0;
+  const shift = getActiveShift(profileById(userId), dayKey);
+  if (kind === "lunch") {
+    const start = hhmmToMinutes(breakStart);
+    if (start == null) return 0;
+    return end - start - (Number(shift.lunchMin) || 60);
+  }
+  return end - minutesFromHhmm(shift.lateAfter);
+}
+
+function manualDelayProblem(input) {
+  const { userId, dayKey, kind, time, breakStart, reason } = input;
+  if (!canReviewDelay(userId)) {
+    return "Seul le manager, le traffic manager, le resource manager ou le RH peut ajouter un retard.";
+  }
+  if (dayKey > toDateKey(new Date())) return "On ne peut pas ajouter un retard sur une date future.";
+  const imported = importedPlannedHours(userId, dayKey);
+  const planned = imported == null ? isWorkingDayKey(dayKey, profileById(userId)) : imported > 0;
+  if (!planned) return "Aucune heure n'est prévue ce jour-là : pas de retard possible.";
+  const shift = getActiveShift(profileById(userId), dayKey);
+  if (kind === "lunch") {
+    if (!parseHhmm(breakStart)) return "Choisissez l'heure de début de la pause.";
+    if (!parseHhmm(time)) return "Choisissez l'heure de retour de pause.";
+  } else if (!parseHhmm(time)) {
+    return "Choisissez l'heure d'arrivée.";
+  }
+  if (sanitizePunchReason(reason).length < 4) return "Indiquez un motif (au moins 4 caractères).";
+  if (!(manualDelayMinutes(input) > 0)) {
+    if (kind === "lunch") {
+      const lunch = Number(shift.lunchMin) || 60;
+      const limit = hhmmToMinutes(breakStart) + lunch;
+      const limitText = `${String(Math.floor(limit / 60) % 24).padStart(2, "0")}:${String(limit % 60).padStart(2, "0")}`;
+      return `La pause déjeuner autorisée est de ${lunch} min : avec un début à ${parseHhmm(breakStart)}, le retour doit être après ${limitText}.`;
+    }
+    return `L'heure d'arrivée doit être après ${shift.lateAfter} pour compter un retard.`;
+  }
+  return "";
+}
+
+async function addManualDelay(input) {
+  const problem = manualDelayProblem(input);
+  if (problem) throw new Error(problem);
+  const { userId, dayKey, kind, reason } = input;
+  const times = kind === "lunch"
+    ? { break_start: parseHhmm(input.breakStart), break_end: parseHhmm(input.time) }
+    : { in: parseHhmm(input.time) };
+  const current = currentPunchTimesForDay(await loadPunchesForUserDay(userId, dayKey));
+  if (Object.entries(times).some(([key, value]) => current[key] !== value)) {
+    await rectifyCollaboratorPunchDay({ userId, dayKey, times, reason });
+  }
+  const stats = await dayStatsFromPunches(userId, dayKey);
+  const delayMin = Math.max(stats.delayMin, manualDelayMinutes(input));
+  await upsertDelayReview({ userId, dayKey, delayMin, status: "Confirme" });
+}
+
+function renderManualDelayBlock(userId, dayKey, { withButton = true, hidden = false } = {}) {
+  if (!canReviewDelay(userId) || dayKey > toDateKey(new Date())) return "";
+  const known = knownPunchTimesForDay(userId, dayKey);
+  const [breakHour, breakMinute] = String(known.break_start || "").split(":");
+  return `
+      <div class="planning-delay-add" data-manual-delay${hidden ? " hidden" : ""}>
+        <h4>Ajouter un retard</h4>
+        <p class="hierarchy-meta">Pour un retard que la pointeuse n'a pas remonté, en début de service ou au retour de la pause déjeuner. L'heure saisie remplace le pointage et le retard est enregistré comme confirmé.</p>
+        <label>Type de retard
+          <select name="delay_kind">
+            <option value="start">Début de service</option>
+            <option value="lunch">Retour de pause déjeuner</option>
+          </select>
+        </label>
+        <label data-delay-break-start hidden>Début de la pause
+          <span class="time-24">
+            ${time24Select("delay_break_hour", "Heure", 23, false, breakHour)}
+            <span aria-hidden="true">:</span>
+            ${time24Select("delay_break_minute", "Minute", 59, false, breakMinute)}
+          </span>
+        </label>
+        <label><span data-delay-time-label>Heure d'arrivée</span>
+          <span class="time-24">
+            ${time24Select("delay_hour", "Heure", 23, false)}
+            <span aria-hidden="true">:</span>
+            ${time24Select("delay_minute", "Minute", 59, false)}
+          </span>
+        </label>
+        <label>Motif <textarea name="delay_reason" rows="2" maxlength="240" placeholder="commentaire..."></textarea></label>
+        <p class="data-note" data-planning-delay-error role="alert" hidden></p>
+        ${withButton ? `
+        <div class="punch-rectify-actions">
+          <button type="button" class="outline-button" data-planning-delay-add>Ajouter le retard</button>
+        </div>` : ""}
+      </div>`;
+}
+
+function readManualDelayForm(root, userId, dayKey) {
+  const value = (name) => root.querySelector(`[name='${name}']`)?.value || "";
+  const join = (hour, minute) => (hour && minute ? `${hour}:${minute}` : "");
+  return {
+    userId,
+    dayKey,
+    kind: value("delay_kind") === "lunch" ? "lunch" : "start",
+    time: join(value("delay_hour"), value("delay_minute")),
+    breakStart: join(value("delay_break_hour"), value("delay_break_minute")),
+    reason: value("delay_reason")
+  };
+}
+
+function submitManualDelay(root, userId, dayKey, onDone) {
+  const input = readManualDelayForm(root, userId, dayKey);
+  const problem = manualDelayProblem(input);
+  const errorBox = root.querySelector("[data-planning-delay-error]");
+  if (errorBox) {
+    errorBox.textContent = problem;
+    errorBox.hidden = !problem;
+  }
+  if (problem) return;
+  withAction(async () => {
+    await addManualDelay(input);
+    onDone();
+    if (usesDatabase()) {
+      dataStamp.teamPunches = 0;
+      dataStamp.gta = 0;
+    }
+  });
+}
+
+function bindManualDelayBlock(root, userId, dayKey, onDone) {
+  root.querySelector("[name='delay_kind']")?.addEventListener("change", (event) => {
+    const lunch = event.currentTarget.value === "lunch";
+    root.querySelector("[data-delay-break-start]").hidden = !lunch;
+    root.querySelector("[data-delay-time-label]").textContent = lunch ? "Heure de retour de pause" : "Heure d'arrivée";
+  });
+  root.querySelector("[data-planning-delay-add]")?.addEventListener("click", () => {
+    submitManualDelay(root, userId, dayKey, onDone);
+  });
 }
 
 function closePunchRectifyDialog() {
@@ -2736,12 +2888,14 @@ function openPunchRectifyDialog(userId, dayKey) {
         <button type="button" class="outline-button" data-punch-rectify-close>Annuler</button>
         <button type="submit" class="primary">Enregistrer</button>
       </div>
+      ${renderManualDelayBlock(userId, dayKey)}
     </form>`;
   const close = () => closePunchRectifyDialog();
   overlay.addEventListener("click", (event) => {
     if (event.target === overlay) close();
   });
   overlay.querySelector("[data-punch-rectify-close]")?.addEventListener("click", close);
+  bindManualDelayBlock(overlay, userId, dayKey, close);
   overlay.querySelector("#punch-rectify-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -3868,7 +4022,7 @@ function getNavigationItems() {
   if (canAccessPage("admin")) {
     items.push(["admin", "Administration"]);
   }
-  if (isCreator()) items.push(["creator", "Studio créateur"]);
+  if (canAccessPage("creator")) items.push(["creator", "Studio créateur"]);
   return items;
 }
 
@@ -4113,10 +4267,10 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
     if (profileId) {
       const profile = appData.orgProfiles.find((item) => item.id === profileId);
       const next = { ...payload };
-      const detail = auditProfileDetail(profile || {}, payload, profile?.full_name || email);
+      const detail = auditProfileDetail(profile || {}, payload);
       if (profile) Object.assign(profile, next, { email: email || profile.email });
       if (appData.profile?.id === profileId) Object.assign(appData.profile, next);
-      if (detail) recordLocalAudit("account.update", detail);
+      if (detail) recordLocalAudit("account.update", detail, profile?.full_name || email);
       return;
     }
     if (inviteId) {
@@ -4708,7 +4862,9 @@ async function persistAdminAssign(profiles, patch) {
     }
     updated += 1;
   }
-  if (!usesDatabase() && updated) recordLocalAudit("account.update", "Affectation groupée sur les profils");
+  if (!usesDatabase() && updated) {
+    recordLocalAudit("account.update", "Affectation groupée sur les profils", `${updated} profil${updated > 1 ? "s" : ""}`);
+  }
   return { updated, skipped };
 }
 
@@ -5926,7 +6082,7 @@ function renderTeamPunchRows(dailyRows, options = {}) {
     const correction = formatDayCorrectionSummary(row.userId, row.dayKey);
     const canRectify = canRectifyOf(row.userId);
     return `
-      <tr>
+      <tr${canRectify ? ` class="punch-day-row" data-punch-day-row data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}" title="Cliquer pour rectifier ou ajouter un retard"` : ""}>
         <td><strong>${escapeHtml(row.name)}</strong></td>
         <td>${formatDate(row.dayKey)}</td>
         <td>${resolveWorkLocationLabel(row)}</td>
@@ -5935,7 +6091,7 @@ function renderTeamPunchRows(dailyRows, options = {}) {
         <td>${row.breakDurationMs ? formatDuration(row.breakDurationMs) : "—"}</td>
         <td>${formatDuration(stats.plannedMs)}</td>
         <td><strong>${formatDuration(stats.realizedMs)}</strong></td>
-        <td>${formatDelayCell(row.userId, row.dayKey, stats.delayMin, canRectify)}</td>
+        <td>${formatDelayCell(row.userId, row.dayKey, stats.delayMin, canRectify, stats)}</td>
         <td>${stats.missingMs ? formatDuration(stats.missingMs) : "—"}</td>
         <td>${stats.payableOtMs ? formatDuration(stats.payableOtMs) : "—"}</td>
         <td>${formatDayPunchLog(row)}</td>
@@ -7526,13 +7682,13 @@ function punchCorrectionContextText(dayKey, kind, requested) {
   return `Heure de départ : ${shown(punchClockOnDay(dayKey, "break_start"))}. Heure de reprise : ${shown(punchClockOnDay(dayKey, "break_end"))}. Heure demandée : ${shown(asked)}.`;
 }
 
-function time24Select(name, label, max) {
-  const options = [`<option value="" disabled selected>${label}</option>`];
+function time24Select(name, label, max, required = true, selected = "") {
+  const options = [`<option value="" disabled${selected ? "" : " selected"}>${label}</option>`];
   for (let value = 0; value <= max; value += 1) {
     const text = String(value).padStart(2, "0");
-    options.push(`<option value="${text}">${text}</option>`);
+    options.push(`<option value="${text}"${text === selected ? " selected" : ""}>${text}</option>`);
   }
-  return `<select name="${name}" aria-label="${label}" required>${options.join("")}</select>`;
+  return `<select name="${name}" aria-label="${label}"${required ? " required" : ""}>${options.join("")}</select>`;
 }
 
 function requestedTimeValue(data) {
@@ -7926,7 +8082,7 @@ function uniqueJournalValues(key) {
     .sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
 }
 
-function auditProfileDetail(before, payload, name) {
+function auditProfileDetail(before, payload) {
   const labels = {
     role: "Rôle",
     manager_id: "Manager",
@@ -7952,18 +8108,17 @@ function auditProfileDetail(before, payload, name) {
     .map((key) => (key === "module_access" || key === "manager_id"
       ? labels[key]
       : `${labels[key]} ${shown(key, previous(key))} → ${shown(key, payload[key])}`));
-  if (!changes.length) return "";
-  return `${name ? `${name} : ` : ""}${changes.join(", ")}`;
+  return changes.join(", ");
 }
 
-function recordLocalAudit(action, detail) {
+function recordLocalAudit(action, detail, target = "") {
   if (usesDatabase()) return;
   const rows = [{
     id: `local-${Date.now()}`,
     at: new Date().toISOString(),
     actor_email: session?.user?.email || getUserName(),
     action,
-    meta: { detail }
+    meta: { detail, target }
   }, ...loadStore("auditLog", [])].slice(0, 200);
   saveStore("auditLog", rows);
   appData.auditLog = rows;
@@ -7990,9 +8145,7 @@ const AUDIT_PLACE = {
 function auditDetailText(row) {
   const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
   if (meta.detail) return String(meta.detail);
-  if (Array.isArray(meta.fields) && meta.fields.length) {
-    return `${meta.name ? `${meta.name} : ` : ""}${meta.fields.join(", ")}`;
-  }
+  if (Array.isArray(meta.fields) && meta.fields.length) return meta.fields.join(", ");
   if (row?.action === "role.change") {
     return `${meta.from ? (roleLabels[meta.from] || meta.from) : "—"} → ${meta.to ? (roleLabels[meta.to] || meta.to) : "—"}`;
   }
@@ -8003,6 +8156,22 @@ function auditDetailText(row) {
   }
   if (meta.status) return String(meta.status);
   return "Modification enregistrée";
+}
+
+const AUDIT_ALL_PROFILES = new Set(["settings.tabs", "settings.studio", "settings.canva", "settings.change", "payroll.import"]);
+
+function auditTargetText(row) {
+  const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
+  const userId = row?.target_user_id || "";
+  const named = meta.target
+    || row?.target_name
+    || meta.name
+    || (userId ? profileById(userId)?.full_name : "")
+    || row?.target_email;
+  if (named) return String(named);
+  if (Number(meta.users) > 1) return `${meta.users} profils`;
+  if (AUDIT_ALL_PROFILES.has(row?.action)) return "Tous les profils";
+  return "—";
 }
 
 function getJournalAuditRows() {
@@ -8019,6 +8188,7 @@ function getJournalAuditRows() {
 function renderJournalAuditCard() {
   const rows = filterTableRows("journal-audit", getJournalAuditRows(), (row) => [
     row.actor_email,
+    auditTargetText(row),
     AUDIT_PLACE[row.action] || row.action,
     auditDetailText(row)
   ].join(" "));
@@ -8033,17 +8203,18 @@ function renderJournalAuditCard() {
       ${tableSearchBar("journal-audit", "Nom, rôle, planning, Canva…", "journal-audit")}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Quand</th><th>Qui</th><th>Où</th><th>Détail</th></tr></thead>
+          <thead><tr><th>Quand</th><th>Qui</th><th>Profil concerné</th><th>Où</th><th>Détail</th></tr></thead>
           <tbody>
             ${page.items.length
               ? page.items.map((row) => `
                 <tr>
                   <td>${escapeHtml(formatDate(row.at))} ${escapeHtml(formatTime(row.at))}</td>
                   <td><strong>${escapeHtml(row.actor_email || "—")}</strong></td>
+                  <td>${escapeHtml(auditTargetText(row))}</td>
                   <td>${escapeHtml(AUDIT_PLACE[row.action] || "Modification")}</td>
                   <td>${escapeHtml(auditDetailText(row))}</td>
                 </tr>`).join("")
-              : `<tr><td colspan="4" class="empty-cell">${searchMissText("journal-audit", "Aucune modification sur cette période.")}</td></tr>`}
+              : `<tr><td colspan="5" class="empty-cell">${searchMissText("journal-audit", "Aucune modification sur cette période.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -8057,7 +8228,7 @@ async function loadJournalAudit() {
   try {
     const { data, error } = await supabaseClient
       .from("audit_log")
-      .select("id, at, actor_email, action, target_table, meta")
+      .select("id, at, actor_email, action, target_table, target_user_id, meta")
       .gte("at", `${range.start}T00:00:00`)
       .lte("at", `${range.end}T23:59:59`)
       .order("at", { ascending: false })
@@ -11465,7 +11636,12 @@ async function savePlanningEntries(entries, { replaceFrom, replaceTo, userIds })
         created_at: new Date().toISOString()
       }))
     ];
-    recordLocalAudit("planning.change", `Planning du ${replaceFrom || "—"} au ${replaceTo || "—"}`);
+    const touched = [...new Set([...ids, ...entries.map((row) => row.user_id || row.userId).filter(Boolean)])];
+    recordLocalAudit(
+      "planning.change",
+      `Planning du ${replaceFrom || "—"} au ${replaceTo || "—"}`,
+      touched.length === 1 ? (profileById(touched[0])?.full_name || "") : (touched.length ? `${touched.length} profils` : "")
+    );
     return { imported: entries.length };
   }
   if (!entries.length) {
@@ -12126,6 +12302,7 @@ function openPlanningDayDialog(userId, dayKey) {
   overlay.setAttribute("aria-labelledby", "planning-day-title");
   const unjustifiedPending = isUnjustifiedAbsenceDay(profile, dayKey);
   const canJustify = canJustifyAbsence(userId) && unjustifiedPending;
+  const canAddDelay = canReviewDelay(userId) && dayKey <= toDateKey(new Date());
   overlay.innerHTML = `
     <form id="planning-day-form" class="punch-rectify-card">
       <h3 id="planning-day-title">Modifier la journée</h3>
@@ -12137,14 +12314,17 @@ function openPlanningDayDialog(userId, dayKey) {
       <div class="punch-rectify-actions">
         <button type="button" class="primary" data-absence-justify data-user-id="${escapeHtml(userId)}" data-day-key="${escapeHtml(dayKey)}">Justifier (AI → AJ)</button>
       </div>` : ""}
+      ${canEdit ? "" : renderManualDelayBlock(userId, dayKey)}
       ${canEdit ? `
       <label>
         Type
         <select name="kind">
           ${PLANNING_EDIT_CODES.map((item) => `<option value="${item.code}"${item.code === kind ? " selected" : ""}>${item.code} · ${escapeHtml(item.label)}</option>`).join("")}
+          ${canAddDelay ? `<option value="RE">RE · Retard</option>` : ""}
         </select>
       </label>
-      <div class="form-row">
+      ${canAddDelay ? renderManualDelayBlock(userId, dayKey, { withButton: false, hidden: true }) : ""}
+      <div class="form-row" data-planning-plain-fields>
         <label>
           Période
           <select name="coverage">
@@ -12158,7 +12338,7 @@ function openPlanningDayDialog(userId, dayKey) {
           <input type="number" name="hours" min="0" max="12" step="0.5" value="${escapeHtml(String(hours))}">
         </label>
       </div>
-      <label class="popup-comment-field">
+      <label class="popup-comment-field" data-planning-plain-fields>
         Commentaire
         <textarea name="note" rows="5" maxlength="240" placeholder="Optionnel">${escapeHtml(slots.map((item) => item.note).find(Boolean) || "")}</textarea>
       </label>
@@ -12182,10 +12362,16 @@ function openPlanningDayDialog(userId, dayKey) {
   overlay.querySelector("[data-absence-justify]")?.addEventListener("click", () => {
     openJustifyAbsenceDialog(userId, dayKey);
   });
+  bindManualDelayBlock(overlay, userId, dayKey, closePlanningDayDialog);
   overlay.querySelector("[name='kind']")?.addEventListener("change", (event) => {
     const hoursInput = overlay.querySelector("[name='hours']");
     if (!hoursInput) return;
     const next = String(event.currentTarget.value || "").toUpperCase();
+    const isDelay = next === "RE";
+    const delayBlock = overlay.querySelector("[data-manual-delay]");
+    if (delayBlock) delayBlock.hidden = !isDelay;
+    overlay.querySelectorAll("[data-planning-plain-fields]").forEach((node) => { node.hidden = isDelay; });
+    if (isDelay) return;
     if (PLANNING_ABSENCE_CODES.has(next) && Number(hoursInput.value) > 0) hoursInput.value = "0";
     if (!PLANNING_ABSENCE_CODES.has(next) && Number(hoursInput.value) === 0) hoursInput.value = "8";
   });
@@ -12200,6 +12386,10 @@ function openPlanningDayDialog(userId, dayKey) {
     event.preventDefault();
     if (!canEdit) return;
     const data = new FormData(event.currentTarget);
+    if (String(data.get("kind") || "") === "RE") {
+      submitManualDelay(overlay, userId, dayKey, closePlanningDayDialog);
+      return;
+    }
     withAction(async () => {
       await applyPlanningDayChange({
         userId: String(data.get("userId") || ""),
@@ -14382,7 +14572,8 @@ function guidePlace(step, target) {
   if (target.closest(".sidebar") && window.innerWidth < 980) {
     document.querySelector(".sidebar")?.classList.add("open");
   }
-  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const tall = target.getBoundingClientRect().height > window.innerHeight - 220;
+  target.scrollIntoView({ block: tall ? "start" : "nearest", inline: "nearest" });
   const rect = target.getBoundingClientRect();
   let layer = document.getElementById("first-login-guide");
   if (!layer) {
@@ -14393,12 +14584,6 @@ function guidePlace(step, target) {
   }
   const steps = guideSteps();
   const last = guideIndex >= steps.length - 1;
-  const below = rect.bottom + 16 + 190 < window.innerHeight;
-  const top = Math.min(window.innerHeight - 16, rect.bottom + 12);
-  const left = Math.max(12, Math.min(rect.left, window.innerWidth - 372));
-  const cardFrame = below
-    ? { top: `${top}px`, left: `${left}px`, bottom: "auto" }
-    : { top: "auto", bottom: `${Math.max(12, window.innerHeight - rect.top + 12)}px`, left: `${left}px` };
   layer.innerHTML = `
     <div class="guide-spot"></div>
     <div class="guide-card" role="dialog" aria-modal="true" aria-labelledby="guide-title">
@@ -14424,7 +14609,16 @@ function guidePlace(step, target) {
     width: `${Math.max(24, rect.width + 12)}px`,
     height: `${Math.max(24, rect.height + 12)}px`
   });
-  pin(layer.querySelector(".guide-card"), cardFrame);
+  const card = layer.querySelector(".guide-card");
+  const cardBox = card?.getBoundingClientRect() || { width: 360, height: 190 };
+  const viewH = window.innerHeight;
+  let cardTop;
+  if (rect.bottom + 12 + cardBox.height <= viewH - 12) cardTop = rect.bottom + 12;
+  else if (rect.top - 12 - cardBox.height >= 12) cardTop = rect.top - 12 - cardBox.height;
+  else cardTop = viewH - cardBox.height - 16;
+  cardTop = Math.max(12, cardTop);
+  const left = Math.max(12, Math.min(rect.left, window.innerWidth - cardBox.width - 12));
+  pin(card, { top: `${Math.round(cardTop)}px`, left: `${Math.round(left)}px`, bottom: "auto" });
   document.body.classList.add("guide-open");
   layer.querySelector("[data-guide-skip]")?.addEventListener("click", () => guideClose(true));
   layer.querySelector("[data-guide-prev]")?.addEventListener("click", () => {
@@ -14824,7 +15018,10 @@ function analyzeWorkedDay(row, profile) {
   const realizedMs = row.workedMs || 0;
   const startMin = row.startTime ? Math.floor(companyMinutesOfDay(row.startTime)) : null;
   const lateAfter = minutesFromHhmm(shift.lateAfter);
-  const delayMin = plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - lateAfter);
+  const startDelayMin = plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - lateAfter);
+  const breakMin = Math.round((Number(row.breakDurationMs) || 0) / 60000);
+  const lunchDelayMin = plannedMs <= 0 ? 0 : Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
+  const delayMin = startDelayMin + lunchDelayMin;
   const missingMs = Math.max(0, plannedMs - realizedMs);
   const extraMs = Math.max(0, realizedMs - plannedMs);
   const otApproved = approvedOvertimeHours(row.userId, dayKey) * 3600000;
@@ -14833,6 +15030,8 @@ function analyzeWorkedDay(row, profile) {
     plannedMs,
     realizedMs,
     delayMin,
+    startDelayMin,
+    lunchDelayMin,
     missingMs,
     extraMs,
     payableOtMs,
@@ -15902,6 +16101,13 @@ function bindPageEvents() {
   document.querySelectorAll("[data-punch-rectify]").forEach((button) => {
     button.addEventListener("click", () => {
       openPunchRectifyDialog(button.dataset.userId, button.dataset.dayKey);
+    });
+  });
+
+  document.querySelectorAll("[data-punch-day-row]").forEach((row) => {
+    row.addEventListener("click", (event) => {
+      if (event.target.closest("button, a, input, select, textarea")) return;
+      openPunchRectifyDialog(row.dataset.userId, row.dataset.dayKey);
     });
   });
 
@@ -17236,6 +17442,7 @@ window.humanaStartDemo = function () {
     getLeaveValidatorChain,
     getManagerChain,
     getNavVisibility,
+    canAccessPage,
     getAttestationQuota,
     getOwnHrRequests,
     getPunches,

@@ -4636,6 +4636,53 @@ tbody tr:hover td { background: var(--surface-2); }
   gap: 8px;
 }
 
+.delay-breakdown {
+  display: block;
+  color: var(--muted, #64748b);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.punch-day-row {
+  cursor: pointer;
+}
+
+.punch-day-row:hover td {
+  background: var(--surface-2, rgba(15, 23, 42, 0.04));
+}
+
+.planning-delay-add {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line, rgba(15, 23, 42, 0.08));
+  border-radius: var(--radius);
+}
+
+.planning-delay-add h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.planning-delay-add textarea {
+  min-height: 64px;
+}
+
+.planning-delay-add .time-24 select {
+  width: 88px;
+}
+
+[data-planning-delay-error] {
+  color: var(--danger, #b42318);
+}
+
+[data-planning-delay-error][hidden],
+[data-manual-delay][hidden],
+[data-delay-break-start][hidden],
+[data-planning-plain-fields][hidden] {
+  display: none;
+}
+
 .punch-rectify-card textarea {
   width: 100%;
   min-height: 140px;

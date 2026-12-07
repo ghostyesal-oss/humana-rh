@@ -4,15 +4,18 @@
 (function (H) {
   "use strict";
   function creatorPage() {
-    if (!H.isCreator()) {
+    if (!H.canAccessPage("creator")) {
       return `<article class="card"><p class="empty-state">Accès réservé au créateur de l'application.</p></article>`;
     }
 
+    const creator = H.isCreator();
+    const canSave = creator || H.isAdmin();
     const visibility = H.getNavVisibility();
 
     return `
       <article class="card form-card" data-guide="creator-matrix">
         <p class="creator-intro">Activez ou masquez chaque onglet pour chaque rôle. Le rôle Talent acquisition suit la colonne Collaborateur. Un collaborateur qui a une équipe suit la colonne Manager. Le créateur voit toujours tout. Les droits de sécurité propres à chaque onglet restent appliqués.</p>
+        ${canSave ? "" : `<p class="data-note">Lecture seule : seul un administrateur ou le créateur peut enregistrer ces réglages.</p>`}
         <form id="creator-nav-form" class="feature-form creator-nav-form">
           <div class="table-wrap">
             <table class="creator-nav-table">
@@ -36,7 +39,7 @@
                             type="checkbox"
                             name="${page.id}_${audience.id}"
                             ${checked ? "checked" : ""}
-                            ${locked ? "disabled" : ""}
+                            ${locked || !canSave ? "disabled" : ""}
                           >
                           <span>${locked ? "Masqué" : "Visible"}</span>
                         </label>
@@ -46,9 +49,10 @@
               </tbody>
             </table>
           </div>
-          <button type="submit" class="primary">Enregistrer les réglages</button>
+          ${canSave ? `<button type="submit" class="primary">Enregistrer les réglages</button>` : ""}
         </form>
       </article>
+      ${creator ? `
       <article class="card form-card page-spacer">
         ${H.cardHeading("Accès IBI")}
         <p class="creator-intro">Le bouton Canva de l'en-tête reste masqué, sauf pour les deux ou trois adresses désignées ici. En mode démo, le bouton reste visible.</p>
@@ -64,7 +68,7 @@
         </form>
         ${H.renderIbiAccessTable()}
       </article>
-      ${H.renderCreatorAccountsSection()}`;
+      ${H.renderCreatorAccountsSection()}` : ""}`;
   }
 
   (H.pages = H.pages || {})["creator"] = creatorPage;

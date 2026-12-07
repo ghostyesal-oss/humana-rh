@@ -1318,21 +1318,23 @@ async function selectAuditLog(user, body) {
   if (!isAdmin(user)) return { data: null, error: { message: "Accès refusé." } };
   const filters = Array.isArray(body?.filters) ? body.filters : [];
   const params = [];
-  const parts = ["action not like '%.read'"];
+  const parts = ["a.action not like '%.read'"];
   for (const filter of filters) {
     if (filter?.column !== "at") continue;
     if (filter.op === "gte" || filter.op === "lte") {
       params.push(filter.value);
-      parts.push(`at ${filter.op === "gte" ? ">=" : "<="} $${params.length}`);
+      parts.push(`a.at ${filter.op === "gte" ? ">=" : "<="} $${params.length}`);
     }
   }
   const limit = Math.min(200, Math.max(1, Number(body?.limit) || 200));
   params.push(limit);
   const { rows } = await adminQuery(
-    `select id, at, actor_email, action, target_table, meta
-     from public.audit_log
+    `select a.id, a.at, a.actor_email, a.action, a.target_table, a.target_user_id, a.meta,
+            p.full_name as target_name, p.email as target_email
+     from public.audit_log a
+     left join public.profiles p on p.id = a.target_user_id
      where ${parts.join(" and ")}
-     order by at desc
+     order by a.at desc
      limit $${params.length}`,
     params
   );

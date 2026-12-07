@@ -195,6 +195,8 @@ async function importPlanningEntries(user, args) {
     if (deniedIds.length) {
       denied("Import refusé : des agents sont hors de votre périmètre.");
     }
+    const uniqueTargets = [...new Set(targetIds)];
+    const targetUserId = uniqueTargets.length === 1 ? uniqueTargets[0] : null;
     let replaced = 0;
     if (replaceIds.length && replaceFrom && replaceTo) {
       const deleted = await client.query(
@@ -210,7 +212,8 @@ async function importPlanningEntries(user, args) {
         actor: user,
         action: "planning.change",
         table: "planning_entries",
-        meta: { imported: 0, replaced, from: replaceFrom, to: replaceTo }
+        targetUserId,
+        meta: { imported: 0, replaced, from: replaceFrom, to: replaceTo, users: uniqueTargets.length }
       });
       return { data: { imported: 0, replaced }, error: null };
     }
@@ -238,7 +241,8 @@ async function importPlanningEntries(user, args) {
       actor: user,
       action: "planning.change",
       table: "planning_entries",
-      meta: { imported: entries.length, replaced, from: replaceFrom, to: replaceTo }
+      targetUserId,
+      meta: { imported: entries.length, replaced, from: replaceFrom, to: replaceTo, users: uniqueTargets.length }
     });
     return { data: { imported: entries.length, replaced }, error: null };
   });
