@@ -24,7 +24,7 @@
   </header>
   <main class="legal-doc">
     <h1>Politique de confidentialité</h1>
-    <p class="legal-updated">Mise à jour : 11 novembre 2026</p>
+    <p class="legal-updated">Mise à jour : 7 décembre 2026</p>
 
     <h2>Qui traite vos données</h2>
     <p>Daylyx est un outil de gestion des ressources humaines. <strong>L’employeur qui met l’application à disposition de ses salariés est responsable de traitement</strong>. L’éditeur technique de Daylyx agit comme sous-traitant, sur instruction de cet employeur.</p>
@@ -39,27 +39,40 @@
     <p>La connexion s’effectue via Microsoft Entra (compte professionnel). Microsoft traite les données d’authentification selon sa propre politique.</p>
 
     <h2>Données concernées</h2>
+    <p>Les données RH viennent de Core RH. Elles sont récupérées chaque nuit par un transfert sécurisé (SFTP, fichiers chiffrés). Une case vide dans Core RH n’efface pas une information déjà connue.</p>
     <ul>
-      <li>Identité professionnelle et congés, lus dans Core RH : nom, e-mail, matricule, poste, service, téléphone, manager, types de congés, dates et soldes.</li>
-      <li>Temps de travail : pointages, lieu de travail, retards et planning. Les colonnes GPS et l’adresse IP des pointages ne sont pas exploitées dans Daylyx. Le navigateur, le système et le type de réseau ne sont pas enregistrés.</li>
-      <li>Absences et demandes RH : congés, attestations, avances sur salaire, justificatifs.</li>
-      <li>Éléments de paie préparés dans Daylyx : primes, heures supplémentaires, retenues, rattachés à une période. Documents RH et bulletins lorsqu’ils sont déposés dans l’espace.</li>
+      <li>Identité et organisation : nom, e-mail professionnel, matricule, poste, équipe, BU, sous-BU, famille et profil de métier, manager, date d’entrée, date et motif de sortie.</li>
+      <li>Dossier administratif, réservé aux RH (vous voyez le vôtre sur votre fiche) : date et lieu de naissance, nationalité, situation familiale, sexe, pièce d’identité (type, numéro, date d’expiration), adresse, e-mail et téléphone personnels, type de contrat, date d’ancienneté, catégorie, salaire brut fixe et variable, numéros CNSS et de mutuelle.</li>
+      <li>Temps de travail : pointages, demandes de correction, retards, planning, vacation, jours fériés applicables et règle de télétravail (nombre de jours par semaine). Les colonnes GPS et l’adresse IP des pointages ne sont pas exploitées dans Daylyx. Le navigateur, le système et le type de réseau ne sont pas enregistrés.</li>
+      <li>Absences et demandes RH : congés et absences (y compris celles reçues de Core RH), justificatifs, attestations, avances sur salaire (type, montant, commentaire).</li>
+      <li>Éléments de paie préparés dans Daylyx : primes, heures supplémentaires, retenues, rattachés à une période de paie. Documents RH et bulletins lorsqu’ils sont déposés dans l’espace.</li>
+      <li>Coordonnées bancaires : conservées dans une base séparée et chiffrées. Seules deux ou trois personnes désignées peuvent les consulter, après une confirmation Microsoft Authenticator.</li>
+      <li>Présence de la direction : jours sur site ou en télétravail indiqués par les directeurs.</li>
+      <li>Journal : vos connexions (date, heure, durée) et les actions sensibles (qui a modifié un profil, un rôle, le planning, les onglets ou les accès, et qui a consulté une fiche, un bulletin, un document ou des coordonnées bancaires).</li>
       <li>Notifications push, si vous les activez sur votre appareil.</li>
     </ul>
 
     <h2>Pourquoi</h2>
     <p>Ces données servent à gérer le quotidien RH : présence, congés, documents, organisation, et à sécuriser l’accès. Pour un salarié, la base n’est en général pas un « consentement » au login, mais le <strong>contrat de travail</strong> et des <strong>obligations légales</strong> (temps de travail, paie, droit social) — articles 6.1.b et 6.1.c du RGPD.</p>
     <p>Le manager suit les retards, les absences et le planning de son équipe. Ce suivi sert à préparer la paie du mois. Un retard reste inscrit tant qu’aucune personne habilitée ne le confirme ou ne le rectifie. Daylyx ne calcule pas de score et ne décide pas d’une sanction.</p>
+    <p>Une personne qui quitte l’entreprise reste dans Daylyx avec le statut de départ, pour préparer son solde de tout compte.</p>
+    <p>Le salaire brut reçu de Core RH n’est pas utilisé pour accepter ou refuser une avance sur salaire.</p>
+    <p>La date de naissance sert aussi à afficher, dans l’onglet Événements, le nom des collègues dont c’est l’anniversaire le jour même ou le lendemain. L’année et l’âge ne sont jamais affichés.</p>
+    <p>Le journal sert à la sécurité et à retrouver qui a fait une modification. Il n’est pas utilisé pour évaluer le travail.</p>
     <p>Le consentement n’est demandé que pour des options non indispensables, par exemple les notifications du navigateur.</p>
 
     <h2>Destinataires et hébergement</h2>
     <ul>
       <li>Vous, pour votre dossier.</li>
-      <li>Votre manager, pour les pointages, retards, absences et planning de son équipe seulement.</li>
-      <li>Les RH, pour l’organisation et la préparation de la paie.</li>
-      <li>Les administrateurs, pour les comptes et les rôles.</li>
-      <li>Hébergement applicatif et base de données : OVH SAS, France (voir mentions légales).</li>
-      <li>Authentification : Microsoft Entra (login.microsoftonline.com).</li>
+      <li>Vos collègues, dans l’onglet Hiérarchie : nom, poste, équipe, BU, sous-BU, métier et manager. Le dossier administratif et le salaire n’y figurent pas.</li>
+      <li>Votre manager, pour les pointages, retards, absences, demandes et planning de son équipe seulement.</li>
+      <li>Le traffic manager ou le resource manager, pour le planning et les retards des vacations R&amp;D, CS et CES.</li>
+      <li>Les RH, pour le dossier administratif, les demandes RH et la préparation de la paie.</li>
+      <li>Les administrateurs, pour les comptes, les rôles, les droits d’accès et le journal.</li>
+      <li>Les deux ou trois personnes désignées, pour les coordonnées bancaires.</li>
+      <li>Hébergement de l’application, de la base de données et des sauvegardes : OVH SAS, France (voir mentions légales).</li>
+      <li>Source des données RH : Core RH, par transfert sécurisé.</li>
+      <li>Authentification : Microsoft Entra (login.microsoftonline.com), et Microsoft Authenticator pour les coordonnées bancaires.</li>
     </ul>
 
     <h2>Durées de conservation</h2>
@@ -76,7 +89,7 @@
         <tbody>
           <tr>
             <td>Identité, contrat, dossier administratif</td>
-            <td>Durée du contrat, puis 5 ans après la sortie</td>
+            <td>Durée du contrat, puis 5 ans après la sortie (la fiche reste active jusqu’au solde de tout compte)</td>
             <td>Référentiel CNIL RH</td>
           </tr>
           <tr>
@@ -105,9 +118,19 @@
             <td>Paie / obligations sociales</td>
           </tr>
           <tr>
-            <td>Journaux techniques, adresse IP</td>
-            <td>6 mois, lorsqu’ils sont collectés. Daylyx n’enregistre pas l’IP des pointages.</td>
+            <td>Journal des consultations et des modifications</td>
+            <td>6 mois, puis suppression automatique. Daylyx n’enregistre pas l’IP des pointages.</td>
             <td>Recommandation CNIL (logs)</td>
+          </tr>
+          <tr>
+            <td>Supervision technique (nombre de personnes connectées, temps de réponse)</td>
+            <td>Compteurs sans nom ni e-mail. L’identifiant de connexion n’est gardé en mémoire que 15 minutes.</td>
+            <td>Sécurité et disponibilité du service</td>
+          </tr>
+          <tr>
+            <td>Sauvegardes chiffrées de la base</td>
+            <td>14 jours glissants</td>
+            <td>Sécurité et disponibilité du service</td>
           </tr>
           <tr>
             <td>Cookies de session</td>
