@@ -10,7 +10,6 @@
     return `
         <article class="card form-card" data-guide="hr-advance">
           ${quota.reason ? `<p class="data-note">${H.escapeHtml(quota.reason)}</p>` : ""}
-          <p class="data-note">Demandée pour le mois en cours. Versement le 15 ou le 16.</p>
           <form id="salary-advance-form" class="feature-form">
             <label>
               Type d'avance

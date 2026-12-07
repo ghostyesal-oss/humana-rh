@@ -421,10 +421,23 @@ const NAV_VISIBILITY_PAGES = [
 ];
 
 const NAV_VISIBILITY_AUDIENCES = [
-  { id: "admin", label: "Administrateurs" },
-  { id: "manager", label: "Managers" },
-  { id: "employee", label: "Collaborateurs" }
+  { id: "employee", label: "Collaborateur" },
+  { id: "manager", label: "Manager" },
+  { id: "traffic", label: "Traffic manager" },
+  { id: "assistant_rh", label: "Assistant RH" },
+  { id: "admin", label: "Administrateur" },
+  { id: "admin_auto", label: "Administrateur (auto validation)" }
 ];
+
+const NAV_ROLE_FALLBACK = { traffic: "manager", assistant_rh: "admin", admin_auto: "admin" };
+
+function navKeyForRole(role, withReports = false) {
+  const value = String(role || "employee").toLowerCase();
+  if (value === "rh") return "assistant_rh";
+  if (value === "creator") return "admin";
+  if (NAV_VISIBILITY_AUDIENCES.some((item) => item.id === value) && value !== "employee") return value;
+  return withReports ? "manager" : "employee";
+}
 
 function getDefaultNavVisibility() {
   return {
@@ -462,10 +475,8 @@ const MODULE_ACCESS = [
 
 function moduleTemplateForRole(role) {
   const value = String(role || "employee").toLowerCase();
-  const audience = ["admin", "admin_auto", "creator", "rh", "assistant_rh"].includes(value)
-    ? "admin"
-    : (value === "manager" || value === "traffic") ? "manager" : "employee";
-  const nav = getDefaultNavVisibility();
+  const audience = navKeyForRole(value);
+  const nav = normalizeNavVisibility(null);
   const allWrites = MODULE_ACCESS.filter((mod) => mod.write).map((mod) => mod.id);
   const writes = {
     employee: ["pointeuse", "leave", "attestations"],
@@ -1416,16 +1427,21 @@ function renderUserRolePills() {
 }
 
 function getNavAudienceRole() {
-  const role = appData.profile?.role || "employee";
-  if (["admin", "admin_auto", "creator", "rh", "assistant_rh"].includes(role)) return "admin";
-  if (role === "manager" || role === "traffic" || hasDirectReports()) return "manager";
-  return "employee";
+  return navKeyForRole(appData.profile?.role, hasDirectReports());
 }
 
 function normalizeNavVisibility(raw) {
-  const base = getDefaultNavVisibility();
+  const defaults = getDefaultNavVisibility();
+  const base = {};
   NAV_VISIBILITY_PAGES.forEach(({ id }) => {
-    base[id] = { ...base[id], ...(raw?.[id] || {}) };
+    const stored = raw?.[id] || {};
+    base[id] = {};
+    NAV_VISIBILITY_AUDIENCES.forEach(({ id: key }) => {
+      const parent = NAV_ROLE_FALLBACK[key];
+      if (typeof stored[key] === "boolean") base[id][key] = stored[key];
+      else if (parent && typeof stored[parent] === "boolean") base[id][key] = stored[parent];
+      else base[id][key] = defaults[id]?.[parent || key] !== false;
+    });
   });
   base.reports.employee = false;
   return base;
@@ -14264,7 +14280,7 @@ const GUIDE_INNER = {
   ],
   attestations: [
     { page: "attestations", selector: "[data-guide='hr-inbox']", title: "À valider", body: "Les demandes RH de l'équipe en attente. Un visa RH ou Direction suffit." },
-    { page: "attestations", selector: "[data-guide='hr-advance']", title: "Avance sur salaire", body: "Type Exceptionnelle ou Standard, montant supérieur à 0 et commentaire. Versement le 15 ou le 16 du mois en cours." },
+    { page: "attestations", selector: "[data-guide='hr-advance']", title: "Avance sur salaire", body: "Type Exceptionnelle ou Standard, montant supérieur à 0 et commentaire." },
     { page: "attestations", selector: "[data-guide='hr-other']", title: "Autres demandes", body: "Le type de demande et le motif. Envoyer transmet la demande au RH." },
     { page: "attestations", selector: "[data-guide='hr-mine']", title: "Mes demandes", body: "Le suivi : prise en charge, validé ou refusé." }
   ],
@@ -14487,7 +14503,7 @@ function renderApp() {
             ${item[1]}${navBadge(item[0])}
           </button>`).join("")}</nav>
         <div class="sidebar-bottom">
-          <button type="button" id="open-guide" class="sidebar-tuto">Tuto</button>
+          <button type="button" id="open-guide" class="sidebar-tuto">Tutorial</button>
           <div class="user-card"><span class="avatar avatar-sidebar-user" aria-hidden="true">${safeInitials}</span><div class="user-card-text"><button type="button" class="user-card-name" id="open-own-profile" title="${safeName}">${safeName}</button><span class="user-card-email" title="${safeEmail}">${safeEmail}</span>${renderUserRolePills()}</div><button type="button" id="logout" class="logout-btn" aria-label="Se déconnecter">Sortir</button></div>
         </div>
       </aside>

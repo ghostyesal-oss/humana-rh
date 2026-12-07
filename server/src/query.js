@@ -507,9 +507,13 @@ async function callerPresenceAccess(user) {
     []
   );
   const nav = rows[0]?.value?.presence;
-  const read = nav && Object.prototype.hasOwnProperty.call(nav, audience)
-    ? nav[audience] !== false
-    : audience === "admin";
+  const roleKey = role === "rh" ? "assistant_rh" : role;
+  const has = (key) => nav && Object.prototype.hasOwnProperty.call(nav, key);
+  const read = has(roleKey) && roleKey !== "employee"
+    ? nav[roleKey] !== false
+    : has(audience)
+      ? nav[audience] !== false
+      : audience === "admin";
   return { read: Boolean(read), write: Boolean(read) && privileged };
 }
 
