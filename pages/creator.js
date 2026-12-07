@@ -12,7 +12,7 @@
 
     return `
       <article class="card form-card" data-guide="creator-matrix">
-        <p class="creator-intro">Activez ou masquez chaque onglet pour chaque rôle. Un collaborateur qui a une équipe suit la colonne Manager. Le créateur voit toujours tout. Les droits de sécurité propres à chaque onglet restent appliqués.</p>
+        <p class="creator-intro">Activez ou masquez chaque onglet pour chaque rôle. Le rôle Talent acquisition suit la colonne Collaborateur. Un collaborateur qui a une équipe suit la colonne Manager. Le créateur voit toujours tout. Les droits de sécurité propres à chaque onglet restent appliqués.</p>
         <form id="creator-nav-form" class="feature-form creator-nav-form">
           <div class="table-wrap">
             <table class="creator-nav-table">

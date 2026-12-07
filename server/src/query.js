@@ -863,7 +863,7 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   }
 
   if (table === "profiles" && canManageDirectory(user, actor) && !isAdmin(user)) {
-    const assignable = new Set(["employee", "support", "manager", "traffic", "rh", "assistant_rh", "admin", "admin_auto"]);
+    const assignable = new Set(["employee", "talent_acquisition", "support", "manager", "traffic", "rh", "assistant_rh", "admin", "admin_auto"]);
     for (const row of rows) {
       if (row?.role === "creator" || (row?.role && !assignable.has(row.role))) {
         throw denied("Rôle refusé.");

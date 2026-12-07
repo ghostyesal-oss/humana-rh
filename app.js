@@ -390,6 +390,7 @@ let appData = {
 
 const roleLabels = {
   employee: "Standard (Collaborateur)",
+  talent_acquisition: "Talent acquisition",
   manager: "Manager",
   traffic: "Traffic manager",
   assistant_rh: "Assistant RH",
@@ -400,7 +401,7 @@ const roleLabels = {
   creator: "Créateur"
 };
 
-const ASSIGNABLE_ROLES = ["employee", "manager", "traffic", "assistant_rh", "admin", "admin_auto"];
+const ASSIGNABLE_ROLES = ["employee", "talent_acquisition", "manager", "traffic", "assistant_rh", "admin", "admin_auto"];
 
 const SHOW_DEFERRED_ADMIN_CARDS = false;
 
@@ -480,6 +481,7 @@ function moduleTemplateForRole(role) {
   const allWrites = MODULE_ACCESS.filter((mod) => mod.write).map((mod) => mod.id);
   const writes = {
     employee: ["pointeuse", "leave", "attestations"],
+    talent_acquisition: ["pointeuse", "leave", "attestations"],
     support: ["pointeuse", "leave", "attestations"],
     manager: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
     traffic: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
@@ -4311,12 +4313,12 @@ function renderUserAccountSection() {
   const isInvite = Boolean(editingInvite && !editingProfile);
   const userPage = paginateList("admin-users", getFilteredAdminProfiles());
   const invitePage = SHOW_DEFERRED_ADMIN_CARDS ? paginateList("admin-invites", appData.pendingInvites) : null;
-  const formOpen = Boolean(editing) || adminUserFormOpen;
-  const formTitle = isInvite ? "Invitation en attente" : editing ? "Modifier un utilisateur" : "Ajouter un utilisateur";
+  const formTitle = isInvite ? "Invitation en attente" : "Modifier un utilisateur";
 
   return `
     <div class="feature-grid admin-user-stack">
-      <details class="admin-user-assign"${formOpen ? " open" : ""}>
+      ${editing ? `
+      <details class="admin-user-assign" open>
         <summary>${formTitle}</summary>
         <form id="admin-user-form" class="feature-form admin-user-assign-form">
           <input type="hidden" name="profile_id" value="${editingProfile?.id || ""}">
@@ -4392,12 +4394,11 @@ function renderUserAccountSection() {
               ${coreDossierLines(editingProfile).map(([label, value]) => `<li><strong>${escapeHtml(label)}.</strong> ${escapeHtml(value)}</li>`).join("")}
             </ul>` : ""}
           <div class="admin-form-actions">
-            <button type="submit" class="primary">${editing ? "Enregistrer" : "Ajouter"}</button>
+            <button type="submit" class="primary">Enregistrer</button>
             ${editing ? `<button type="button" id="admin-cancel-edit" class="outline-button">Annuler</button>` : ""}
           </div>
         </form>
-        <p class="hierarchy-meta">Si la personne ne s'est jamais connectée à Daylyx, elle sera préenregistrée. À la première connexion Microsoft, son compte sera créé automatiquement.</p>
-      </details>
+      </details>` : ""}
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
         <h3>Récupération Core RH</h3>
@@ -14307,7 +14308,7 @@ const GUIDE_INNER = {
     { page: "journal", selector: "[data-guide='journal-table']", title: "Tableau", body: "Entrée, sortie, durée et statut. Le titre d'une colonne trie ou filtre. Plein écran agrandit le tableau." }
   ],
   admin: [
-    { page: "admin", selector: "[data-guide='admin-users']", title: "Comptes", body: "Recherche, rôle, manager. Gérer ouvre la fiche : rôle, équipe, et les cases Lecture et Écriture de chaque module." },
+    { page: "admin", selector: "[data-guide='admin-users']", title: "Comptes", body: "Recherche, rôle, manager. Gérer ouvre la fiche : rôle, manager, vacation, jours fériés, télétravail, et les cases Lecture et Écriture de chaque module." },
     { page: "admin", selector: "[data-guide='admin-hours']", title: "Horaires", body: "Le fuseau de l'entreprise et l'heure d'entrée et de sortie de chaque département." }
   ],
   creator: [
