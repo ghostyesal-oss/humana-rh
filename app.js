@@ -4225,7 +4225,7 @@ function parseUserAccountForm(data) {
     inviteId: String(data.get("invite_id") || ""),
     payload: {
       ...(profileId ? {} : {
-        full_name: String(data.get("full_name") || "").trim(),
+      full_name: String(data.get("full_name") || "").trim(),
         job_title: "Collaborateur",
         department: "General",
         leave_balance_cp: 25,
@@ -4510,10 +4510,10 @@ function renderUserAccountSection() {
               <input type="text" value="${escapeHtml(editing?.hired_at ? formatDate(editing.hired_at) : "—")}" readonly>
             </label>
           </div>
-          <label>
+            <label>
             Grade de congés
             <input type="text" value="${escapeHtml(leaveGradeLabel(editing?.leave_grade))}" readonly>
-          </label>
+            </label>
           <div class="form-row">
             <label>
               Rôle
@@ -5029,7 +5029,7 @@ function bindUserAccountSection() {
         if (node) node.textContent = data?.message || "Récupération terminée.";
         if (usesDatabase()) await loadPageData("admin", { force: true });
         currentPage = "admin";
-        renderApp();
+      renderApp();
       })
       .catch((error) => {
         const message = error?.message || "Récupération impossible.";
@@ -13412,10 +13412,10 @@ async function fetchOrgDirectoryRows() {
   for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile"]) {
     if (directoryRes.error && errorMentionsAny(directoryRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
-      directoryRes = await supabaseClient
-        .from("profiles_directory")
+    directoryRes = await supabaseClient
+      .from("profiles_directory")
         .select(fields.join(","))
-        .order("full_name");
+      .order("full_name");
     }
   }
   if (!directoryRes.error) return directoryRes.data || [];
@@ -14330,61 +14330,61 @@ const GUIDE_STEPS = [
     page: "home",
     selector: ".sidebar nav [data-page='home']",
     title: "Accueil",
-    body: "C'est votre page du jour : le message d'accueil et le pointage."
+    body: "Votre page du jour vous accueille avec un message personnalisé et le bouton de pointage."
   },
   {
     page: "home",
     selector: ".sidebar nav [data-page='pointeuse']",
     title: "Mon Quotidien Atlas",
-    body: "Le détail de vos heures est ici. Les autres onglets apparaissent quand un administrateur vous ouvre les droits."
+    body: "Retrouvez le détail de vos heures : chronologie, totaux et historique."
   },
   {
     page: "home",
     selector: "[data-guide='welcome']",
     title: "Bienvenue",
-    body: "Daylyx vous salue avec votre prénom et la date du jour."
+    body: "Daylyx vous salue par votre prénom et affiche la date du jour."
   },
   {
     page: "home",
     selector: "[data-guide='day']",
     title: "Ma journée",
-    body: "Vous voyez si vous êtes arrivé et le temps déjà fait. J'arrive ouvre la journée, puis la pause et Je pars deviennent disponibles."
+    body: "Retrouvez en un coup d'œil si votre arrivée est pointée et le temps déjà effectué. Commencez par « J'arrive », puis les boutons « Pause » et « Je pars » deviennent disponibles."
   },
   {
     page: "home",
     selector: ".work-status-picker",
     title: "Statut de travail",
-    body: "Production, Réunion, Formation, Coaching ou Break se choisissent ici pendant que vous êtes en service."
+    body: "Pendant votre service, indiquez votre activité : Production (par défaut), Réunion, Formation, Coaching ou Break."
   },
   {
     page: "home",
     selector: "#open-own-profile",
     title: "Votre profil",
-    body: "Votre nom ouvre votre fiche. Vous y retrouvez vos informations."
+    body: "Cliquez sur votre nom pour ouvrir votre fiche et consulter vos informations."
   },
   {
     page: "pointeuse",
     selector: "[data-guide='timeline']",
     title: "Chronologie",
-    body: "La frise résume la journée : arrivée, pause et départ."
+    body: "La frise vous montre le déroulé de votre journée, de l'arrivée au départ, en passant par la pause."
   },
   {
     page: "pointeuse",
     selector: "[data-guide='hours']",
     title: "Vos heures",
-    body: "Aujourd'hui, la pause déjeuner et le total de la semaine."
+    body: "Consultez le temps travaillé aujourd'hui, la pause déjeuner et le total de la semaine."
   },
   {
     page: "pointeuse",
     selector: "[data-guide='punches']",
     title: "Pointages du jour",
-    body: "Chaque pointage de la journée apparaît dans cette liste, avec son heure."
+    body: "Cette liste reprend chacun de vos pointages de la journée avec horodatage."
   },
   {
     page: "pointeuse",
     selector: "[data-guide='history']",
     title: "Historique",
-    body: "Les jours précédents sont ici. Le bouton Extraire Excel télécharge ce tableau."
+    body: "Retrouvez ici vos jours précédents. Le bouton « Extraire Excel » télécharge ce tableau."
   }
 ];
 
@@ -14412,25 +14412,25 @@ const GUIDE_HOME_STEPS = [
     page: "home",
     selector: "[data-guide='welcome']",
     title: "Bienvenue",
-    body: "Daylyx vous salue avec votre prénom et la date du jour."
+    body: "Daylyx vous salue par votre prénom et affiche la date du jour."
   },
   {
     page: "home",
     selector: "[data-guide='day']",
     title: "Ma journée",
-    body: "Vous voyez si vous êtes arrivé et le temps déjà fait. J'arrive ouvre la journée, puis la pause et Je pars deviennent disponibles."
+    body: "Retrouvez en un coup d'œil si votre arrivée est pointée et le temps déjà effectué. Commencez par « J'arrive », puis les boutons « Pause » et « Je pars » deviennent disponibles."
   },
   {
     page: "home",
     selector: ".work-status-picker",
     title: "Statut de travail",
-    body: "Production, Réunion, Formation, Coaching ou Break se choisissent ici pendant que vous êtes en service."
+    body: "Pendant votre service, indiquez votre activité : Production (par défaut), Réunion, Formation, Coaching ou Break."
   },
   {
     page: "home",
     selector: "#open-own-profile",
     title: "Votre profil",
-    body: "Votre nom ouvre votre fiche. Vous y retrouvez vos informations."
+    body: "Cliquez sur votre nom pour ouvrir votre fiche et consulter vos informations."
   }
 ];
 
@@ -14439,105 +14439,105 @@ const GUIDE_POINTEUSE_STEPS = [
     page: "pointeuse",
     selector: "[data-guide='timeline']",
     title: "Chronologie",
-    body: "La frise résume la journée : arrivée, pause et départ."
+    body: "La frise vous montre le déroulé de votre journée, de l'arrivée au départ, en passant par la pause."
   },
   {
     page: "pointeuse",
     selector: "[data-guide='hours']",
     title: "Vos heures",
-    body: "Aujourd'hui, la pause déjeuner et le total de la semaine."
+    body: "Consultez le temps travaillé aujourd'hui, la pause déjeuner et le total de la semaine."
   },
   {
     page: "pointeuse",
     selector: "[data-guide='punches']",
     title: "Pointages du jour",
-    body: "Chaque pointage de la journée apparaît dans cette liste, avec son heure."
+    body: "Cette liste reprend chacun de vos pointages de la journée avec horodatage."
   },
   {
     page: "pointeuse",
     selector: "[data-guide='history']",
     title: "Historique",
-    body: "Les jours précédents sont ici. Le bouton Extraire Excel télécharge ce tableau."
+    body: "Retrouvez ici vos jours précédents. Le bouton « Extraire Excel » télécharge ce tableau."
   }
 ];
 
 const GUIDE_TAB_COPY = {
-  home: "C'est votre page du jour : le message d'accueil et le pointage.",
-  pointeuse: "Le détail de vos heures : chronologie, totaux et historique.",
-  global: "Le tableau de bord des pointages : indicateurs, tendances et retards.",
-  "team-punches": "Les pointages de l'équipe, les retards à valider et les rectifications.",
-  reports: "L'EDS du 21 au 20 : temps, absences, retards et export paie.",
-  leave: "Les congés : soldes, demandes et validations.",
-  attestations: "Les demandes RH : attestations et avance sur salaire.",
-  planning: "Le planning d'équipe, le journal et les écarts.",
-  events: "Les annonces, les réunions et les anniversaires du jour et du lendemain.",
-  hierarchy: "Le manager, l'équipe et l'organigramme.",
+  home: "Votre page du jour vous accueille avec un message personnalisé et le bouton de pointage.",
+  pointeuse: "Retrouvez le détail de vos heures : chronologie, totaux et historique.",
+  global: "Ce tableau de bord vous donne une vue d'ensemble des pointages, avec les indicateurs, les tendances et les retards.",
+  "team-punches": "Consultez les pointages de votre équipe, les retards à valider et les rectifications en attente.",
+  reports: "L'EDS couvre le cycle du 21 au 20. Vous y trouverez le temps, les absences, les retards et l'export paie.",
+  leave: "Retrouvez vos soldes, vos demandes et leurs validations.",
+  attestations: "Effectuez vos demandes RH, qu'il s'agisse d'attestations ou d'avances sur salaire.",
+  planning: "Consultez le planning de votre équipe, le journal et les écarts.",
+  events: "Retrouvez les annonces, les réunions et les anniversaires du jour et du lendemain.",
+  hierarchy: "Retrouvez votre manager, votre équipe et l'organigramme.",
   presence: "Les administrateurs indiquent qui est sur site et qui est en télétravail.",
-  journal: "L'historique des connexions.",
-  admin: "Les comptes, les rôles et les droits de lecture ou d'écriture.",
-  creator: "La visibilité des onglets pour chaque profil."
+  journal: "Consultez l'historique des connexions.",
+  admin: "Gérez les comptes, les rôles et les droits de lecture ou d'écriture.",
+  creator: "Gérez la visibilité des onglets selon chaque profil."
 };
 
 const GUIDE_INNER = {
   global: [
-    { page: "global", selector: "[data-guide='global-period']", title: "Période", body: "Du et Au limitent le tableau. Le périmètre choisit toute l'organisation ou seulement votre équipe directe." },
-    { page: "global", selector: "[data-guide='global-kpi']", title: "Indicateurs", body: "Heures réalisées, collaborateurs actifs, absentéisme, retards, heures supplémentaires et rectifications." },
-    { page: "global", selector: "[data-guide='global-charts']", title: "Graphiques", body: "La charge du jour, la répartition sur site ou télétravail, les retards et les départements." },
-    { page: "global", selector: "[data-guide='global-abs']", title: "Absences et retards", body: "Le tableau détaille, par personne, les absences justifiées, injustifiées et les retards." }
+    { page: "global", selector: "[data-guide='global-period']", title: "Période", body: "Les champs « Du » et « Au » délimitent les dates affichées. Le périmètre vous permet de visualiser toute l'organisation ou seulement votre équipe directe." },
+    { page: "global", selector: "[data-guide='global-kpi']", title: "Indicateurs", body: "Suivez les heures réalisées, les collaborateurs actifs, l'absentéisme, les retards, les heures supplémentaires et les demandes de rectifications." },
+    { page: "global", selector: "[data-guide='global-charts']", title: "Graphiques", body: "Visualisez la charge du jour, la répartition entre site et télétravail, et les incidents d'assiduité par département." },
+    { page: "global", selector: "[data-guide='global-abs']", title: "Absences et retards", body: "Le focus par collaborateur reprend les incidents enregistrés : les absences justifiées et injustifiées, ainsi que les retards et les départs." }
   ],
   "team-punches": [
-    { page: "team-punches", selector: "[data-guide='team-filters']", title: "Filtres", body: "Périmètre, dates et collaborateur. Actualiser recharge la liste. Exporter CSV télécharge le résultat." },
-    { page: "team-punches", selector: "[data-guide='team-delays']", title: "Retards à valider", body: "Chaque ligne est un retard ou une rectification d'entrée. Validez-le, ou corrigez l'heure d'arrivée." },
-    { page: "team-punches", selector: "[data-guide='team-roster']", title: "Collaborateurs", body: "Matricule, manager, nom, prénom, BU, présence et nombre de demandes de rectification." },
-    { page: "team-punches", selector: "[data-guide='team-detail']", title: "Détail du jour", body: "Entrée, pause, sortie, heure rectifiée, personne qui a modifié et motif." }
+    { page: "team-punches", selector: "[data-guide='team-filters']", title: "Filtres", body: "Choisissez le périmètre, les dates et le collaborateur. Le bouton « Actualiser » recharge la liste, et « Exporter CSV » télécharge les résultats affichés." },
+    { page: "team-punches", selector: "[data-guide='team-delays']", title: "Retards à valider", body: "Chaque ligne correspond à un retard ou à une rectification d'entrée. Validez-la ou corrigez l'heure d'arrivée." },
+    { page: "team-punches", selector: "[data-guide='team-roster']", title: "Collaborateurs", body: "Retrouvez le matricule, le manager, le nom, le prénom, la BU, la présence et le nombre de demandes de rectification de chaque collaborateur." },
+    { page: "team-punches", selector: "[data-guide='team-detail']", title: "Détail du jour", body: "Consultez l'entrée, la pause, la sortie, l'heure rectifiée, l'auteur de la modification et le motif avec horodatage." }
   ],
   reports: [
-    { page: "reports", selector: "[data-guide='eds-inbox']", title: "Validations", body: "Les rectifications et demandes encore à traiter pour la paie." },
-    { page: "reports", selector: "[data-guide='eds-period']", title: "Période EDS", body: "Le cycle va du 21 au 20. La colonne Date, par exemple 12-2026, est le mois de paie." },
-    { page: "reports", selector: "[data-guide='eds-exports']", title: "Exports", body: "Éléments de paie pour le mois ouvert, puis l'EDS consolidé, les absences et les retards." },
-    { page: "reports", selector: "[data-guide='eds-preview']", title: "Aperçu", body: "Le tableau du cycle. La recherche filtre par nom ou matricule. Un mois clos ne se modifie plus." }
+    { page: "reports", selector: "[data-guide='eds-inbox']", title: "Validations", body: "Repérez les rectifications et les demandes à traiter avant la paie." },
+    { page: "reports", selector: "[data-guide='eds-period']", title: "Période EDS", body: "Le cycle commence le 21 et se termine le 20. La colonne « Date », par exemple 12-2026, indique le mois de paie." },
+    { page: "reports", selector: "[data-guide='eds-exports']", title: "Exports", body: "Téléchargez les éléments de paie du mois en cours, puis l'EDS consolidé, les absences et les retards." },
+    { page: "reports", selector: "[data-guide='eds-preview']", title: "Aperçu", body: "Ce tableau présente l'ensemble du cycle. Utilisez la recherche pour filtrer par nom ou matricule. Un mois clos ne peut plus être modifié." }
   ],
   leave: [
-    { page: "leave", selector: "[data-guide='leave-balances']", title: "Soldes", body: "Congés payés et RTT restants." },
-    { page: "leave", selector: "[data-guide='leave-calendar']", title: "Calendrier", body: "Les absences du mois. Les jours en surbrillance signalent plusieurs personnes absentes en même temps." },
-    { page: "leave", selector: "[data-guide='leave-pending']", title: "À valider", body: "Les demandes qui attendent votre visa. Valider ou Refuser s'applique à la ligne." },
-    { page: "leave", selector: "[data-guide='leave-form']", title: "Nouvelle demande", body: "Le type proposé est Retard ou Départ anticipé. Indiquez les dates, la durée et un commentaire." },
-    { page: "leave", selector: "[data-guide='leave-mine']", title: "Mes demandes", body: "L'historique de vos propres demandes et leur statut." }
+    { page: "leave", selector: "[data-guide='leave-balances']", title: "Soldes", body: "Consultez vos congés payés et vos RTT restants." },
+    { page: "leave", selector: "[data-guide='leave-calendar']", title: "Calendrier", body: "Visualisez les absences du mois. Les jours en surbrillance signalent plusieurs absences simultanées." },
+    { page: "leave", selector: "[data-guide='leave-pending']", title: "À valider", body: "Retrouvez les demandes qui attendent votre visa. Les boutons « Valider » et « Refuser » s'affichent sur chaque ligne." },
+    { page: "leave", selector: "[data-guide='leave-form']", title: "Nouvelle demande", body: "Choisissez le type « Retard » ou « Départ anticipé », puis indiquez les dates, la durée et un commentaire." },
+    { page: "leave", selector: "[data-guide='leave-mine']", title: "Mes demandes", body: "Consultez l'historique de vos demandes et leur statut." }
   ],
   attestations: [
-    { page: "attestations", selector: "[data-guide='hr-inbox']", title: "À valider", body: "Les demandes RH de l'équipe en attente. Un visa RH ou Direction suffit." },
-    { page: "attestations", selector: "[data-guide='hr-advance']", title: "Avance sur salaire", body: "Type Exceptionnelle ou Standard, montant supérieur à 0 et commentaire." },
-    { page: "attestations", selector: "[data-guide='hr-other']", title: "Autres demandes", body: "Le type de demande et le motif. Envoyer transmet la demande au RH." },
-    { page: "attestations", selector: "[data-guide='hr-mine']", title: "Mes demandes", body: "Le suivi : prise en charge, validé ou refusé." }
+    { page: "attestations", selector: "[data-guide='hr-inbox']", title: "À valider", body: "Retrouvez les demandes RH de votre équipe en attente. Un visa RH ou un visa Direction suffit." },
+    { page: "attestations", selector: "[data-guide='hr-advance']", title: "Avance sur salaire", body: "Sélectionnez le type « Normale » ou « Exceptionnelle », indiquez un montant supérieur à zéro et précisez le motif. Le versement intervient le 15 ou le 16 du mois en cours." },
+    { page: "attestations", selector: "[data-guide='hr-other']", title: "Autres demandes", body: "Indiquez le type de demande et le motif. Cliquez sur « Envoyer » pour transmettre votre demande aux RH." },
+    { page: "attestations", selector: "[data-guide='hr-mine']", title: "Mes demandes", body: "Suivez l'avancement de vos demandes : prise en charge, validation ou refus." }
   ],
   planning: [
-    { page: "planning", selector: "[data-guide='planning-tools']", title: "Outils", body: "Planning, Log ou Écarts. Le département et le mois changent la vue. Générer propose le télétravail du mois." },
-    { page: "planning", selector: "[data-guide='planning-grid']", title: "Grille", body: "Une ligne par personne. La recherche au-dessus filtre par nom ou matricule. Les couleurs indiquent le lieu du jour." }
+    { page: "planning", selector: "[data-guide='planning-tools']", title: "Outils", body: "Choisissez entre Planning, Log et Écarts. Le département et le mois modifient la vue. Le bouton « Générer » propose le planning de télétravail du mois." },
+    { page: "planning", selector: "[data-guide='planning-grid']", title: "Grille", body: "Chaque ligne correspond à une personne. Utilisez la recherche pour filtrer par nom ou matricule. Les couleurs indiquent le lieu de travail du jour." }
   ],
   events: [
-    { page: "events", selector: "[data-guide='events-birthdays']", title: "Anniversaires", body: "Aujourd'hui et demain. Les initiales suffisent. Le nom complet apparaît au survol." },
-    { page: "events", selector: "[data-guide='events-form']", title: "Publier", body: "Titre, type, visibilité, dates, lieu et affiche. L'événement apparaît ensuite dans la liste." },
-    { page: "events", selector: "[data-guide='events-list']", title: "À venir", body: "Les prochains événements. Ouvrir une carte affiche le détail." }
+    { page: "events", selector: "[data-guide='events-birthdays']", title: "Anniversaires", body: "Consultez les anniversaires du jour et du lendemain. Les initiales s'affichent, et le nom complet apparaît au survol." },
+    { page: "events", selector: "[data-guide='events-form']", title: "Publier", body: "Renseignez le titre, le type, la visibilité, les dates, le lieu et l'affiche. L'événement apparaît ensuite dans la liste." },
+    { page: "events", selector: "[data-guide='events-list']", title: "À venir", body: "Consultez les prochains événements. Cliquez sur une carte pour afficher son détail." }
   ],
   hierarchy: [
-    { page: "hierarchy", selector: "[data-guide='hierarchy-line']", title: "Ligne et équipe", body: "Votre manager au-dessus, puis les personnes qui vous sont rattachées." },
-    { page: "hierarchy", selector: "[data-guide='hierarchy-tree']", title: "Arborescence", body: "Recherche par nom ou matricule. Les vignettes sont repliées : développez-en une pour voir son équipe." }
+    { page: "hierarchy", selector: "[data-guide='hierarchy-line']", title: "Ligne et équipe", body: "Votre manager apparaît en haut, suivi des personnes qui vous sont rattachées." },
+    { page: "hierarchy", selector: "[data-guide='hierarchy-tree']", title: "Arborescence", body: "Utilisez la recherche pour filtrer par nom ou matricule. Les vignettes sont repliées par défaut : développez-en une pour afficher l'équipe correspondante." }
   ],
   presence: [
-    { page: "presence", selector: "[data-guide='presence-kpis']", title: "Le jour choisi", body: "Combien d'administrateurs sont sur site, en télétravail, ou n'ont rien indiqué." },
-    { page: "presence", selector: "[data-guide='presence-board']", title: "Semaine", body: "Votre ligne se modifie au clic : Site, Télétravail, puis vide. Les autres lignes sont en lecture seule." }
+    { page: "presence", selector: "[data-guide='presence-kpis']", title: "Le jour choisi", body: "Consultez le nombre d'administrateurs sur site, en télétravail, ou n'ayant pas encore renseigné leur statut." },
+    { page: "presence", selector: "[data-guide='presence-board']", title: "Semaine", body: "Cliquez sur votre ligne pour passer de « Site » à « Télétravail »." }
   ],
   journal: [
-    { page: "journal", selector: "[data-guide='journal-filters']", title: "Filtres", body: "Dates et recherche par nom ou matricule. Actualiser recharge le journal. Exporter CSV télécharge les lignes." },
-    { page: "journal", selector: "[data-guide='journal-summary']", title: "Synthèse", body: "Nombre de sessions, connexions encore ouvertes et sessions déjà closes." },
-    { page: "journal", selector: "[data-guide='journal-table']", title: "Tableau", body: "Entrée, sortie, durée et statut. Le titre d'une colonne trie ou filtre. Plein écran agrandit le tableau." }
+    { page: "journal", selector: "[data-guide='journal-filters']", title: "Filtres", body: "Sélectionnez les dates et recherchez par nom ou matricule. Le bouton « Actualiser » recharge le journal, et « Exporter CSV » télécharge les lignes affichées." },
+    { page: "journal", selector: "[data-guide='journal-summary']", title: "Synthèse", body: "Retrouvez le nombre de sessions, les connexions encore ouvertes et les sessions closes." },
+    { page: "journal", selector: "[data-guide='journal-table']", title: "Tableau", body: "Consultez l'entrée, la sortie, la durée et le statut de chaque session. Cliquez sur le titre d'une colonne pour la trier ou la filtrer. Le bouton « Plein écran » agrandit le tableau." }
   ],
   admin: [
-    { page: "admin", selector: "[data-guide='admin-users']", title: "Comptes", body: "Recherche, rôle, manager. Gérer ouvre la fiche : rôle, manager, vacation, jours fériés, télétravail, et les cases Lecture et Écriture de chaque module." },
-    { page: "admin", selector: "[data-guide='admin-hours']", title: "Horaires", body: "Le fuseau de l'entreprise et l'heure d'entrée et de sortie de chaque département." }
+    { page: "admin", selector: "[data-guide='admin-users']", title: "Comptes", body: "Recherchez un compte par nom, rôle ou manager. Le bouton « Gérer » ouvre la fiche, où vous modifiez le rôle et l'équipe, et cochez les cases Lecture et Écriture pour chaque module." },
+    { page: "admin", selector: "[data-guide='admin-hours']", title: "Horaires", body: "Définissez le fuseau horaire de l'entreprise, ainsi que les heures d'entrée et de sortie de chaque département." }
   ],
   creator: [
-    { page: "creator", selector: "[data-guide='creator-matrix']", title: "Visibilité", body: "Une case par onglet et par profil : administrateur, manager, collaborateur. Décocher masque l'onglet. Les droits de sécurité restent appliqués." }
+    { page: "creator", selector: "[data-guide='creator-matrix']", title: "Visibilité", body: "Une case par onglet et par profil (administrateur, manager, collaborateur). Décocher une case masque l'onglet concerné. Les droits de sécurité restent appliqués." }
   ]
 };
 
@@ -15847,8 +15847,8 @@ function bindPageEvents() {
     const range = getEdsRange();
     const daily = summarizeTeamPunchesByDay(appData.teamPunches || [], range.start, range.end);
     const lateRows = daily.map((row) => {
-      const stats = analyzeWorkedDay(row, profileById(row.userId) || {});
-      return [row.name, row.dayKey, stats.delayMin, formatDuration(stats.missingMs)];
+        const stats = analyzeWorkedDay(row, profileById(row.userId) || {});
+        return [row.name, row.dayKey, stats.delayMin, formatDuration(stats.missingMs)];
     }).filter((row) => Number(row[2]) > 0 || row[3] !== "0h00");
     auditReportExport("export.delays", range, lateRows.length);
     downloadCsv(`retards_${range.start}_${range.end}.csv`, ["Nom", "Date", "Retard_min", "Manquant"], lateRows);
@@ -17005,9 +17005,9 @@ async function initialize() {
     if (shouldBootAuthenticatedUi()) showAuthBootScreen();
     bindLoginEvents();
     if (!isLocalDevHost()) {
-      try {
-        sessionStorage.removeItem("humana_demo_mode");
-        sessionStorage.removeItem(DEMO_STARTED_KEY);
+        try {
+          sessionStorage.removeItem("humana_demo_mode");
+          sessionStorage.removeItem(DEMO_STARTED_KEY);
       } catch (_) { /* ignore */ }
     } else if (mpaMode) {
       let localFlag = false;
