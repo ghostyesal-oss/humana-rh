@@ -20,7 +20,7 @@
           <label>
             Département
             <select id="planning-dept">
-              ${H.PLANNING_DEPTS.map((item) => `<option value="${item.id}"${item.id === model.dept ? " selected" : ""}>${item.label}</option>`).join("")}
+              ${(H.planningDeptOptions ? H.planningDeptOptions() : H.PLANNING_DEPTS).map((item) => `<option value="${item.id}"${item.id === model.dept ? " selected" : ""}>${item.label}</option>`).join("")}
             </select>
           </label>
           <div class="planning-month">

@@ -1923,9 +1923,13 @@ function getGlobalFilterRange() {
 }
 
 function getTeamPunchProfiles(scope = getTeamPunchScope()) {
-  const profiles = scope === "team"
+  let profiles = scope === "team"
     ? getDirectReportProfiles()
     : appData.orgProfiles;
+  const dept = trafficVacationDept();
+  if (dept && scope !== "team") {
+    profiles = profiles.filter((profile) => planningDeptOf(profile) === dept);
+  }
   return [...profiles].sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr"));
 }
 
@@ -10546,7 +10550,8 @@ async function parsePlanningFile(file) {
 }
 
 async function importPlanningFromFile(file) {
-  const profiles = (appData.orgProfiles || []).filter(Boolean);
+  const roster = planningRosterProfiles();
+  const profiles = roster.length ? roster : (appData.orgProfiles || []).filter(Boolean);
   const pool = profiles.length ? profiles : getReportProfiles();
   const rawRows = await parsePlanningFile(file);
   if (!rawRows.length) throw new Error("Aucune ligne de planning n'a été lue.");
@@ -10561,7 +10566,7 @@ async function importPlanningFromFile(file) {
   const replaceTo = dates[dates.length - 1];
   const userIds = [...new Set(entries.map((row) => row.user_id))];
   await savePlanningEntries(entries, { replaceFrom, replaceTo, userIds });
-  planningState.dept = "all";
+  planningState.dept = trafficVacationDept() || "all";
   const sample = unmatched.slice(0, 4).join(" · ");
   const skipped = skippedEmptyMatricule ? ` · ${skippedEmptyMatricule} ligne${skippedEmptyMatricule > 1 ? "s" : ""} sans matricule ignorée${skippedEmptyMatricule > 1 ? "s" : ""}` : "";
   planningState.importNotice = `${entries.length} créneau${entries.length > 1 ? "x" : ""} importé${entries.length > 1 ? "s" : ""} · ${userIds.length} agent${userIds.length > 1 ? "s" : ""} · identifiant = matricule · heures prévues pour le calcul${skipped}${unmatched.length ? ` · ${unmatched.length} non reconnu${unmatched.length > 1 ? "s" : ""}${sample ? ` (${sample})` : ""}` : ""}.`;
@@ -10792,9 +10797,24 @@ function planningDeptOf(profile) {
   return "cs";
 }
 
+function trafficVacationDept() {
+  if (String(appData.profile?.role || "").toLowerCase() !== "traffic") return "";
+  return planningDeptOf(appData.profile || {});
+}
+
+function planningDeptOptions() {
+  const dept = trafficVacationDept();
+  if (!dept) return PLANNING_DEPTS;
+  return PLANNING_DEPTS.filter((item) => item.id === dept);
+}
+
 function planningRosterProfiles() {
-  if (hasOrgWideAccess() || isPlanningVacationLead()) return appData.orgProfiles.filter(Boolean);
-  return getReportProfiles();
+  const pool = hasOrgWideAccess() || isPlanningVacationLead()
+    ? appData.orgProfiles.filter(Boolean)
+    : getReportProfiles();
+  const dept = trafficVacationDept();
+  if (!dept) return pool;
+  return pool.filter((profile) => planningDeptOf(profile) === dept);
 }
 
 function getPlanningProfiles(dept = planningState.dept) {
@@ -11408,6 +11428,8 @@ async function submitJustifyAbsence({ userId, dayKey, comment, attachmentName })
 }
 
 function buildPlanningModel() {
+  const forcedDept = trafficVacationDept();
+  if (forcedDept) planningState.dept = forcedDept;
   const cursor = getPlanningCursor();
   const range = planningMonthRange(cursor);
   const days = planningDaysOfMonth(cursor);
@@ -11988,7 +12010,7 @@ function keptPlanningAbsenceEntries(profiles, start, end) {
 }
 
 async function applyTtRotationMonth() {
-  if (!canImportPlanning()) throw new Error("Seul un manager ou un administrateur peut générer le planning.");
+  if (!canImportPlanning()) throw new Error("Seul un manager, un traffic manager ou un administrateur peut générer le planning.");
   const profiles = getPlanningProfiles("all");
   if (!profiles.length) throw new Error("Aucun collaborateur sur le planning.");
   const cursor = getPlanningCursor();
@@ -12042,12 +12064,12 @@ async function applyTtRotationMonth() {
   const prCount = generated.filter((row) => row.kind === "PR").length;
   const keptCount = entries.length - generated.length;
   const keptNote = keptCount ? ` · ${keptCount} jour${keptCount > 1 ? "s" : ""} d'absence conservé${keptCount > 1 ? "s" : ""}` : "";
-  planningState.dept = "all";
+  planningState.dept = trafficVacationDept() || "all";
   planningState.importNotice = `Rotation TT ${range.start.slice(0, 7)} : ${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${ttCount} jour${ttCount > 1 ? "s" : ""} TT · ${prCount} sur site · règle de chaque personne, sinon R&D 3 j et CS/CES 2 j · semaines à cheval incluses · bureau non vide${keptNote}.`;
 }
 
 async function applyMassPlanning(formOrData) {
-  if (!canImportPlanning()) throw new Error("Seul un manager ou un administrateur peut affecter un planning.");
+  if (!canImportPlanning()) throw new Error("Seul un manager, un traffic manager ou un administrateur peut affecter un planning.");
   const data = formOrData instanceof FormData ? formOrData : new FormData(formOrData);
   const start = String(data.get("start") || "");
   const end = String(data.get("end") || "");
@@ -12072,7 +12094,7 @@ async function applyMassPlanning(formOrData) {
     });
   await savePlanningEntries(entries, { replaceFrom: start, replaceTo: end, userIds });
   const shifted = await applyMassShiftCode(profiles, String(data.get("shift_code") || ""));
-  planningState.dept = "all";
+  planningState.dept = trafficVacationDept() || "all";
   const agents = `${profiles.length} agent${profiles.length > 1 ? "s" : ""}`;
   if (kind === "clear") {
     planningState.importNotice = `Planning effacé pour ${agents} du ${start} au ${end}.`;
@@ -12102,10 +12124,10 @@ function renderPlanningAssignPanel() {
   const assign = planningState._assignDraft || {};
   const scope = assign.scope || "shift";
   const lists = planningAssignScopeLists();
-  const scopeValue = assign.scopeValue || (scope === "shift" ? "cs" : "");
+  const scopeValue = assign.scopeValue || (scope === "shift" ? (trafficVacationDept() || "cs") : "");
   let valueOptions = "";
   if (scope === "shift") {
-    valueOptions = PLANNING_DEPTS.map((item) => `<option value="${item.id}"${item.id === scopeValue ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("");
+    valueOptions = planningDeptOptions().map((item) => `<option value="${item.id}"${item.id === scopeValue ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("");
   } else if (scope === "department") {
     valueOptions = lists.departments.length
       ? lists.departments.map((item) => `<option value="${escapeHtml(item)}"${item === scopeValue ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")
@@ -12412,7 +12434,7 @@ function openPlanningDayDialog(userId, dayKey) {
 }
 
 async function applyPlanningDayChange({ userId, dayKey, kind, hours, coverage, note, clear }) {
-  if (!canImportPlanning()) throw new Error("Seul un manager ou un administrateur peut modifier une journée.");
+  if (!canImportPlanning()) throw new Error("Seul un manager, un traffic manager ou un administrateur peut modifier une journée.");
   if (!userId || !/^\d{4}-\d{2}-\d{2}$/.test(String(dayKey || ""))) {
     throw new Error("Journée invalide.");
   }
@@ -17416,6 +17438,7 @@ window.humanaStartDemo = function () {
     NAV_VISIBILITY_AUDIENCES,
     NAV_VISIBILITY_PAGES,
     PLANNING_DEPTS,
+    planningDeptOptions,
     attestationTypes,
     avatarForProfile,
     badge,

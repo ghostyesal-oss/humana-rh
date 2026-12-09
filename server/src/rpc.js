@@ -156,8 +156,8 @@ function sanitizePlanningEntry(row) {
 
 async function importPlanningEntries(user, args) {
   const role = String(user?.role || "").toLowerCase();
-  if (!["admin", "creator", "manager"].includes(role)) {
-    denied("Seul un manager ou un administrateur peut importer le planning.");
+  if (!["admin", "creator", "manager", "traffic"].includes(role)) {
+    denied("Seul un manager, un traffic manager ou un administrateur peut importer le planning.");
   }
   const raw = Array.isArray(args.entries) ? args.entries : [];
   if (raw.length > MAX_PLANNING_BATCH) {
@@ -184,10 +184,11 @@ async function importPlanningEntries(user, args) {
     ...replaceIds
   ]);
   return withUser(user, async (client) => {
+    const scopeSql = role === "traffic" ? "public.humana_same_vacation(id)" : "public.humana_in_team(id)";
     const allowed = await client.query(
       `select id from public.profiles
        where id = any($1::uuid[])
-         and public.humana_in_team(id)`,
+         and ${scopeSql}`,
       [targetIds]
     );
     const allowedIds = new Set(allowed.rows.map((row) => row.id));
