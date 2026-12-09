@@ -1810,10 +1810,10 @@ function canViewBank() {
 }
 
 function canViewTeamPunches() {
+  if (!isNavPageVisible("team-punches")) return false;
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
   if (explicit) return Boolean(explicit["team-punches"]?.read);
-  return isNavPageVisible("team-punches")
-    && (demoMode || usesDatabase())
+  return (demoMode || usesDatabase())
     && (hasOrgWideAccess() || hasDirectReports());
 }
 
@@ -4106,34 +4106,16 @@ async function persistCreatorAccount({ email, fullName }) {
   };
 
   const existing = appData.orgProfiles.find((profile) => profile.email?.toLowerCase() === normalizedEmail);
-  if (existing) {
-    if (existing.role === "creator" || isStudioCreatorEmail(existing.email)) {
-      throw new Error("Cette personne est déjà créateur.");
-    }
-    if (!usesDatabase()) {
-      existing.role = "admin";
-    } else {
-      const { error } = await supabaseClient.from("profiles").update(payload).eq("id", existing.id);
-      if (error) throw error;
-    }
-  } else if (!usesDatabase()) {
-    if (getPendingCreatorInvites().some((invite) => invite.email?.toLowerCase() === normalizedEmail)) {
-      throw new Error("Une invitation créateur existe déjà pour cette adresse e-mail.");
-    }
-    appData.pendingInvites.push({
-      email: normalizedEmail,
-      ...payload,
-      created_by: session.user.id
-    });
+  if (!existing) {
+    throw new Error("Cette personne n'est pas dans la base Daylyx. Un compte absent de la base ne peut pas se connecter.");
+  }
+  if (existing.role === "creator" || isStudioCreatorEmail(existing.email)) {
+    throw new Error("Cette personne est déjà créateur.");
+  }
+  if (!usesDatabase()) {
+    existing.role = "admin";
   } else {
-    if (getPendingCreatorInvites().some((invite) => invite.email?.toLowerCase() === normalizedEmail)) {
-      throw new Error("Une invitation créateur existe déjà pour cette adresse e-mail.");
-    }
-    const { error } = await supabaseClient.from("pending_invites").upsert({
-      email: normalizedEmail,
-      ...payload,
-      created_by: session.user.id
-    }, { onConflict: "email" });
+    const { error } = await supabaseClient.from("profiles").update(payload).eq("id", existing.id);
     if (error) throw error;
   }
 
@@ -4141,13 +4123,13 @@ async function persistCreatorAccount({ email, fullName }) {
 }
 
 function renderCreatorAccountsSection() {
+  if (!isCreator()) return "";
   const creators = getCreatorProfiles();
   const pendingCreators = getPendingCreatorInvites();
 
   return `
     <article class="card form-card page-spacer">
       ${cardHeading("Comptes créateur")}
-      <p class="creator-intro">Votre compte créateur reste actif. Ajoutez ici un second accès créateur : la personne aura le rôle <strong>Administrateur</strong> et l'accès au Studio créateur.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Nom</th><th>Email</th><th>Statut</th></tr></thead>
@@ -4185,7 +4167,6 @@ function renderCreatorAccountsSection() {
         </div>
         <button type="submit" class="primary">Ajouter un compte créateur</button>
       </form>
-      <p class="hierarchy-meta">Si la personne ne s'est jamais connectée à Daylyx, elle sera préenregistrée comme administrateur créateur. Sinon, son profil existant sera promu administrateur créateur.</p>
     </article>`;
 }
 

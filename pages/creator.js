@@ -55,7 +55,7 @@
       ${creator ? `
       <article class="card form-card page-spacer">
         ${H.cardHeading("Accès IBI")}
-        <p class="creator-intro">Le bouton Canva de l'en-tête reste masqué, sauf pour les deux ou trois adresses désignées ici. En mode démo, le bouton reste visible.</p>
+        <p class="creator-intro">Le bouton Canva de l'en-tête reste masqué, sauf pour les deux ou trois adresses désignées.</p>
         <form id="ibi-operators-form" class="feature-form">
           <div class="form-row">
             ${[0, 1, 2].map((index) => `
