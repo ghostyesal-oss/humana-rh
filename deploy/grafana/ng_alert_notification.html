@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daylyx Supervision</title>
+</head>
+<body style="margin:0;padding:0;background:#f5f7fb;font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:#0f172a;">
+{{ $firing := len .Alerts.Firing }}
+{{ $resolved := len .Alerts.Resolved }}
+{{ $isFiring := gt $firing 0 }}
+{{ $alerts := .Alerts.Firing }}
+{{ if not $isFiring }}{{ $alerts = .Alerts.Resolved }}{{ end }}
+{{ if gt (len $alerts) 0 }}
+{{ $alert := index $alerts 0 }}
+{{ $name := or $alert.Labels.alertname "Alerte Daylyx" }}
+{{ $instance := or $alert.Labels.instance "daylyx.com" }}
+{{ $severity := or $alert.Labels.severity "critical" }}
+{{ $folder := or $alert.Labels.grafana_folder "Daylyx Alertes" }}
+{{ $summary := or $alert.Annotations.summary "La sonde de disponibilite ne repond plus." }}
+{{ $when := $alert.StartsAt.Format "02/01/2006 15:04:05" }}
+{{ $link := "https://supervisor.daylyx.com/alerting/list" }}
+{{ if $alert.GeneratorURL }}{{ $link = $alert.GeneratorURL }}{{ end }}
+{{ $badgeBg := "#e8f7ef" }}
+{{ $badgeFg := "#1f7a46" }}
+{{ $badge := "RESOLU" }}
+{{ $kicker := "INCIDENT RESOLU" }}
+{{ $avail := "Actuel : 100%" }}
+{{ if $isFiring }}
+  {{ $badgeBg = "#fef3f2" }}
+  {{ $badgeFg = "#b42318" }}
+  {{ $badge = "CRITIQUE" }}
+  {{ $kicker = "ALERTE ACTIVE" }}
+  {{ $avail = "Actuel : 0%" }}
+{{ end }}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f7fb;padding:32px 12px;">
+  <tr><td align="center">
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e2e8f0;">
+      <tr><td style="background:#022341;padding:32px 34px 30px 34px;color:#ffffff;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <td valign="middle">
+              <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+                <td valign="middle" style="padding-right:12px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+                    <td width="38" height="38" align="center" valign="middle" style="width:38px;height:38px;background:#0046fe;color:#ffffff;font-size:15px;font-weight:800;line-height:38px;">DX</td>
+                  </tr></table>
+                </td>
+                <td valign="middle">
+                  <div style="font-size:20px;font-weight:800;letter-spacing:0.3px;color:#ffffff;line-height:1.1;">Daylyx</div>
+                  <div style="font-size:11px;color:#cfe0ff;letter-spacing:1.1px;text-transform:uppercase;margin-top:2px;">Supervision</div>
+                </td>
+              </tr></table>
+            </td>
+            <td align="right" valign="middle">
+              <span style="display:inline-block;background:{{ $badgeBg }};color:{{ $badgeFg }};font-size:11px;font-weight:700;padding:6px 12px;border-radius:999px;">{{ $badge }}</span>
+            </td>
+          </tr>
+        </table>
+        <div style="margin-top:26px;">
+          <div style="font-size:12px;font-weight:700;color:#cfe0ff;letter-spacing:1.2px;text-transform:uppercase;">{{ $kicker }} &bull; {{ $when }}</div>
+          <h1 style="margin:8px 0 8px 0;font-size:32px;font-weight:800;line-height:1.15;color:#ffffff;">{{ $name }}</h1>
+          <p style="margin:0 0 22px 0;font-size:15px;line-height:1.6;color:#dbeafe;">
+            {{ $summary }}{{ if $alert.Annotations.description }}<br>{{ $alert.Annotations.description }}{{ end }}
+          </p>
+          <a href="{{ $link }}" style="display:inline-block;background:#0046fe;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:13px 26px;border-radius:10px;">Ouvrir Grafana &rarr;</a>
+        </div>
+      </td></tr>
+      <tr><td style="padding:26px 32px 10px 32px;">
+        <div style="background:#edf3ff;border:1px solid #cfe0ff;border-radius:12px;padding:18px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+            <td style="font-size:12px;font-weight:700;color:#022341;text-transform:uppercase;letter-spacing:0.8px;">Disponibilite</td>
+            <td align="right" style="font-size:12px;font-weight:700;color:{{ $badgeFg }};">{{ $avail }}</td>
+          </tr></table>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="2" style="margin-top:14px;">
+            {{ if $isFiring }}
+            <tr>
+              <td width="15%" style="background:#0046fe;height:8px;font-size:0;line-height:0;">&nbsp;</td>
+              <td width="15%" style="background:#0046fe;height:8px;font-size:0;line-height:0;">&nbsp;</td>
+              <td width="15%" style="background:#0046fe;height:8px;font-size:0;line-height:0;">&nbsp;</td>
+              <td width="15%" style="background:#0046fe;height:8px;font-size:0;line-height:0;">&nbsp;</td>
+              <td width="15%" style="background:#0046fe;height:8px;font-size:0;line-height:0;">&nbsp;</td>
+              <td width="25%" style="background:#b42318;height:8px;font-size:0;line-height:0;">&nbsp;</td>
+            </tr>
+            {{ else }}
+            <tr>
+              <td width="30%" style="background:#b42318;height:8px;font-size:0;line-height:0;">&nbsp;</td>
+              <td width="70%" style="background:#1f7a46;height:8px;font-size:0;line-height:0;">&nbsp;</td>
+            </tr>
+            {{ end }}
+          </table>
+        </div>
+      </td></tr>
+      <tr><td style="padding:18px 26px 28px 26px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+          <td width="33%" align="center" style="padding:0 6px;">
+            <div style="background:#f5f7fb;border:1px solid #e2e8f0;border-radius:12px;padding:16px 10px;">
+              <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;">Cible</div>
+              <div style="font-size:15px;font-weight:800;color:#022341;margin-top:6px;">{{ $instance }}</div>
+            </div>
+          </td>
+          <td width="33%" align="center" style="padding:0 6px;">
+            <div style="background:#f5f7fb;border:1px solid #e2e8f0;border-radius:12px;padding:16px 10px;">
+              <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;">Gravite</div>
+              <div style="font-size:15px;font-weight:800;color:{{ $badgeFg }};margin-top:6px;">{{ $severity }}</div>
+            </div>
+          </td>
+          <td width="34%" align="center" style="padding:0 6px;">
+            <div style="background:#f5f7fb;border:1px solid #e2e8f0;border-radius:12px;padding:16px 10px;">
+              <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;">Dossier</div>
+              <div style="font-size:15px;font-weight:800;color:#0046fe;margin-top:6px;">{{ $folder }}</div>
+            </div>
+          </td>
+        </tr></table>
+      </td></tr>
+      <tr><td align="center" style="background:#011a33;padding:18px 32px;font-size:11px;color:#94a3b8;">
+        Daylyx &bull; Notification automatique Grafana &bull; Ne pas repondre
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
+{{ else }}
+<p style="font-family:Segoe UI,Helvetica,Arial,sans-serif;">Alerte Daylyx.</p>
+{{ end }}
+</body>
+</html>
