@@ -13777,9 +13777,10 @@ async function loadCoreData({ force = false } = {}) {
   if (canViewHrAlerts()) await loadCollection("hrAlerts", { force });
 }
 
-async function loadPageData(page, { force = false } = {}) {
+async function loadPageData(page, { force = false, skip = [] } = {}) {
   if (!usesDatabase() || !session?.user) return;
-  const keys = PAGE_COLLECTIONS[page] || [];
+  const skipped = new Set(skip);
+  const keys = (PAGE_COLLECTIONS[page] || []).filter((key) => !skipped.has(key));
   if (!keys.length) return;
   const prelude = keys.filter((key) => key === "org" || key === "orgFull" || key === "settings");
   const rest = keys.filter((key) => !prelude.includes(key));
@@ -13998,14 +13999,16 @@ async function bootstrapUser(options = {}) {
     appData.loading = true;
     appData.error = "";
     if (showSpinner) showAuthBootScreen();
+    let deferPlanning = false;
 
     try {
       await syncSessionAfterLogin();
       await ensureProfile();
       await loadCoreData();
-      await loadPageData(currentPage);
+      deferPlanning = currentPage === "home" || currentPage === "pointeuse";
+      await loadPageData(currentPage, { skip: deferPlanning ? ["planningEntries"] : [] });
       collectJournalMeta().catch(() => {});
-      if (currentPage === "home" || currentPage === "pointeuse") {
+      if (deferPlanning) {
         runAutoClockOutChecks().catch(() => {});
       }
       await ensureAnimations();
@@ -14015,6 +14018,11 @@ async function bootstrapUser(options = {}) {
       appData.loading = false;
       hideAuthBootScreen();
       renderApp();
+      if (deferPlanning && session?.user) {
+        loadCollection("planningEntries").catch((error) => {
+          console.warn("planningEntries:", error?.message || error);
+        });
+      }
       maybeShowMicrosoftWelcome();
       startLateReminderWatcher();
       scheduleSessionExpiry(session?.expires_at);

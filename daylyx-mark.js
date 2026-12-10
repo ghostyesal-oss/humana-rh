@@ -1,7 +1,7 @@
 /* Logo Daylyx : présentation à l'arrivée, chargement après login. */
 (function () {
-  var INTRO_MS = 2300;
-  var LOADER_MS = 2000;
+  var INTRO_MS = 800;
+  var LOADER_MS = 0;
   var introTimer = 0;
   var hideTimer = 0;
   var introStarted = false;
