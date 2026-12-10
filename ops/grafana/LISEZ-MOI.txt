@@ -1,0 +1,36 @@
+OPTION 1 - Mail HTML stylé directement dans Grafana (sans nouveau service)
+====================================================================
+
+Fichier à donner : ng_alert_notification.html (dans ce même dossier)
+
+Ce fichier remplace le template d'email interne de Grafana. Grafana continue d'envoyer
+ses mails d'alerte avec le SMTP déjà configuré (Brevo). Rien d'autre ne change.
+
+ETAPE 1 - Copier le fichier sur le VPS
+  Dans le dossier du Grafana (là où se trouve son docker-compose.yml), créer :
+    mkdir -p /opt/humana/grafana
+    # copier ng_alert_notification.html dans /opt/humana/grafana/
+
+ETAPE 2 - Monter le fichier dans le conteneur Grafana (docker-compose.yml)
+  Dans le service grafana, ajouter ce volume (lecture seule) :
+
+    volumes:
+      - ./grafana/ng_alert_notification.html:/usr/share/grafana/public/emails/ng_alert_notification.html:ro
+
+  Si Grafana a déjà une section "volumes:", ajouter seulement la ligne ci-dessus.
+
+ETAPE 3 - Redémarrer Grafana
+    docker compose up -d grafana
+    docker logs <conteneur-grafana> --tail 50
+    -> ne doit pas afficher d'erreur "template" ni "parse".
+
+ETAPE 4 - Tester
+  Déclencher une alerte (ou utiliser le bouton Test du contact point Email).
+  Le mail doit arriver avec le style Daylyx (en-tête bleu marine, cartes, bouton Grafana).
+
+POINTS D'ATTENTION
+- Si le mail arrive en texte brut ou ne s'affiche pas : retirer le volume, redémarrer Grafana,
+  et renvoyer le fichier (il peut contenir une erreur de syntaxe template).
+- Ce fichier n'a pas de lien avec le contact point : il s'applique à TOUS les mails d'alerte Grafana.
+- À chaque mise à jour de l'image Grafana, vérifier que le volume est toujours présent.
+- Le fichier .txt (version texte du mail) n'est pas modifié : il sert de secours pour les clients texte.

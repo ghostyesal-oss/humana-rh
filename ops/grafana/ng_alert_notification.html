@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ or .CommonLabels.alertname "Daylyx" }} - Daylyx Supervision</title>
+</head>
+<body style="margin:0;padding:0;background:#f5f7fb;font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:#0f172a;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f7fb;padding:32px 12px;">
+  <tr><td align="center">
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e2e8f0;">
+
+      <!-- En-tete Daylyx -->
+      <tr><td style="background:#022341;background-image:linear-gradient(145deg,#011a33 0%,#022341 65%,#0032b8 100%);padding:30px 34px;color:#ffffff;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <td valign="middle">
+              <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+                <td valign="middle" style="padding-right:12px;">
+                  <div style="width:38px;height:38px;line-height:38px;text-align:center;background:#0046fe;border-radius:10px;color:#ffffff;font-size:17px;font-weight:800;">DX</div>
+                </td>
+                <td valign="middle">
+                  <div style="font-size:20px;font-weight:800;color:#ffffff;line-height:1.1;">Daylyx</div>
+                  <div style="font-size:11px;color:#cfe0ff;letter-spacing:1.1px;text-transform:uppercase;margin-top:2px;">Supervision</div>
+                </td>
+              </tr></table>
+            </td>
+            <td align="right" valign="middle">
+              {{ if gt (len .Alerts.Firing) 0 }}
+              <span style="display:inline-block;background:#fef3f2;color:#b42318;font-size:11px;font-weight:700;padding:6px 12px;border-radius:999px;">&#9679; CRITIQUE</span>
+              {{ else }}
+              <span style="display:inline-block;background:#e8f7ef;color:#1f7a46;font-size:11px;font-weight:700;padding:6px 12px;border-radius:999px;">&#10003; RESOLU</span>
+              {{ end }}
+            </td>
+          </tr>
+        </table>
+
+        <div style="margin-top:24px;">
+          <div style="font-size:12px;font-weight:700;color:#cfe0ff;letter-spacing:1.2px;text-transform:uppercase;">
+            {{ if gt (len .Alerts.Firing) 0 }}ALERTE ACTIVE{{ else }}INCIDENT RESOLU{{ end }}
+          </div>
+          <h1 style="margin:8px 0 6px 0;font-size:30px;font-weight:800;line-height:1.15;color:#ffffff;">{{ or .CommonLabels.alertname "Alerte Daylyx" }}</h1>
+          <p style="margin:0;font-size:15px;line-height:1.6;color:#dbeafe;">
+            {{ if gt (len .Alerts.Firing) 0 }}{{ len .Alerts.Firing }} instance(s) en alerte{{ end }}{{ if gt (len .Alerts.Resolved) 0 }}{{ if gt (len .Alerts.Firing) 0 }}, {{ end }}{{ len .Alerts.Resolved }} resolue(s){{ end }}
+          </p>
+        </div>
+      </td></tr>
+
+      {{ if .Message }}
+      <!-- Message personnalise du contact point -->
+      <tr><td style="padding:24px 32px 0 32px;">
+        <div style="background:#edf3ff;border:1px solid #cfe0ff;border-radius:12px;padding:16px 18px;font-size:14px;line-height:1.7;color:#022341;">
+          {{ range $line := (splitList "\n" .Message) }}{{ $line }}<br>{{ end }}
+        </div>
+      </td></tr>
+      {{ end }}
+
+      <!-- Instances en alerte -->
+      {{ range .Alerts.Firing }}
+      <tr><td style="padding:22px 32px 0 32px;">
+        <div style="border:1px solid #fecaca;border-left:4px solid #b42318;border-radius:12px;padding:18px 20px;background:#ffffff;">
+          <div style="font-size:11px;font-weight:700;color:#b42318;text-transform:uppercase;letter-spacing:1px;">Alerte active</div>
+          <div style="font-size:18px;font-weight:800;color:#022341;margin-top:6px;">{{ or .Labels.alertname "Alerte" }}</div>
+          {{ if .Annotations.summary }}<div style="font-size:14px;line-height:1.6;color:#475569;margin-top:8px;">{{ .Annotations.summary }}</div>{{ end }}
+          {{ if .Annotations.description }}<div style="font-size:13px;line-height:1.6;color:#64748b;margin-top:6px;">{{ .Annotations.description }}</div>{{ end }}
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">
+            <tr>
+              <td width="33%" style="padding:10px;background:#f5f7fb;border-radius:8px;font-size:12px;color:#022341;">
+                <div style="font-size:10px;color:#64748b;text-transform:uppercase;font-weight:700;">Cible</div>
+                <div style="font-weight:700;margin-top:4px;">{{ or .Labels.instance "daylyx.com" }}</div>
+              </td>
+              <td width="4%">&nbsp;</td>
+              <td width="33%" style="padding:10px;background:#f5f7fb;border-radius:8px;font-size:12px;color:#022341;">
+                <div style="font-size:10px;color:#64748b;text-transform:uppercase;font-weight:700;">Gravite</div>
+                <div style="font-weight:700;color:#b42318;margin-top:4px;">{{ or .Labels.severity "critical" }}</div>
+              </td>
+              <td width="4%">&nbsp;</td>
+              <td width="22%" style="padding:10px;background:#f5f7fb;border-radius:8px;font-size:12px;color:#022341;">
+                <div style="font-size:10px;color:#64748b;text-transform:uppercase;font-weight:700;">Debut</div>
+                <div style="font-weight:700;margin-top:4px;">{{ ago .StartsAt }}</div>
+              </td>
+            </tr>
+          </table>
+          {{ if .GeneratorURL }}
+          <div style="margin-top:16px;">
+            <a href="{{ .GeneratorURL }}" target="_blank" rel="noopener" style="display:inline-block;background:#0046fe;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:11px 22px;border-radius:8px;">Voir l'alerte dans Grafana &rarr;</a>
+          </div>
+          {{ end }}
+        </div>
+      </td></tr>
+      {{ end }}
+
+      <!-- Instances resolues -->
+      {{ range .Alerts.Resolved }}
+      <tr><td style="padding:22px 32px 0 32px;">
+        <div style="border:1px solid #bbf7d0;border-left:4px solid #1f7a46;border-radius:12px;padding:18px 20px;background:#ffffff;">
+          <div style="font-size:11px;font-weight:700;color:#1f7a46;text-transform:uppercase;letter-spacing:1px;">Retour a la normale</div>
+          <div style="font-size:18px;font-weight:800;color:#022341;margin-top:6px;">{{ or .Labels.alertname "Alerte" }}</div>
+          {{ if .Annotations.summary }}<div style="font-size:14px;line-height:1.6;color:#475569;margin-top:8px;">{{ .Annotations.summary }}</div>{{ end }}
+          <div style="font-size:13px;color:#64748b;margin-top:8px;">Cible : <strong style="color:#022341;">{{ or .Labels.instance "daylyx.com" }}</strong></div>
+          {{ if .GeneratorURL }}
+          <div style="margin-top:14px;">
+            <a href="{{ .GeneratorURL }}" target="_blank" rel="noopener" style="display:inline-block;background:#edf3ff;color:#022341;text-decoration:none;font-size:13px;font-weight:700;padding:10px 20px;border-radius:8px;border:1px solid #cfe0ff;">Voir dans Grafana</a>
+          </div>
+          {{ end }}
+        </div>
+      </td></tr>
+      {{ end }}
+
+      <!-- Pied -->
+      <tr><td style="padding:28px 32px 26px 32px;">
+        <div style="height:1px;background:#e2e8f0;margin-bottom:16px;"></div>
+        <div style="font-size:12px;color:#94a3b8;line-height:1.6;">Daylyx &bull; Notification automatique Grafana &bull; Ne pas repondre a cet email.</div>
+      </td></tr>
+
+    </table>
+  </td></tr>
+</table>
+</body>
+</html>
