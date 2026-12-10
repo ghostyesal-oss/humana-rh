@@ -13,6 +13,9 @@ schema-storage.sql
 .env.local
 .env.*.local
 deploy/.env
+alert-webhook/daylyx-alert-webhook.env
+grafana-smtp.env
+deploy/grafana-smtp.env
 *.pem
 *.key
 *.p12

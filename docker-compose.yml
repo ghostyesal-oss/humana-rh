@@ -166,6 +166,19 @@ services:
     networks:
       - humana
 
+  alert-webhook:
+    build:
+      context: ./alert-webhook
+    container_name: daylyx-alert-webhook
+    restart: unless-stopped
+    logging: *default-logging
+    env_file:
+      - ./alert-webhook/daylyx-alert-webhook.env
+    expose:
+      - "9099"
+    networks:
+      - humana
+
 volumes:
   pgdata:
   bankdata:
