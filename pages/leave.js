@@ -9,6 +9,9 @@
     }
 
     const requests = H.getLeaveRequests();
+    const mineRequests = H.hasOrgWideAccess() || H.hasDirectReports()
+      ? requests
+      : requests.filter((request) => (request.userId || request.user_id) === H.session?.user?.id);
     const balances = H.getLeaveBalances();
     const pendingAll = H.pendingLeaveForValidator();
     const pendingPage = H.paginateList("leave-pending", H.filterTableRows("leave-pending", pendingAll, (request) => [
@@ -19,7 +22,7 @@
       request.comment,
       request.status
     ].join(" ")));
-    const minePage = H.paginateList("leave-mine", H.filterTableRows("leave-mine", requests, (request) => [
+    const minePage = H.paginateList("leave-mine", H.filterTableRows("leave-mine", mineRequests, (request) => [
       H.profileSearchText(H.profileById(request.userId || request.user_id)),
       request.type,
       request.motif,
@@ -28,7 +31,6 @@
     ].join(" ")));
     const months = H.seniorityMonths();
     const carryFlag = balances[0] && balances[0].remaining > 3 && new Date().getMonth() === 11;
-    const chain = H.getLeaveValidatorChain(H.session?.user?.id);
 
     return `
       ${carryFlag ? `<p class="data-note">Alerte de report : plus de 3 jours de CP restants au 31/12. Le solde non consommé est reportable une seule année.</p>` : ""}
@@ -61,67 +63,16 @@
         </div>
         ${H.renderTablePager(pendingPage)}
       </article>` : ""}
-      <div class="feature-grid page-spacer">
-        <article class="card form-card" data-guide="leave-form">
-          <form id="leave-form" class="feature-form">
-            <label>
-              Code d'absence
-              <select name="type" id="leave-type" required>
-                ${H.leaveTypeOptionsHtml()}
-              </select>
-            </label>
-            <div class="form-row">
-              <label>
-                Date de début
-                <input type="date" name="start" required>
-              </label>
-              <label>
-                Date de fin
-                <input type="date" name="end" required>
-              </label>
-            </div>
-            <label>
-              Durée
-              <select name="unit">
-                <option value="days">Jours ouvrés</option>
-                <option value="half">Demi-journée</option>
-                <option value="hours">Heures (retard / départ)</option>
-              </select>
-            </label>
-            <label id="leave-half-wrap" hidden>
-              Demi-journée
-              <select name="half_day">
-                <option value="morning">Matin</option>
-                <option value="afternoon">Après-midi</option>
-              </select>
-            </label>
-            <label id="leave-hours-wrap" hidden>
-              Heures
-              <input type="number" name="hours" min="0.5" step="0.5" value="1">
-            </label>
-            <label>
-              Commentaire
-              <textarea name="comment" rows="3" placeholder="Precisez le contexte si besoin..."></textarea>
-            </label>
-            <label id="leave-file-wrap">
-              Justificatif
-              <input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx">
-            </label>
-            <button type="submit" class="primary">Envoyer la demande</button>
-          </form>
-          <p class="hierarchy-meta">Validation : ${H.escapeHtml(H.leaveChainLabel(chain) || "N+1 → Directeur / RH")}. Directeur et RH sont interchangeables. Les absences ne peuvent pas se chevaucher.</p>
-        </article>
-        <article class="card table-card" data-guide="leave-mine">
-          ${H.tableSearchBar("leave-mine", "Type, période, statut…")}
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Type</th><th>Période</th><th>Durée</th><th>Justificatif</th><th>Statut</th></tr></thead>
+      <article class="card table-card page-spacer" data-guide="leave-mine">
+        ${H.tableSearchBar("leave-mine", "Type, période, statut…")}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Type</th><th>Période</th><th>Durée</th><th>Justificatif</th><th>Statut</th></tr></thead>
             <tbody>${H.leaveRows(minePage.items)}</tbody>
           </table>
         </div>
         ${H.renderTablePager(minePage)}
-      </article>
-      </div>`;
+      </article>`;
   }
 
   (H.pages = H.pages || {})["leave"] = leavePage;

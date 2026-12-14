@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cssPath = path.join(root, "style.css");
+const cssPath = path.join(root, "css", "style.css");
 const outDir = path.join(root, "assets");
 
 const FILES = {

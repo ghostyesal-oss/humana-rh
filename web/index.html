@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
@@ -10,12 +10,12 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()">
   <title>Daylyx — Espace RH</title>
-  <script src="preboot.js"></script>
-  <link rel="manifest" href="/manifest.webmanifest">
+  <script src="/js/preboot.js"></script>
+  <link rel="manifest" href="/web/manifest.webmanifest">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/assets/favicon-192.png">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
   <div id="daylyx-intro-screen" class="daylyx-intro-screen" aria-live="polite">
@@ -96,6 +96,8 @@
           <div id="config-note" class="config-note" hidden>Préparation de la connexion en cours...</div>
           <p id="login-error" class="error-message" hidden></p>
           <button type="button" id="local-login" class="demo-button" hidden>Continuer sans Microsoft</button>
+          <button type="button" id="local-login-manager" class="demo-button" hidden>Vue manager</button>
+          <button type="button" id="local-login-employee" class="demo-button" hidden>Vue collaborateur</button>
           <p class="login-legal">
             <a href="/confidentialite">Confidentialité</a> ·
             <a href="/mentions-legales">Mentions légales</a> ·
@@ -104,12 +106,12 @@
       </section>
     </main>
   </div>
-  <script src="daylyx-mark.js"></script>
-  <script src="legal.js"></script>
+  <script src="/js/daylyx-mark.js"></script>
+  <script src="/js/legal.js"></script>
 
   <script src="config.js"></script>
-  <script src="humana-client.js"></script>
-  <script src="boot.js"></script>
-  <script src="app.js" charset="UTF-8"></script>
+  <script src="/js/humana-client.js"></script>
+  <script src="/js/boot.js"></script>
+  <script src="/js/app.js" charset="UTF-8"></script>
 </body>
 </html>

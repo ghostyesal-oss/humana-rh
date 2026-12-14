@@ -2,6 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
   "trailingSlash": false,
+  "rewrites": [
+    { "source": "/sw.js", "destination": "/js/sw.js" },
+    { "source": "/", "destination": "/web/index.html" },
+    { "source": "/favicon.ico", "destination": "/web/favicon.ico" },
+    { "source": "/manifest.webmanifest", "destination": "/web/manifest.webmanifest" },
+    { "source": "/:page", "destination": "/web/:page.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const APP_JS = path.join(root, "app.js");
+const APP_JS = path.join(root, "js", "app.js");
 const PAGES_DIR = path.join(root, "pages");
 
 const PAGES = [

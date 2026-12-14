@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cssPath = path.join(root, "style.css");
+const cssPath = path.join(root, "css", "style.css");
 const css = fs.readFileSync(cssPath, "utf8");
 const sizes = fs.statSync(cssPath).size;
 const lines = css.split(/\r?\n/);

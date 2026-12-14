@@ -1,6 +1,9 @@
 OPTION 1 - Mail HTML stylé directement dans Grafana (sans nouveau service)
 ====================================================================
 
+Seul exemplaire du modèle : ops/grafana/ng_alert_notification.html.
+La copie qui était dans deploy/grafana a été retirée.
+
 Fichier à donner : ng_alert_notification.html (dans ce même dossier)
 
 Ce fichier remplace le template d'email interne de Grafana. Grafana continue d'envoyer

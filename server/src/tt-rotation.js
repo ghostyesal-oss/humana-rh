@@ -1,6 +1,6 @@
 /** Rotation mensuelle du télétravail (R&D 3j/semaine, CS/CES 2j/semaine, bureau jamais vide). */
 
-export const TT_QUOTA = { rnd: 3, cs: 2, ces: 2 };
+export const TT_QUOTA = { rnd: 3, cs: 2, ces: 2, adm: 2 };
 
 export function ttQuotaForDept(dept) {
   const key = String(dept || "").toLowerCase();

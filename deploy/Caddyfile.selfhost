@@ -28,8 +28,15 @@
 	handle {
 		root * /srv
 		redir /index.html / 301
-		@html path_regexp html ^/(.+)\.html$
+		@webindex path /web/index.html
+		redir @webindex / 301
+		@html {
+			path_regexp html ^/(.+)\.html$
+			not path /web/*
+		}
 		redir @html /{re.html.1} 301
+		@webhtml path_regexp webhtml ^/web/(.+)\.html$
+		redir @webhtml /{re.webhtml.1} 301
 		@hashed {
 			path *.js *.css *.mjs *.webmanifest
 			query h=*
@@ -42,6 +49,10 @@
 			not path *.webp *.png *.jpg *.jpeg *.svg *.woff2
 		}
 		header @revalidate Cache-Control "no-cache"
+		rewrite /sw.js /js/sw.js
+		rewrite / /web/index.html
+		@pages not path /js/* /css/* /pages/* /assets/* /web/* /config.js /sw.js
+		rewrite @pages /web{http.request.uri.path}
 		try_files {path} {path}.html
 		file_server
 	}

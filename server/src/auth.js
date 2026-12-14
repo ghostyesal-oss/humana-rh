@@ -19,19 +19,13 @@ const IBI_STEPUP_COOKIE = "humana_ibi_stepup";
 const IBI_STEPUP_SEC = 5 * 60;
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 
-const BUILTIN_CREATOR_EMAILS = [
-  "walid.aitouahammi@cegid.com",
-  "waitouahammi@cegid.com"
-];
-
 function privilegedCreatorEmails() {
-  return [...new Set([
-    ...BUILTIN_CREATOR_EMAILS,
-    ...String(process.env.BOOTSTRAP_CREATOR_EMAILS || "")
+  return [...new Set(
+    String(process.env.BOOTSTRAP_CREATOR_EMAILS || "")
       .split(/[,;]+/)
       .map((item) => item.trim().toLowerCase())
       .filter(Boolean)
-  ])];
+  )];
 }
 
 function isPrivilegedCreatorEmail(email) {

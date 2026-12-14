@@ -45,22 +45,22 @@ const hashable = listFiles(root)
 
 const hashes = {};
 for (const file of hashable) {
-  if (relPosix(file) === "app.js") continue;
+  if (relPosix(file) === "js/app.js") continue;
   hashes[relPosix(file)] = sha(file);
 }
 
-const appPath = path.join(root, "app.js");
+const appPath = path.join(root, "js", "app.js");
 if (fs.existsSync(appPath)) {
   let appSrc = fs.readFileSync(appPath, "utf8");
   const start = appSrc.indexOf(HASH_MARKER_START);
   const end = appSrc.indexOf(HASH_MARKER_END);
   if (start < 0 || end < 0 || end < start) {
-    throw new Error("Marqueurs HUMANA_ASSET_HASHES introuvables dans app.js");
+    throw new Error("Marqueurs HUMANA_ASSET_HASHES introuvables dans js/app.js");
   }
   const block = `${HASH_MARKER_START}\nconst HUMANA_ASSET_HASHES = ${JSON.stringify(hashes, null, 2)};\n${HASH_MARKER_END}`;
   appSrc = appSrc.slice(0, start) + block + appSrc.slice(end + HASH_MARKER_END.length);
   fs.writeFileSync(appPath, appSrc);
-  hashes["app.js"] = sha(appPath);
+  hashes["js/app.js"] = sha(appPath);
 }
 
 function rewriteAttr(html, attr, name, hashedUrl) {

@@ -8,7 +8,7 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 fi
 echo "Scan des fichiers suivis..."
 git grep -nE 'BEGIN (RSA |OPENSSH )?PRIVATE KEY|service_role|sk_live_|xox[baprs]-|eyJhbGciOi' -- \
-  ':!.gitignore' ':!*.md' ':!style.css' ':!*.png' ':!*.jpg' ':!*.ico' || true
+  ':!.gitignore' ':!*.md' ':!css/style.css' ':!*.png' ':!*.jpg' ':!*.ico' || true
 echo "Fichiers sensibles déjà passés dans l'historique (noms) :"
 git log --all --full-history --pretty=format: --name-only -- .env config.js '*.pem' '*.key' | sort -u | grep -v '^$' || true
 echo "Terminé. Vérifiez manuellement toute ligne listée."

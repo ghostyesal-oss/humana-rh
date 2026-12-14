@@ -32,6 +32,37 @@
         </article>`;
   }
 
+  function leaveRequestFormCard() {
+    const chain = H.getLeaveValidatorChain(H.session?.user?.id);
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    return `
+        <article class="card form-card" data-guide="leave-form">
+          ${H.cardHeading("Demande absence")}
+          <form id="leave-form" class="feature-form">
+            <input type="hidden" name="type" value="DEPART">
+            <label>
+              Type
+              <input type="text" value="Départ anticipé" readonly>
+            </label>
+            <label>
+              Date
+              <input type="date" name="start" value="${todayKey}" min="${todayKey}" max="${todayKey}" readonly required>
+            </label>
+            <label>
+              Heure de départ
+              <input type="time" name="depart_time" required>
+            </label>
+            <label>
+              Commentaire
+              <textarea name="comment" rows="3" placeholder="Precisez le contexte si besoin..."></textarea>
+            </label>
+            <button type="submit" class="primary">Envoyer la demande</button>
+          </form>
+          <p class="hierarchy-meta">Validation : ${H.escapeHtml(H.leaveChainLabel(chain) || "N+1 → Directeur / RH")}. Directeur et RH sont interchangeables.</p>
+        </article>`;
+  }
+
   function hrTypeDropdown(placeholder, types, options = {}) {
     const single = Boolean(options.single);
     const inputType = single ? "radio" : "checkbox";
@@ -80,6 +111,7 @@
       ${H.renderHrTeamFollowup()}
       <div class="feature-grid feature-grid--hr">
         ${salaryAdvanceFormCard()}
+        ${leaveRequestFormCard()}
         ${SHOW_NEW_ATTESTATION_CARD ? `<article class="card form-card">
           ${H.cardHeading("Nouvelle attestation")}
           <p class="data-note">Un même type d'attestation ne peut être demandé qu'une fois tous les ${quota.cooldownMonths} mois, à compter de la date de la dernière demande.</p>

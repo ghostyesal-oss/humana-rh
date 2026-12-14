@@ -11,6 +11,7 @@ let demoMode = false;
 let portalMode = false;
 const SESSION_MAX_MS = 60 * 60 * 1000;
 const DEMO_STARTED_KEY = "humana_demo_started_at";
+const DEMO_PERSONA_KEY = "humana_demo_persona";
 const SESSION_EXPIRED_KEY = "humana_session_expired";
 let sessionExpiryTimer = 0;
 let signingOut = false;
@@ -34,7 +35,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h15";
+const PAGE_MODULE_REV = "h21";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -64,7 +65,7 @@ function ensureAnimations() {
   if (pageModulePromises.__animations) return pageModulePromises.__animations;
   pageModulePromises.__animations = new Promise((resolve) => {
     const script = document.createElement("script");
-    script.src = assetUrl("animations.js");
+    script.src = assetUrl("js/animations.js");
     script.onload = () => resolve();
     script.onerror = () => resolve();
     document.body.appendChild(script);
@@ -163,6 +164,10 @@ let journalFullscreen = false;
 let journalFullscreenListenerBound = false;
 let leaveCalendarMonth = null;
 let planningState = { tab: "grid", dept: "cs", cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false, detailOpen: false };
+let planningLoadKey = "";
+let planningDataScoped = false;
+let planningModelMemo = { key: "", model: null };
+let rndBuOverrides = null;
 const AI_INBOX_PAGE_SIZE = 5;
 const OWN_PUNCH_DAYS = 62;
 const OWN_PUNCH_LIMIT = 1500;
@@ -205,6 +210,7 @@ function bindFilterPanels() {
   });
 }
 const TABLE_PAGE_SIZE = 5;
+const PLANNING_GRID_PAGE_SIZE = 15;
 const tablePageState = Object.create(null);
 let initialAuthHandled = false;
 
@@ -409,7 +415,7 @@ const SHOW_DEFERRED_ADMIN_CARDS = false;
 const NAV_VISIBILITY_PAGES = [
   { id: "home", label: "Accueil" },
   { id: "pointeuse", label: "Mon Quotidien Atlas" },
-  { id: "global", label: "Global" },
+  { id: "global", label: "Rapport" },
   { id: "team-punches", label: "Mon équipe" },
   { id: "reports", label: "Rapports EDS" },
   { id: "leave", label: "Congés" },
@@ -451,7 +457,7 @@ function getDefaultNavVisibility() {
     reports: { admin: true, manager: true, employee: false },
     leave: { admin: true, manager: true, employee: true },
     attestations: { admin: true, manager: true, employee: true },
-    planning: { admin: true, manager: true, employee: false },
+    planning: { admin: true, manager: true, employee: true },
     events: { admin: true, manager: true, employee: true },
     hierarchy: { admin: true, manager: true, employee: true },
     presence: { admin: true, manager: false, employee: false },
@@ -471,7 +477,7 @@ const MODULE_ACCESS = [
   { id: "events", label: "Événements", write: "Publier" },
   { id: "planning", label: "Planning", write: "Importer ou modifier" },
   { id: "team-punches", label: "Mon équipe", write: "Valider et rectifier" },
-  { id: "global", label: "Global" },
+  { id: "global", label: "Rapport" },
   { id: "reports", label: "Rapports EDS", write: "Saisir ou importer la paie" },
   { id: "journal", label: "Journal" },
   { id: "admin", label: "Administration", write: "Modifier les comptes et les droits" }
@@ -630,7 +636,7 @@ function applyModuleAccessToForm(form, access) {
 const pages = {
   home: ["Accueil", "Tout ce dont vous avez besoin, au même endroit."],
   pointeuse: ["Mon Quotidien Atlas", "Enregistrez vos arrivées et vos départs."],
-  global: ["Global", "Tableau de bord synthétique des pointages : KPI, tendances, top retards."],
+  global: ["Rapport", "Tableau de bord synthétique des pointages : KPI, tendances, top retards."],
   journal: ["Journal", "Connexions et modifications des profils, du planning, des rôles, des onglets et de Canva."],
   leave: ["Congés", "Demandes, soldes, validations et justificatifs."],
   attestations: ["Demande RH", "Attestations et avance sur salaire."],
@@ -1073,6 +1079,18 @@ const SHIFT_PRESETS = {
     lateAfter: "10:15",
     earliestEnd: "18:00",
     flexible: true
+  },
+  adm: {
+    code: "adm",
+    label: "Administration · 08h–17h",
+    start: "08:00",
+    end: "17:00",
+    lunchMin: 60,
+    lunchFrom: "12:00",
+    lunchTo: "14:00",
+    plannedHours: 8,
+    lateAfter: "08:15",
+    earliestEnd: "17:00"
   }
 };
 const COMPANY_TIMEZONES = [
@@ -1082,7 +1100,8 @@ const COMPANY_TIMEZONES = [
 const SHIFT_DEPT_META = [
   { code: "cs", name: "CS" },
   { code: "ces", name: "CES" },
-  { code: "rnd", name: "R&D" }
+  { code: "rnd", name: "R&D" },
+  { code: "adm", name: "Administration" }
 ];
 const TIMELINE_LIMITS_MIN = [7 * 60, 17 * 60];
 
@@ -1106,7 +1125,8 @@ function defaultShiftHours() {
   return {
     cs: { start: SHIFT_PRESETS.cs.start, end: SHIFT_PRESETS.cs.end },
     ces: { start: SHIFT_PRESETS.ces.start, end: SHIFT_PRESETS.ces.end },
-    rnd: { start: SHIFT_PRESETS.rnd.start, end: SHIFT_PRESETS.rnd.end }
+    rnd: { start: SHIFT_PRESETS.rnd.start, end: SHIFT_PRESETS.rnd.end },
+    adm: { start: SHIFT_PRESETS.adm.start, end: SHIFT_PRESETS.adm.end }
   };
 }
 
@@ -1802,7 +1822,7 @@ async function startPayrollStepUp() {
 }
 
 function canViewBank() {
-  if (demoMode && session?.user) return true;
+  if (demoMode && session?.user) return isAdmin() || isCreator();
   const email = String(session?.user?.email || "").trim().toLowerCase();
   if (!email) return false;
   if (getIbiOperators().includes(email)) return true;
@@ -1841,6 +1861,10 @@ function canViewPlanning() {
 
 function canImportPlanning() {
   return canViewPlanning() && canWriteModule("planning");
+}
+
+function canGeneratePlanning() {
+  return canViewPlanning() && (isHr() || isPlanningVacationLead());
 }
 
 function canViewPrivacy() {
@@ -3241,7 +3265,65 @@ function canLoadPlanningPunches() {
   return canViewPlanning() && (isPlanningVacationLead() || hasOrgWideAccess() || hasDirectReports() || canViewTeamPunches());
 }
 
+function currentPlanningLoadKey() {
+  const forced = trafficVacationDept();
+  if (forced) planningState.dept = forced;
+  else if (planningOwnView()) planningState.dept = planningDeptOf(appData.profile || {});
+  const range = planningMonthRange();
+  const dept = planningOwnView() ? "own" : (planningState.dept || "cs");
+  return `${range.start}|${range.end}|${dept}`;
+}
+
+function planningScopeUserIds() {
+  currentPlanningLoadKey();
+  if (planningOwnView()) return [session?.user?.id].filter(Boolean);
+  if ((planningState.dept || "cs") === "all") return null;
+  return getPlanningProfiles(planningState.dept).map((profile) => profile.id);
+}
+
+async function fetchRowsInUserChunks(createQuery, userIds) {
+  const run = async (query) => {
+    const response = await query;
+    if (response.error) throw response.error;
+    return response.data || [];
+  };
+  if (!userIds || userIds.length <= 80) {
+    return run(userIds ? createQuery().in("user_id", userIds) : createQuery());
+  }
+  const parts = [];
+  for (let index = 0; index < userIds.length; index += 80) {
+    parts.push(run(createQuery().in("user_id", userIds.slice(index, index + 80))));
+  }
+  return (await Promise.all(parts)).flat();
+}
+
+async function loadPlanningPunches() {
+  const range = planningMonthRange();
+  const ids = planningScopeUserIds();
+  if (ids && !ids.length) {
+    appData.teamPunches = [];
+    return [];
+  }
+  if (!usesDatabase() || !supabaseClient) return appData.teamPunches || [];
+  const columns = "id, user_id, punch_type, punched_at, punch_date, work_location, work_status, profiles(full_name, email)";
+  const rows = await fetchRowsInUserChunks(
+    () => supabaseClient
+      .from("time_punches")
+      .select(columns)
+      .gte("punched_at", `${range.start}T00:00:00`)
+      .lte("punched_at", `${range.end}T23:59:59`)
+      .order("punched_at", { ascending: false })
+      .limit(TEAM_PUNCH_LIMIT),
+    ids
+  );
+  appData.teamPunches = rows;
+  return rows;
+}
+
 async function loadTeamPunches(filters) {
+  if (!filters && currentPage === "planning" && canLoadPlanningPunches()) {
+    return loadPlanningPunches();
+  }
   const planningWide = currentPage === "planning" && canLoadPlanningPunches();
   if (!canViewTeamPunches() && !planningWide) {
     appData.teamPunches = [];
@@ -3359,7 +3441,7 @@ function leaveQueryRange(monthRef = getLeaveCalendarMonth()) {
   return { start: monthStart, end: monthEnd };
 }
 
-async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth()) {
+async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth(), userIdsOverride) {
   if (!canViewTeamLeaveCalendar()) {
     appData.teamLeaveRequests = [];
     return [];
@@ -3367,11 +3449,15 @@ async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth()) {
 
   const { start: monthStart, end: monthEnd } = leaveQueryRange(monthRef);
 
-  const userIds = hasOrgWideAccess()
-    ? appData.orgProfiles.map((profile) => profile.id)
-    : getDirectReportProfiles().map((profile) => profile.id);
+  const userIds = userIdsOverride === null
+    ? null
+    : Array.isArray(userIdsOverride)
+      ? userIdsOverride
+      : hasOrgWideAccess()
+        ? appData.orgProfiles.map((profile) => profile.id)
+        : getDirectReportProfiles().map((profile) => profile.id);
 
-  if (!userIds.length) {
+  if (Array.isArray(userIds) && !userIds.length) {
     appData.teamLeaveRequests = [];
     return [];
   }
@@ -3379,26 +3465,31 @@ async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth()) {
   const result = await withSupabaseRetry(async () => {
     const fullSelect = "id, user_id, leave_type, start_date, end_date, days, hours, unit, motif, attachment_name, workflow_step, comment, status, created_at, profiles(full_name, email)";
     const baseSelect = "id, user_id, leave_type, start_date, end_date, days, comment, status, created_at, profiles(full_name, email)";
-    let response = await supabaseClient
-      .from("leave_requests")
-      .select(fullSelect)
-      .lte("start_date", monthEnd)
-      .gte("end_date", monthStart)
-      .in("user_id", userIds)
-      .order("start_date", { ascending: true })
-      .limit(TEAM_LEAVE_LIMIT);
-    if (response.error && errorMentionsAny(response.error, LEAVE_GTA_FIELDS)) {
-      response = await supabaseClient
+    const leaveQuery = (columns, ids) => {
+      let query = supabaseClient
         .from("leave_requests")
-        .select(baseSelect)
+        .select(columns)
         .lte("start_date", monthEnd)
         .gte("end_date", monthStart)
-        .in("user_id", userIds)
         .order("start_date", { ascending: true })
         .limit(TEAM_LEAVE_LIMIT);
+      if (Array.isArray(ids)) query = query.in("user_id", ids);
+      return query;
+    };
+    const runLeaveQuery = async (columns) => {
+      if (!Array.isArray(userIds) || userIds.length <= 80) {
+        const response = await leaveQuery(columns, userIds);
+        if (response.error) throw response.error;
+        return response.data || [];
+      }
+      return fetchRowsInUserChunks((ids) => leaveQuery(columns, ids), userIds);
+    };
+    try {
+      return await runLeaveQuery(fullSelect);
+    } catch (error) {
+      if (!errorMentionsAny(error, LEAVE_GTA_FIELDS)) throw error;
+      return runLeaveQuery(baseSelect);
     }
-    if (response.error) throw response.error;
-    return response.data;
   });
 
   appData.teamLeaveRequests = result || [];
@@ -3406,7 +3497,11 @@ async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth()) {
 }
 
 function getCalendarLeaveRequests() {
-  const own = getLeaveRequests()
+  const stored = getLeaveRequests();
+  const visibleToMe = hasOrgWideAccess() || hasDirectReports()
+    ? stored
+    : stored.filter((request) => (request.userId || request.user_id) === session?.user?.id);
+  const own = visibleToMe
     .filter((request) => isLeaveStatusVisible(request.status))
     .map((request) => ({
       ...request,
@@ -4006,7 +4101,7 @@ function getNavigationItems() {
   const items = navigation.filter(([pageId]) => isNavPageVisible(pageId));
   const pointeuseIndex = items.findIndex(([pageId]) => pageId === "pointeuse");
   if (canViewGlobal()) {
-    items.splice(pointeuseIndex + 1, 0, ["global", "Global"]);
+    items.splice(pointeuseIndex + 1, 0, ["global", "Rapport"]);
   }
   if (canViewTeamPunches()) {
     const insertAfter = items.findIndex(([pageId]) => pageId === "global");
@@ -4529,7 +4624,7 @@ function renderUserAccountSection() {
               ${teleworkDaysOptions(editing?.telework_days, editing)}
             </select>
           </label>
-          <p class="hierarchy-meta">Aucun, 1, 2 ou 3 jours par semaine. Sans règle enregistrée, R&amp;D reste à 3 jours et CS / CES à 2 jours. CS / CES chôment les jours fériés français, R&amp;D les jours fériés marocains.</p>
+          <p class="hierarchy-meta">Aucun, 1, 2 ou 3 jours par semaine. Sans règle enregistrée, R&amp;D reste à 3 jours et CS / CES / Administration à 2 jours. CS / CES chôment les jours fériés français, R&amp;D et Administration les jours fériés marocains.</p>
           ${renderModuleAccessEditor(editingProfile || editing)}
           ${editingProfile && coreDossierLines(editingProfile).length ? `
             <p class="hierarchy-meta">Dossier Core RH, repris du fichier employés. Une case vide du fichier ne l'efface pas.</p>
@@ -4716,7 +4811,7 @@ function renderAdminAssignPanel(count = getFilteredAdminProfiles().length) {
       <form id="admin-assign-form" class="feature-form admin-user-assign-form">
         <p class="hierarchy-meta" id="admin-assign-preview">${escapeHtml(adminAssignPreviewText(count))}</p>
         <p class="hierarchy-meta">Choisir un rôle applique les droits Lecture / Écriture de ce rôle. Le détail se règle avec Gérer. Les RH, un administrateur ou un créateur peut le faire.</p>
-        <p class="hierarchy-meta">Par défaut, CS et CES chôment les jours fériés français, R&amp;D les jours fériés marocains.</p>
+        <p class="hierarchy-meta">Par défaut, CS et CES chôment les jours fériés français, R&amp;D et Administration les jours fériés marocains.</p>
         ${adminAssignNotice ? `<p class="planning-import-notice">${escapeHtml(adminAssignNotice)}</p>` : ""}
         <div class="form-row">
           <label>
@@ -4777,7 +4872,7 @@ function parseAdminAssignPatch(data) {
   const holiday = String(data.get("holiday_calendar") || "");
   if (holiday === "ma" || holiday === "fr") patch.holiday_calendar = holiday;
   const shift = String(data.get("shift_code") || "").toLowerCase();
-  if (["cs", "ces", "rnd"].includes(shift)) {
+  if (["cs", "ces", "rnd", "adm"].includes(shift)) {
     patch.shift_code = shift;
     if (!patch.holiday_calendar) patch.holiday_calendar = defaultHolidayCalendarForShift(shift);
   }
@@ -6712,7 +6807,10 @@ function leaveTypeKey(type) {
 }
 
 function getLeaveBalances() {
-  const requests = getLeaveRequests();
+  const allRequests = getLeaveRequests();
+  const requests = hasOrgWideAccess() || hasDirectReports()
+    ? allRequests
+    : allRequests.filter((request) => (request.userId || request.user_id) === session?.user?.id);
   const profile = appData.profile;
   const accruedCp = accruedLeaveDays(profile);
   const recup = recoveryDaysForYear(new Date().getFullYear(), profile);
@@ -8397,13 +8495,18 @@ function leaveRows(requests) {
   return requests.map((request) => {
     const typeLabel = escapeHtml(request.type || "Congé");
     const motif = request.motif ? `<br><small>${escapeHtml(request.motif)}</small>` : "";
+    const departure = String(request.motif || request.comment || "").match(/\b(\d{2}:\d{2})\b/);
     const quantity = leaveIsHoursUnit(request.type)
-      ? `${escapeHtml(String(request.hours || 0))} h`
+      ? (departure ? escapeHtml(departure[1]) : `${escapeHtml(String(request.hours || 0))} h`)
       : `${escapeHtml(String(request.days ?? 0))} jour${Number(request.days) > 1 ? "s" : ""} ouvré${Number(request.days) > 1 ? "s" : ""}`;
+    const sameDay = request.start && request.start === request.end;
+    const period = sameDay && leaveIsHoursUnit(request.type)
+      ? escapeHtml(formatDate(request.start))
+      : `${escapeHtml(formatDate(request.start))} - ${escapeHtml(formatDate(request.end))}`;
     return `
     <tr>
       <td>${typeLabel}${motif}</td>
-      <td>${escapeHtml(formatDate(request.start))} - ${escapeHtml(formatDate(request.end))}</td>
+      <td>${period}</td>
       <td>${quantity}</td>
       <td>${escapeHtml(request.attachment_name || request.attachmentName || "—")}</td>
       <td>${badge(request.status)}</td>
@@ -9759,7 +9862,8 @@ const PLANNING_DEPTS = [
   { id: "all", label: "Tous", hint: "Tous les agents du périmètre, y compris le planning importé." },
   { id: "rnd", label: "R&D", hint: "8h + pause · 3 j. de télétravail par semaine." },
   { id: "cs", label: "CS", hint: "08h–17h · 2 j. de télétravail par semaine." },
-  { id: "ces", label: "CES", hint: "08h–17h · 2 j. de télétravail par semaine." }
+  { id: "ces", label: "CES", hint: "08h–17h · 2 j. de télétravail par semaine." },
+  { id: "adm", label: "Administration", hint: "08h–17h · 2 j. de télétravail par semaine." }
 ];
 
 const PLANNING_CODES = [
@@ -9784,7 +9888,7 @@ const PLANNING_CODES = [
 
 const PLANNING_COMPUTED_CODES = new Set(["RE", "DP", "EC", "AB"]);
 const PLANNING_ABSENCE_CODES = new Set(["CP", "AJ", "AI", "MA", "PA", "SS", "RC", "MP", "SP", "FER"]);
-const PLANNING_EDIT_CODES = PLANNING_CODES.filter((item) => !PLANNING_COMPUTED_CODES.has(item.code));
+const PLANNING_MANUAL_CODES = PLANNING_CODES.filter((item) => item.code === "PR" || item.code === "TT" || item.code === "DP");
 
 const PLANNING_KIND_MAP = {
   P: "PR", PRES: "PR", PRESENT: "PR", PRESENCE: "PR", PR: "PR",
@@ -10471,6 +10575,7 @@ function importedPlannedHours(userId, dayKey) {
 
 function planningEntriesRange() {
   const month = planningMonthRange();
+  if (currentPage === "planning") return { start: month.start, end: month.end };
   let start = month.start;
   let end = month.end;
   const eds = getEdsRange();
@@ -10493,12 +10598,26 @@ async function loadPlanningEntries() {
     return appData.planningEntries;
   }
   const range = planningEntriesRange();
-  const { data, error } = await supabaseClient
-    .from("planning_entries")
-    .select("id, user_id, work_date, slot, kind, hours, department, structure, location, note, source, matricule, created_by, created_at")
-    .gte("work_date", range.start)
-    .lte("work_date", range.end)
-    .limit(PLANNING_ENTRY_LIMIT);
+  const ids = currentPage === "planning" ? planningScopeUserIds() : null;
+  if (currentPage === "planning" && ids && !ids.length) {
+    appData.planningEntries = [];
+    return [];
+  }
+  let data = [];
+  let error = null;
+  try {
+    data = await fetchRowsInUserChunks(
+      () => supabaseClient
+        .from("planning_entries")
+        .select("id, user_id, work_date, slot, kind, hours, department, structure, location, note, source, matricule, created_by, created_at")
+        .gte("work_date", range.start)
+        .lte("work_date", range.end)
+        .limit(PLANNING_ENTRY_LIMIT),
+      currentPage === "planning" ? ids : null
+    );
+  } catch (caught) {
+    error = caught;
+  }
   if (error) {
     const message = String(error.message || "");
     if (message.includes("does not exist") || message.includes("planning_entries")) {
@@ -10584,6 +10703,7 @@ function mapEmployeeShift(bu, subBu, job) {
   const text = foldPlanningToken([bu, subBu, job].join(" "));
   if (/(r d|r&d|\brnd\b|recherche)/.test(text)) return "rnd";
   if (/\bces\b/.test(text)) return "ces";
+  if (/administration|administratif/.test(text)) return "adm";
   return "cs";
 }
 
@@ -10771,10 +10891,11 @@ function planningDaysOfMonth(cursor = getPlanningCursor()) {
 
 function planningDeptOf(profile) {
   const code = String(profile?.shift_code || "").toLowerCase();
-  if (code === "rnd" || code === "ces" || code === "cs") return code;
+  if (code === "rnd" || code === "ces" || code === "cs" || code === "adm") return code;
   const dept = String(profile?.department || profile?.job_title || "").toLowerCase();
   if (dept.includes("r&d") || dept.includes("r et d") || /(recherche|\brnd\b|\brd\b)/.test(dept)) return "rnd";
   if (/\bces\b/.test(dept)) return "ces";
+  if (/administration|administratif/.test(dept)) return "adm";
   return "cs";
 }
 
@@ -10823,7 +10944,7 @@ function renderPlanningDelayInbox(model) {
     canReview: canReviewDelay,
     fold: true,
     guide: "planning-delays",
-    intro: `Vacation ${deptLabel}. Un traffic manager ou un resource manager voit tous les collaborateurs affectés de cette vacation (R&D, CS ou CES), y compris ceux en congé. Validez le retard s'il est réel, ou rectifiez l'heure d'arrivée.`
+    intro: `Vacation ${deptLabel}. Un traffic manager ou un resource manager voit tous les collaborateurs affectés de cette vacation (R&D, CS, CES ou Administration), y compris ceux en congé. Validez le retard s'il est réel, ou rectifiez l'heure d'arrivée.`
   });
 }
 
@@ -10923,6 +11044,15 @@ function isClosedPlanningDay(dayKey) {
   return String(dayKey || "").slice(0, 10) < companyDateKey();
 }
 
+function planningArrivalDue(profile, dayKey) {
+  const key = String(dayKey || "").slice(0, 10);
+  const today = companyDateKey();
+  if (key < today) return true;
+  if (key > today) return false;
+  const start = minutesFromHhmm(getActiveShift(profile, key).start);
+  return companyMinutesOfDay(new Date()) >= start;
+}
+
 function canJustifyAbsence(userId) {
   if (!userId) return false;
   if (userId === session?.user?.id) return isAdmin();
@@ -10942,7 +11072,7 @@ function hasPunchOnPlanningDay(userId, dayKey) {
 }
 
 function isUnjustifiedAbsenceDay(profile, dayKey, options = {}) {
-  if (!profile?.id || !isClosedPlanningDay(dayKey)) return false;
+  if (!profile?.id || !planningArrivalDue(profile, dayKey)) return false;
   let slots = options.slots;
   if (slots === undefined) {
     const found = planningDaySlots(profile.id, dayKey);
@@ -10989,12 +11119,12 @@ function listUnjustifiedAbsencesFromModel(model) {
 
 function countPendingUnjustifiedAbsences() {
   if (!canViewPlanning()) return 0;
-  if (!(isHr() || hasDirectReports())) return 0;
+  if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return 0;
   return listUnjustifiedAbsencesFromModel(buildPlanningModel()).length;
 }
 
 function renderUnjustifiedAbsenceInbox(model) {
-  if (!(isHr() || hasDirectReports())) return "";
+  if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return "";
   const pending = listUnjustifiedAbsencesFromModel(model);
   const totalPages = Math.max(1, Math.ceil(pending.length / AI_INBOX_PAGE_SIZE));
   let page = Number(planningState.aiPage) || 1;
@@ -11007,9 +11137,9 @@ function renderUnjustifiedAbsenceInbox(model) {
   const absenceCount = `${pending.length} absence${pending.length > 1 ? "s" : ""}`;
   return `
     <details class="planning-fold" data-planning-fold="unjustified"${planningState.aiOpen ? " open" : ""}>
-      <summary>Absences injustifiées à justifier <span class="hierarchy-result-count">${absenceCount}</span></summary>
+      <summary>Absences injustifiées <span class="hierarchy-result-count">${absenceCount}</span></summary>
       <div class="planning-fold-body">
-      <p class="hierarchy-meta">Un collaborateur planifié sans pointage reste en <strong>absence injustifiée (AI)</strong> jusqu'à validation par le traffic manager (N+1) ou le RH. La validation passe le jour en <strong>absence justifiée (AJ)</strong>.</p>
+      <p class="hierarchy-meta">Un collaborateur planifié sans pointage apparaît ici pour le traffic manager, le resource manager et le manager. Dès qu'il pointe, la ligne disparaît. S'il pointe en retard, le retard s'affiche dans <strong>Retards à valider</strong>. La justification se fait dans l'autre outil.</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -11017,7 +11147,6 @@ function renderUnjustifiedAbsenceInbox(model) {
               <th>Collaborateur</th>
               <th>Date</th>
               <th>Statut</th>
-              <th></th>
             </tr>
           </thead>
           <tbody>
@@ -11027,11 +11156,8 @@ function renderUnjustifiedAbsenceInbox(model) {
                   <td><strong>${escapeHtml(item.name)}</strong></td>
                   <td>${formatDate(item.dayKey)}</td>
                   <td>${badge("Absence injustifiée")}</td>
-                  <td class="delay-review-actions">
-                    <button type="button" class="primary" data-absence-justify data-user-id="${escapeHtml(item.userId)}" data-day-key="${escapeHtml(item.dayKey)}">Justifier</button>
-                  </td>
                 </tr>`).join("")
-              : `<tr><td colspan="4" class="empty-cell">Aucune absence injustifiée à justifier sur ce mois.</td></tr>`}
+              : `<tr><td colspan="3" class="empty-cell">Aucune absence injustifiée sur ce mois.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -11408,9 +11534,16 @@ async function submitJustifyAbsence({ userId, dayKey, comment, attachmentName })
   saveStore("leaveRequests", requests);
 }
 
+function planningOwnView() {
+  return !hasOrgWideAccess() && !hasDirectReports() && !isPlanningVacationLead();
+}
+
 function buildPlanningModel() {
   const forcedDept = trafficVacationDept();
   if (forcedDept) planningState.dept = forcedDept;
+  else if (planningOwnView()) planningState.dept = planningDeptOf(appData.profile || {});
+  const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}`;
+  if (planningModelMemo.key === memoKey && planningModelMemo.model) return planningModelMemo.model;
   const cursor = getPlanningCursor();
   const range = planningMonthRange(cursor);
   const days = planningDaysOfMonth(cursor);
@@ -11431,8 +11564,19 @@ function buildPlanningModel() {
   };
 
   const imported = planningSlotsByUserDay();
+  const dailyByKey = new Map();
+  daily.forEach((row) => dailyByKey.set(`${row.userId}|${row.dayKey}`, row));
+  const leavesByUser = new Map();
+  leaves.forEach((item) => {
+    const id = item.userId || item.user_id;
+    if (!id) return;
+    const bucket = leavesByUser.get(id);
+    if (bucket) bucket.push(item);
+    else leavesByUser.set(id, [item]);
+  });
   const rows = profiles.map((profile) => {
     const cells = {};
+    const userLeaves = leavesByUser.get(profile.id) || [];
     days.forEach((dayKey) => {
       const slots = imported.get(`${profile.id}|${dayKey}`);
       const plannedHours = slots
@@ -11440,10 +11584,8 @@ function buildPlanningModel() {
         : null;
       const plannedAbsence = Boolean(slots && slots.some((item) => PLANNING_ABSENCE_CODES.has(item.kind)));
       const working = plannedHours == null ? isWorkingDayKey(dayKey, profile) : (plannedHours > 0 || plannedAbsence);
-      const dayRow = daily.find((row) => row.userId === profile.id && row.dayKey === dayKey);
-      const dayLeaves = leaves.filter((item) => (
-        (item.userId || item.user_id) === profile.id && leaveCoversPlanningDay(item, dayKey)
-      ));
+      const dayRow = dailyByKey.get(`${profile.id}|${dayKey}`) || null;
+      const dayLeaves = userLeaves.filter((item) => leaveCoversPlanningDay(item, dayKey));
       const codes = [];
       const notes = [];
       if (!slots && isHolidayKey(dayKey, profile)) {
@@ -11503,7 +11645,7 @@ function buildPlanningModel() {
       } else if (isUnjustifiedAbsenceDay(profile, dayKey, { slots, dayRow: dayRow || null, dayLeaves })) {
         codes.length = 0;
         codes.push("AI");
-        notes.push("Absence injustifiée — en attente de justification par le manager ou le RH");
+        notes.push("Absence injustifiée — aucun pointage. La ligne disparaît dès que le collaborateur pointe.");
         logs.push({ dayKey, name: profile.full_name, kind: "AI", detail: "Jour ouvré sans pointage ni demande validée", source: "écart" });
         gapAgents.unjustified.add(profile.id);
       } else if (working && !dayLeaves.length && !plannedAbsence) {
@@ -11540,7 +11682,9 @@ function buildPlanningModel() {
   });
 
   logs.sort((a, b) => String(b.dayKey).localeCompare(String(a.dayKey)) || String(a.name).localeCompare(String(b.name), "fr"));
-  return { cursor, range, days, dept, flexible, profiles, rows, logs, gapAgents };
+  const model = { cursor, range, days, dept, flexible, profiles, rows, logs, gapAgents };
+  planningModelMemo = { key: memoKey, model };
+  return model;
 }
 
 /* planningPage() moved to pages/planning.js */
@@ -11596,7 +11740,7 @@ function planningAssignWorkDates(start, end, mode) {
 }
 
 function buildMassPlanningEntries(profiles, options) {
-  const allowed = Object.fromEntries(PLANNING_CODES.map((item) => [item.code, true]));
+  const allowed = Object.fromEntries(PLANNING_MANUAL_CODES.map((item) => [item.code, true]));
   const kind = allowed[String(options.kind || "PR").toUpperCase()] ? String(options.kind).toUpperCase() : "PR";
   const hours = Math.max(0, Math.min(12, Number(options.hours || 0)));
   const split = options.split === "half" && hours > 0;
@@ -11681,7 +11825,7 @@ async function savePlanningEntries(entries, { replaceFrom, replaceTo, userIds })
 }
 
 async function applyMassShiftCode(profiles, shiftCode) {
-  if (!shiftCode || !["cs", "ces", "rnd"].includes(shiftCode)) return 0;
+  if (!shiftCode || !["cs", "ces", "rnd", "adm"].includes(shiftCode)) return 0;
   let count = 0;
   const pending = [];
   profiles.forEach((profile) => {
@@ -11704,7 +11848,7 @@ async function applyMassShiftCode(profiles, shiftCode) {
   return count;
 }
 
-const TT_QUOTA_BY_DEPT = { rnd: 3, cs: 2, ces: 2 };
+const TT_QUOTA_BY_DEPT = { rnd: 3, cs: 2, ces: 2, adm: 2 };
 
 function ttQuotaForDept(dept) {
   return TT_QUOTA_BY_DEPT[String(dept || "").toLowerCase()] || 2;
@@ -11991,7 +12135,7 @@ function keptPlanningAbsenceEntries(profiles, start, end) {
 }
 
 async function applyTtRotationMonth() {
-  if (!canImportPlanning()) throw new Error("Seul un manager, un traffic manager ou un administrateur peut générer le planning.");
+  if (!canGeneratePlanning()) throw new Error("Seul le RH, le traffic manager ou le resource manager peut générer le planning.");
   const profiles = getPlanningProfiles("all");
   if (!profiles.length) throw new Error("Aucun collaborateur sur le planning.");
   const cursor = getPlanningCursor();
@@ -12133,7 +12277,7 @@ function renderPlanningAssignPanel() {
           <label>
             Périmètre
             <select name="scope" id="planning-assign-scope">
-              <option value="shift"${scope === "shift" ? " selected" : ""}>Vacation (CS / CES / R&amp;D)</option>
+              <option value="shift"${scope === "shift" ? " selected" : ""}>Vacation (CS / CES / R&amp;D / Administration)</option>
               <option value="department"${scope === "department" ? " selected" : ""}>Équipe (département)</option>
               <option value="manager"${scope === "manager" ? " selected" : ""}>Équipe d'un manager</option>
               <option value="collaborator"${scope === "collaborator" ? " selected" : ""}>Collaborateur</option>
@@ -12165,7 +12309,7 @@ function renderPlanningAssignPanel() {
           <label>
             Type
             <select name="kind">
-              ${PLANNING_CODES.map((item) => `<option value="${item.code}"${(assign.kind || "PR") === item.code ? " selected" : ""}>${item.code} · ${escapeHtml(item.label)}</option>`).join("")}
+              ${PLANNING_MANUAL_CODES.map((item) => `<option value="${item.code}"${(assign.kind || "PR") === item.code ? " selected" : ""}>${item.code} · ${escapeHtml(item.label)}</option>`).join("")}
               <option value="clear"${assign.kind === "clear" ? " selected" : ""}>Effacer le planning</option>
             </select>
           </label>
@@ -12189,6 +12333,7 @@ function renderPlanningAssignPanel() {
             <option value="">Inchangée</option>
             <option value="cs"${assign.shiftCode === "cs" ? " selected" : ""}>CS · 08h–17h</option>
             <option value="ces"${assign.shiftCode === "ces" ? " selected" : ""}>CES · 08h–17h</option>
+            <option value="adm"${assign.shiftCode === "adm" ? " selected" : ""}>Administration · 08h–17h</option>
             <option value="rnd"${assign.shiftCode === "rnd" ? " selected" : ""}>R&amp;D · horaire souple</option>
           </select>
         </label>
@@ -12216,15 +12361,335 @@ function filterPlanningModel(model) {
   };
 }
 
+function planningMondayOf(date) {
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const weekday = day.getDay() || 7;
+  day.setDate(day.getDate() - weekday + 1);
+  return day;
+}
+
+function planningIsoWeek(date) {
+  const utc = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const weekday = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - weekday);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  return Math.ceil((((utc - yearStart) / 86400000) + 1) / 7);
+}
+
+const RND_BU_PRESETS = [
+  { id: "tt", tone: "tt", title: "Télétravail", detail: "Retail + Entreprise", badge: "", badgeTone: "" },
+  { id: "retail", tone: "site", title: "Retail sur site", detail: "Entreprise en télétravail", badge: "", badgeTone: "" },
+  { id: "entreprise", tone: "site", title: "Entreprise sur site", detail: "Retail en télétravail", badge: "", badgeTone: "" },
+  { id: "common", tone: "common", title: "Jour commun", detail: "Retail + Entreprise sur site", badge: "", badgeTone: "" },
+  { id: "hr", tone: "site", title: "Entreprise HR sur site", detail: "Autres équipes en télétravail", badge: "Entreprise HR", badgeTone: "hr" }
+];
+
+function normalizeRndBuOverrides(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out = {};
+  Object.keys(value).sort().forEach((key) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
+    const item = value[key];
+    if (!item || typeof item !== "object") return;
+    const tone = ["tt", "site", "common"].includes(item.tone) ? item.tone : "site";
+    const title = String(item.title || "").trim().slice(0, 80);
+    if (!title) return;
+    const badge = String(item.badge || "").trim().slice(0, 40);
+    out[key] = {
+      tone,
+      title,
+      detail: String(item.detail || "").trim().slice(0, 120),
+      badge,
+      badgeTone: badge && item.badgeTone === "hr" ? "hr" : ""
+    };
+  });
+  const keys = Object.keys(out);
+  if (keys.length <= 500) return out;
+  const trimmed = {};
+  keys.slice(-500).forEach((key) => { trimmed[key] = out[key]; });
+  return trimmed;
+}
+
+function getRndBuOverrides() {
+  if (!rndBuOverrides) {
+    rndBuOverrides = normalizeRndBuOverrides(usesDatabase() ? {} : loadStore("rndBuCalendar", {}));
+  }
+  return rndBuOverrides;
+}
+
+async function loadRndBuCalendar() {
+  if (!usesDatabase() || !session?.user) {
+    rndBuOverrides = normalizeRndBuOverrides(loadStore("rndBuCalendar", {}));
+    return rndBuOverrides;
+  }
+  const { data, error } = await supabaseClient
+    .from("app_settings")
+    .select("value")
+    .eq("key", "rnd_bu_calendar")
+    .maybeSingle();
+  if (error) {
+    rndBuOverrides = rndBuOverrides || {};
+    return rndBuOverrides;
+  }
+  rndBuOverrides = normalizeRndBuOverrides(data?.value);
+  return rndBuOverrides;
+}
+
+async function saveRndBuDay(dateKey, value) {
+  if (!canGeneratePlanning()) {
+    throw new Error("Seul le RH, le traffic manager ou le resource manager peut modifier ce calendrier.");
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ""))) throw new Error("Journée invalide.");
+  const next = { ...getRndBuOverrides() };
+  if (!value) delete next[dateKey];
+  else next[dateKey] = normalizeRndBuOverrides({ [dateKey]: value })[dateKey];
+  if (value && !next[dateKey]) throw new Error("Journée invalide.");
+  const stored = normalizeRndBuOverrides(next);
+  if (!usesDatabase()) {
+    rndBuOverrides = stored;
+    saveStore("rndBuCalendar", stored);
+    return;
+  }
+  const { error } = await supabaseClient
+    .from("app_settings")
+    .upsert({ key: "rnd_bu_calendar", value: stored }, { onConflict: "key" });
+  if (error) throw error;
+  rndBuOverrides = stored;
+}
+
+function rndOnsiteDay(weekNumber, weekdayIndex) {
+  const odd = weekNumber % 2 === 1;
+  const oddWeek = [
+    { tone: "tt", title: "Télétravail", detail: "Retail + Entreprise" },
+    { tone: "site", title: "Retail sur site", detail: "Entreprise en télétravail" },
+    { tone: "site", title: "Entreprise sur site", detail: "Retail en télétravail" },
+    { tone: "tt", title: "Télétravail", detail: "Retail + Entreprise" },
+    { tone: "common", title: "Jour commun", detail: "Retail + Entreprise sur site" }
+  ];
+  const evenWeek = [
+    { tone: "site", title: "Entreprise sur site", detail: "Retail en télétravail", badge: "HR inclus" },
+    { tone: "site", title: "Entreprise HR sur site", detail: "Autres équipes en télétravail", badge: "Entreprise HR", badgeTone: "hr" },
+    { tone: "common", title: "Jour commun", detail: "Retail + Entreprise sur site", badge: "HR inclus" },
+    { tone: "tt", title: "Télétravail", detail: "Retail + Entreprise" },
+    { tone: "site", title: "Retail sur site", detail: "Entreprise en télétravail" }
+  ];
+  return (odd ? oddWeek : evenWeek)[weekdayIndex];
+}
+
+const RND_HOLIDAY_NAMES = {
+  "2026-01-01": "Nouvel an",
+  "2026-01-11": "Manifeste de l'indépendance",
+  "2026-05-01": "Fête du Travail",
+  "2026-07-30": "Fête du Trône",
+  "2026-08-14": "Allégeance de Oued Eddahab",
+  "2026-08-20": "Révolution du Roi et du Peuple",
+  "2026-08-21": "Fête de la Jeunesse",
+  "2026-11-06": "Marche verte",
+  "2026-11-18": "Fête de l'Indépendance"
+};
+
+function rndHolidayDay(dateKey) {
+  const key = String(dateKey || "").slice(0, 10);
+  if (!holidaysForCalendar("ma").includes(key)) return null;
+  return {
+    tone: "holiday",
+    title: "Jour férié",
+    detail: RND_HOLIDAY_NAMES[key] || "Calendrier marocain",
+    badge: "",
+    badgeTone: ""
+  };
+}
+
+function rndBuDayModel(date) {
+  const dateKey = toDateKey(date);
+  return rndHolidayDay(dateKey) || rndOnsiteDay(planningIsoWeek(planningMondayOf(date)), date.getDay() - 1);
+}
+
+function renderRndOnsiteCalendar(model) {
+  if (!model || model.dept !== "rnd") return "";
+  const cursor = model.cursor instanceof Date ? model.cursor : getPlanningCursor();
+  const monthStart = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+  const monthEnd = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0);
+  const stamp = (date) => `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}`;
+  const monthLabel = monthStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  const title = monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1);
+  const canEdit = canGeneratePlanning();
+  const overrides = getRndBuOverrides();
+  const weeks = [];
+  for (let monday = planningMondayOf(monthStart); monday <= monthEnd; monday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7)) {
+    const days = [];
+    for (let index = 0; index < 5; index += 1) {
+      const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index);
+      const dateKey = toDateKey(date);
+      const base = rndHolidayDay(dateKey) || rndOnsiteDay(planningIsoWeek(monday), index);
+      const custom = overrides[dateKey];
+      days.push({ date, dateKey, edited: Boolean(custom), ...(custom || base) });
+    }
+    const friday = days[4].date;
+    weeks.push({
+      number: planningIsoWeek(monday),
+      range: `${stamp(monday)} → ${stamp(friday)}`,
+      days
+    });
+  }
+  const head = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"]
+    .map((label) => `<th>${label}</th>`)
+    .join("");
+  const body = weeks.map((week) => `
+    <tr>
+      <th class="rnd-bu-week">
+        <strong>S${week.number}</strong>
+        <span>${escapeHtml(week.range)}</span>
+      </th>
+      ${week.days.map((day) => `
+        <td class="rnd-bu-day rnd-bu-day--${day.tone}${day.edited ? " is-edited" : ""}">
+          ${canEdit
+            ? `<button type="button" class="rnd-bu-hit" data-rnd-bu-day="${escapeHtml(day.dateKey)}" aria-label="${escapeHtml(`Modifier ${stamp(day.date)} · ${day.title}`)}">`
+            : `<div class="rnd-bu-hit">`}
+            <div class="rnd-bu-top">
+              <span class="rnd-bu-date">${stamp(day.date)}</span>
+              ${day.badge ? `<span class="rnd-bu-badge${day.badgeTone === "hr" ? " rnd-bu-badge--hr" : ""}">${escapeHtml(day.badge)}</span>` : ""}
+            </div>
+            <strong>${escapeHtml(day.title)}</strong>
+            <small>${escapeHtml(day.detail)}</small>
+          ${canEdit ? "</button>" : "</div>"}
+        </td>`).join("")}
+    </tr>`).join("");
+  return `
+    <article class="card rnd-bu-card" data-guide="planning-rnd-bu">
+      <header class="rnd-bu-head">
+        <h3>${escapeHtml(title)}</h3>
+        <p>2 jours sur site par semaine : 1 jour commun + 1 jour BU. Les jours fériés marocains sont chômés.${canEdit ? " Cliquez un jour pour modifier le type, le détail et le badge." : ""}</p>
+      </header>
+      <div class="rnd-bu-wrap">
+        <table class="rnd-bu-calendar">
+          <thead>
+            <tr>
+              <th class="rnd-bu-week"></th>
+              ${head}
+            </tr>
+          </thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+    </article>`;
+}
+
+function closeRndBuDayDialog() {
+  document.getElementById("rnd-bu-day-overlay")?.remove();
+}
+
+function openRndBuDayDialog(dateKey) {
+  if (!canGeneratePlanning() || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ""))) return;
+  closeRndBuDayDialog();
+  const date = parseLocalDate(dateKey);
+  const holiday = rndHolidayDay(dateKey);
+  const override = getRndBuOverrides()[dateKey];
+  const current = override || rndBuDayModel(date);
+  const presetId = override
+    ? (RND_BU_PRESETS.find((item) => item.title === current.title)?.id || "tt")
+    : (holiday ? "holiday" : (RND_BU_PRESETS.find((item) => item.title === current.title)?.id || "tt"));
+  const badgeValue = current.badge === "HR inclus" || current.badge === "Entreprise HR" ? current.badge : "";
+  const overlay = document.createElement("div");
+  overlay.id = "rnd-bu-day-overlay";
+  overlay.className = "punch-rectify-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "rnd-bu-day-title");
+  overlay.innerHTML = `
+    <form id="rnd-bu-day-form" class="punch-rectify-card">
+      <h3 id="rnd-bu-day-title">Modifier le jour</h3>
+      <p class="hierarchy-meta">${escapeHtml(formatDate(dateKey))}${holiday ? ` · ${escapeHtml(holiday.detail)}` : ""}</p>
+      <label>
+        Type
+        <select name="preset">
+          ${holiday ? `<option value="holiday"${presetId === "holiday" ? " selected" : ""}>Jour férié</option>` : ""}
+          ${RND_BU_PRESETS.map((item) => `<option value="${item.id}"${item.id === presetId ? " selected" : ""}>${escapeHtml(item.title)}</option>`).join("")}
+        </select>
+      </label>
+      <label>
+        Détail
+        <input type="text" name="detail" maxlength="120" value="${escapeHtml(current.detail || "")}">
+      </label>
+      <label>
+        Badge
+        <select name="badge">
+          <option value=""${badgeValue === "" ? " selected" : ""}>Aucun</option>
+          <option value="HR inclus"${badgeValue === "HR inclus" ? " selected" : ""}>HR inclus</option>
+          <option value="Entreprise HR"${badgeValue === "Entreprise HR" ? " selected" : ""}>Entreprise HR</option>
+        </select>
+      </label>
+      <div class="punch-rectify-actions">
+        <button type="button" class="outline-button" data-rnd-bu-reset>Revenir au modèle</button>
+        <button type="button" class="outline-button" data-rnd-bu-close>Annuler</button>
+        <button type="submit" class="primary">Enregistrer</button>
+      </div>
+    </form>`;
+  const close = () => closeRndBuDayDialog();
+  const persist = async (value) => {
+    appData.loading = true;
+    appData.error = "";
+    close();
+    renderApp();
+    try {
+      await saveRndBuDay(dateKey, value);
+    } catch (error) {
+      appData.error = formatAppError(error);
+    } finally {
+      appData.loading = false;
+      renderApp();
+    }
+  };
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) close();
+  });
+  overlay.querySelector("[data-rnd-bu-close]")?.addEventListener("click", close);
+  overlay.querySelector("[name='preset']")?.addEventListener("change", (event) => {
+    const detail = overlay.querySelector("[name='detail']");
+    const badge = overlay.querySelector("[name='badge']");
+    if (event.currentTarget.value === "holiday") {
+      if (detail) detail.value = holiday?.detail || "Jour férié";
+      if (badge) badge.value = "";
+      return;
+    }
+    const preset = RND_BU_PRESETS.find((item) => item.id === event.currentTarget.value);
+    if (preset && detail) detail.value = preset.detail;
+    if (preset && badge) badge.value = preset.badge || "";
+  });
+  overlay.querySelector("[data-rnd-bu-reset]")?.addEventListener("click", () => {
+    persist(null);
+  });
+  overlay.querySelector("#rnd-bu-day-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    if (String(data.get("preset") || "") === "holiday") {
+      persist(null);
+      return;
+    }
+    const preset = RND_BU_PRESETS.find((item) => item.id === String(data.get("preset") || "")) || RND_BU_PRESETS[0];
+    const badge = String(data.get("badge") || "");
+    persist({
+      tone: preset.tone,
+      title: preset.title,
+      detail: String(data.get("detail") || ""),
+      badge,
+      badgeTone: badge === "Entreprise HR" ? "hr" : ""
+    });
+  });
+  document.body.appendChild(overlay);
+  overlay.querySelector("[name='preset']")?.focus();
+}
+
 function renderPlanningGrid(model) {
   if (!model.profiles.length) {
     const empty = tableSearchQuery("planning").trim()
       ? "Aucun collaborateur ne correspond à votre recherche."
-      : "Aucun collaborateur sur ce planning. Vérifiez la vacation (CS / CES / R&amp;D) dans Administration.";
+      : "Aucun collaborateur sur ce planning. Vérifiez la vacation (CS / CES / R&amp;D / Administration) dans Administration.";
     return `<article class="card"><p class="empty-state">${empty}</p></article>`;
   }
   const weekday = (dayKey) => parseLocalDate(dayKey).toLocaleDateString("fr-FR", { weekday: "short" });
   const dayNum = (dayKey) => dayKey.slice(8);
+  const page = paginateList("planning", model.rows, PLANNING_GRID_PAGE_SIZE);
   return `
     <article class="card planning-card" data-guide="planning-grid">
       <div class="planning-legend">
@@ -12239,7 +12704,7 @@ function renderPlanningGrid(model) {
             </tr>
           </thead>
           <tbody>
-            ${model.rows.map((row) => `
+            ${page.items.map((row) => `
               <tr>
                 <th class="planning-name">${escapeHtml(row.profile.full_name)}<small>${escapeHtml(row.profile.matricule || "")}</small></th>
                 ${model.days.map((day) => {
@@ -12261,6 +12726,7 @@ function renderPlanningGrid(model) {
           </tbody>
         </table>
       </div>
+      ${renderTablePager(page)}
     </article>`;
 }
 
@@ -12274,9 +12740,10 @@ function onPlanningDayKeydown(event) {
 }
 
 function planningDayKindDefault(slots, cellCodes) {
-  const fromSlot = slots.find((item) => item.kind && !PLANNING_COMPUTED_CODES.has(item.kind));
-  if (fromSlot) return fromSlot.kind;
-  const fromCell = (cellCodes || []).find((code) => PLANNING_EDIT_CODES.some((item) => item.code === code));
+  const manual = new Set(PLANNING_MANUAL_CODES.map((item) => item.code));
+  const fromSlot = (slots || []).find((item) => manual.has(String(item.kind || "").toUpperCase()));
+  if (fromSlot) return String(fromSlot.kind).toUpperCase();
+  const fromCell = (cellCodes || []).find((code) => manual.has(String(code || "").toUpperCase()));
   return fromCell || "PR";
 }
 
@@ -12308,29 +12775,21 @@ function openPlanningDayDialog(userId, dayKey) {
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-labelledby", "planning-day-title");
   const unjustifiedPending = isUnjustifiedAbsenceDay(profile, dayKey);
-  const canJustify = canJustifyAbsence(userId) && unjustifiedPending;
-  const canAddDelay = canReviewDelay(userId) && dayKey <= toDateKey(new Date());
   overlay.innerHTML = `
     <form id="planning-day-form" class="punch-rectify-card">
       <h3 id="planning-day-title">Modifier la journée</h3>
       <p class="hierarchy-meta">${escapeHtml(profile?.full_name || "Collaborateur")} · ${escapeHtml(formatDate(dayKey))}</p>
       <p class="data-note">${escapeHtml(current)}</p>
       <p class="data-note">${editor.label ? escapeHtml(editor.label) : "Aucun changement manuel enregistré pour cette journée."}</p>
-      ${unjustifiedPending ? `<p class="data-note">Cette journée est une <strong>absence injustifiée (AI)</strong> tant qu'elle n'est pas validée par le traffic manager ou le RH.</p>` : ""}
-      ${canJustify ? `
-      <div class="punch-rectify-actions">
-        <button type="button" class="primary" data-absence-justify data-user-id="${escapeHtml(userId)}" data-day-key="${escapeHtml(dayKey)}">Justifier (AI → AJ)</button>
-      </div>` : ""}
+      ${unjustifiedPending ? `<p class="data-note">Cette journée est une <strong>absence injustifiée (AI)</strong> tant que le collaborateur n'a pas pointé. Le pointage retire la ligne. Un pointage en retard apparaît dans Retards à valider.</p>` : ""}
       ${canEdit ? "" : renderManualDelayBlock(userId, dayKey)}
       ${canEdit ? `
       <label>
         Type
         <select name="kind">
-          ${PLANNING_EDIT_CODES.map((item) => `<option value="${item.code}"${item.code === kind ? " selected" : ""}>${item.code} · ${escapeHtml(item.label)}</option>`).join("")}
-          ${canAddDelay ? `<option value="RE">RE · Retard</option>` : ""}
+          ${PLANNING_MANUAL_CODES.map((item) => `<option value="${item.code}"${item.code === kind ? " selected" : ""}>${item.code} · ${escapeHtml(item.label)}</option>`).join("")}
         </select>
       </label>
-      ${canAddDelay ? renderManualDelayBlock(userId, dayKey, { withButton: false, hidden: true }) : ""}
       <div class="form-row" data-planning-plain-fields>
         <label>
           Période
@@ -12366,19 +12825,11 @@ function openPlanningDayDialog(userId, dayKey) {
     if (event.target === overlay) close();
   });
   overlay.querySelector("[data-planning-day-close]")?.addEventListener("click", close);
-  overlay.querySelector("[data-absence-justify]")?.addEventListener("click", () => {
-    openJustifyAbsenceDialog(userId, dayKey);
-  });
   bindManualDelayBlock(overlay, userId, dayKey, closePlanningDayDialog);
   overlay.querySelector("[name='kind']")?.addEventListener("change", (event) => {
     const hoursInput = overlay.querySelector("[name='hours']");
     if (!hoursInput) return;
     const next = String(event.currentTarget.value || "").toUpperCase();
-    const isDelay = next === "RE";
-    const delayBlock = overlay.querySelector("[data-manual-delay]");
-    if (delayBlock) delayBlock.hidden = !isDelay;
-    overlay.querySelectorAll("[data-planning-plain-fields]").forEach((node) => { node.hidden = isDelay; });
-    if (isDelay) return;
     if (PLANNING_ABSENCE_CODES.has(next) && Number(hoursInput.value) > 0) hoursInput.value = "0";
     if (!PLANNING_ABSENCE_CODES.has(next) && Number(hoursInput.value) === 0) hoursInput.value = "8";
   });
@@ -12426,7 +12877,7 @@ async function applyPlanningDayChange({ userId, dayKey, kind, hours, coverage, n
   ));
   let entries = [];
   if (!clear) {
-    const allowed = Object.fromEntries(PLANNING_EDIT_CODES.map((item) => [item.code, true]));
+    const allowed = Object.fromEntries(PLANNING_MANUAL_CODES.map((item) => [item.code, true]));
     const nextKind = allowed[String(kind || "PR").toUpperCase()] ? String(kind).toUpperCase() : "PR";
     const nextHours = Math.max(0, Math.min(12, Number(hours)));
     const slotHours = Number.isFinite(nextHours) ? nextHours : 0;
@@ -12475,7 +12926,6 @@ function renderPlanningLog(model) {
   return `
     <article class="card table-card">
       <div class="toolbar"><h3>Log du planning ${escapeHtml(PLANNING_DEPTS.find((item) => item.id === model.dept)?.label || "")}</h3></div>
-+
       <div class="table-wrap">
         <table>
           <thead><tr><th>Date</th><th>Agent</th><th>Code</th><th>Détail</th><th>Source</th></tr></thead>
@@ -12508,7 +12958,6 @@ function renderPlanningGaps(model) {
     { label: "Agents en télétravail", count: model.gapAgents.telework.size }
   ];
   return `
-+
     <section class="balance-grid">
       ${bars.slice(0, 3).map((item) => `
         <article class="card hours-card">
@@ -13651,6 +14100,14 @@ async function loadCollection(key, { force = false } = {}) {
       && dataRangeContext && dataRangeContext !== rangeCtx) {
     force = true;
   }
+  if ((key === "teamPunches" || key === "teamLeave" || key === "planningEntries")
+      && currentPage === "planning" && planningLoadKey !== currentPlanningLoadKey()) {
+    force = true;
+  }
+  if ((key === "teamPunches" || key === "teamLeave" || key === "planningEntries")
+      && currentPage !== "planning" && planningDataScoped) {
+    force = true;
+  }
   if (!force && cacheFresh(key)) return;
   switch (key) {
     case "settings":
@@ -13709,7 +14166,8 @@ async function loadCollection(key, { force = false } = {}) {
               ? planningMonthRange()
               : currentPage === "global"
                 ? globalMetricsSpan(getGlobalFilterRange())
-                : getLeaveCalendarMonth()
+                : getLeaveCalendarMonth(),
+          currentPage === "planning" ? planningScopeUserIds() : undefined
         );
       } else appData.teamLeaveRequests = [];
       break;
@@ -13786,6 +14244,22 @@ async function loadPageData(page, { force = false, skip = [] } = {}) {
   const rest = keys.filter((key) => !prelude.includes(key));
   if (prelude.length) await Promise.all(prelude.map((key) => loadCollection(key, { force })));
   if (rest.length) await Promise.all(rest.map((key) => loadCollection(key, { force })));
+  if (page === "planning") {
+    await loadRndBuCalendar();
+    planningLoadKey = currentPlanningLoadKey();
+    planningDataScoped = true;
+    planningModelMemo = { key: "", model: null };
+  } else if (planningDataScoped && keys.some((key) => key === "teamPunches" || key === "teamLeave" || key === "planningEntries")) {
+    planningDataScoped = false;
+    planningLoadKey = "";
+    planningModelMemo = { key: "", model: null };
+  }
+}
+
+async function reloadPlanningData() {
+  planningModelMemo = { key: "", model: null };
+  planningLoadKey = "";
+  await loadPageData("planning", { force: true, skip: ["org", "gta", "leave"] });
 }
 
 async function refreshAppData() {
@@ -14036,22 +14510,26 @@ async function bootstrapUser(options = {}) {
   }
 }
 
+function bindDemoLoginButton(id, persona) {
+  const button = document.querySelector(id);
+  if (!button) return;
+  if (!isLocalDevHost()) {
+    button.hidden = true;
+    return;
+  }
+  button.hidden = false;
+  if (button.dataset.humanaBound) return;
+  button.dataset.humanaBound = "1";
+  button.addEventListener("click", () => {
+    if (typeof window.humanaStartDemo === "function") window.humanaStartDemo(persona);
+  });
+}
+
 function bindLoginEvents() {
   bindThemeToggle();
-  const localBtn = document.querySelector("#local-login");
-  if (localBtn) {
-    if (!isLocalDevHost()) {
-      localBtn.hidden = true;
-    } else {
-      localBtn.hidden = false;
-      if (!localBtn.dataset.humanaBound) {
-        localBtn.dataset.humanaBound = "1";
-        localBtn.addEventListener("click", () => {
-          if (typeof window.humanaStartDemo === "function") window.humanaStartDemo();
-        });
-      }
-    }
-  }
+  bindDemoLoginButton("#local-login", "admin");
+  bindDemoLoginButton("#local-login-manager", "manager");
+  bindDemoLoginButton("#local-login-employee", "employee");
   const microsoftBtn = document.querySelector("#microsoft-login");
   if (microsoftBtn && !microsoftBtn.dataset.humanaBound) {
     microsoftBtn.dataset.humanaBound = "1";
@@ -14117,6 +14595,8 @@ function renderLogin(error = "") {
             <div id="config-note" class="config-note">Préparation de la connexion en cours...</div>
             <p id="login-error" class="error-message" hidden></p>
             <button type="button" id="local-login" class="demo-button"${isLocalDevHost() ? "" : " hidden"}>Continuer sans Microsoft</button>
+            <button type="button" id="local-login-manager" class="demo-button"${isLocalDevHost() ? "" : " hidden"}>Vue manager</button>
+            <button type="button" id="local-login-employee" class="demo-button"${isLocalDevHost() ? "" : " hidden"}>Vue collaborateur</button>
             <p class="login-legal">
               <a href="/confidentialite">Confidentialité</a> ·
               <a href="/mentions-legales">Mentions légales</a> ·
@@ -14512,12 +14992,12 @@ const GUIDE_INNER = {
     { page: "leave", selector: "[data-guide='leave-balances']", title: "Soldes", body: "Consultez vos congés payés et vos RTT restants." },
     { page: "leave", selector: "[data-guide='leave-calendar']", title: "Calendrier", body: "Visualisez les absences du mois. Les jours en surbrillance signalent plusieurs absences simultanées." },
     { page: "leave", selector: "[data-guide='leave-pending']", title: "À valider", body: "Retrouvez les demandes qui attendent votre visa. Les boutons « Valider » et « Refuser » s'affichent sur chaque ligne." },
-    { page: "leave", selector: "[data-guide='leave-form']", title: "Nouvelle demande", body: "Choisissez le type « Retard » ou « Départ anticipé », puis indiquez les dates, la durée et un commentaire." },
     { page: "leave", selector: "[data-guide='leave-mine']", title: "Mes demandes", body: "Consultez l'historique de vos demandes et leur statut." }
   ],
   attestations: [
     { page: "attestations", selector: "[data-guide='hr-inbox']", title: "À valider", body: "Retrouvez les demandes RH de votre équipe en attente. Un visa RH ou un visa Direction suffit." },
     { page: "attestations", selector: "[data-guide='hr-advance']", title: "Avance sur salaire", body: "Sélectionnez le type « Normale » ou « Exceptionnelle », indiquez un montant supérieur à zéro et précisez le motif. Le versement intervient le 15 ou le 16 du mois en cours." },
+    { page: "attestations", selector: "[data-guide='leave-form']", title: "Demande absence", body: "Le départ anticipé concerne la journée en cours. Indiquez l'heure de départ et un commentaire." },
     { page: "attestations", selector: "[data-guide='hr-other']", title: "Autres demandes", body: "Indiquez le type de demande et le motif. Cliquez sur « Envoyer » pour transmettre votre demande aux RH." },
     { page: "attestations", selector: "[data-guide='hr-mine']", title: "Mes demandes", body: "Suivez l'avancement de vos demandes : prise en charge, validation ou refus." }
   ],
@@ -14753,10 +15233,10 @@ function renderApp() {
         <header class="topbar">
           <button class="menu-button" type="button" aria-label="Menu"></button>
           <div class="topbar-page">${pages[currentPage][0]}</div>
-          <div class="topbar-actions">${payrollHeaderButton()}${demoMode ? `<span class="demo-pill">Mode démo</span>` : ""}${topbarTimelineMarkup()}${workStatusPickerMarkup()}${themeToggleMarkup()}</div>
+          <div class="topbar-actions">${payrollHeaderButton()}${demoPersonaSwitch()}${demoMode ? `<span class="demo-pill">Mode démo</span>` : ""}${topbarTimelineMarkup()}${workStatusPickerMarkup()}${themeToggleMarkup()}</div>
         </header>
         <div class="page">
-          ${pages[currentPage][1] ? `<header class="page-heading"><p>${pages[currentPage][1]}</p></header>` : ""}
+          ${pages[currentPage][1] ? `<header class="page-heading"><p>${currentPage === "planning" && planningOwnView() ? "Votre planning du mois." : pages[currentPage][1]}</p></header>` : ""}
           <div id="page-content" class="page-content">${pageContent()}</div>
         </div>
       </main>
@@ -14779,7 +15259,8 @@ function isWeekendDate(date) {
 }
 
 function defaultHolidayCalendarForShift(shiftCode) {
-  return String(shiftCode || "").toLowerCase() === "rnd" ? "ma" : "fr";
+  const code = String(shiftCode || "").toLowerCase();
+  return code === "rnd" || code === "adm" ? "ma" : "fr";
 }
 
 function normalizeHolidayCalendar(value, shiftCode) {
@@ -14850,6 +15331,7 @@ function getProfileShift(profile = appData.profile) {
   const dept = String(profile?.department || profile?.job_title || "").toLowerCase();
   if (dept.includes("r&d") || dept.includes("r et d") || /\brd\b/.test(dept)) return resolveShiftPreset("rnd");
   if (/\bces\b/.test(dept)) return resolveShiftPreset("ces");
+  if (/administration|administratif/.test(dept)) return resolveShiftPreset("adm");
   return resolveShiftPreset("cs");
 }
 
@@ -15996,10 +16478,22 @@ function bindPageEvents() {
   document.querySelector("#planning-dept")?.addEventListener("change", (event) => {
     planningState.dept = event.currentTarget.value || "cs";
     planningState.aiPage = 1;
+    resetTablePage("planning");
     resetTablePage("planning-log");
     resetTablePage("planning-detail");
     resetTablePage("planning-detail-status");
+    if (!usesDatabase() || planningLoadKey === currentPlanningLoadKey()) {
+      renderApp();
+      return;
+    }
+    appData.loading = true;
     renderApp();
+    reloadPlanningData()
+      .catch((error) => { appData.error = formatAppError(error); })
+      .finally(() => {
+        appData.loading = false;
+        renderApp();
+      });
   });
   document.querySelector("#planning-prev")?.addEventListener("click", () => {
     const cursor = getPlanningCursor();
@@ -16007,12 +16501,18 @@ function bindPageEvents() {
     planningState.aiPage = 1;
     planningState.detailStart = "";
     planningState.detailEnd = "";
+    resetTablePage("planning");
     resetTablePage("planning-log");
-    const range = planningMonthRange();
-    teamPunchFilters = { ...teamPunchFilters, start: range.start, end: range.end };
     if (usesDatabase() && (canViewTeamPunches() || canLoadPlanningPunches())) {
       teamPunchesInitialLoadDone = false;
-      withAction(() => loadTeamPunches());
+      appData.loading = true;
+      renderApp();
+      reloadPlanningData()
+        .catch((error) => { appData.error = formatAppError(error); })
+        .finally(() => {
+          appData.loading = false;
+          renderApp();
+        });
     } else {
       renderApp();
     }
@@ -16023,12 +16523,18 @@ function bindPageEvents() {
     planningState.aiPage = 1;
     planningState.detailStart = "";
     planningState.detailEnd = "";
+    resetTablePage("planning");
     resetTablePage("planning-log");
-    const range = planningMonthRange();
-    teamPunchFilters = { ...teamPunchFilters, start: range.start, end: range.end };
     if (usesDatabase() && (canViewTeamPunches() || canLoadPlanningPunches())) {
       teamPunchesInitialLoadDone = false;
-      withAction(() => loadTeamPunches());
+      appData.loading = true;
+      renderApp();
+      reloadPlanningData()
+        .catch((error) => { appData.error = formatAppError(error); })
+        .finally(() => {
+          appData.loading = false;
+          renderApp();
+        });
     } else {
       renderApp();
     }
@@ -16116,6 +16622,11 @@ function bindPageEvents() {
       openPlanningDayDialog(button.dataset.planningUser, button.dataset.planningDay);
     });
   });
+  document.querySelectorAll("[data-rnd-bu-day]").forEach((button) => {
+    button.addEventListener("click", () => {
+      openRndBuDayDialog(button.dataset.rndBuDay);
+    });
+  });
 
   document.querySelector("#team-punches-export")?.addEventListener("click", () => {
     exportTeamPunchesCsv();
@@ -16188,11 +16699,6 @@ function bindPageEvents() {
     });
   });
 
-  document.querySelectorAll("[data-absence-justify]").forEach((button) => {
-    button.addEventListener("click", () => {
-      openJustifyAbsenceDialog(button.dataset.userId, button.dataset.dayKey);
-    });
-  });
   document.querySelectorAll("[data-ai-page]").forEach((button) => {
     button.addEventListener("click", () => {
       if (button.disabled) return;
@@ -16444,8 +16950,22 @@ function bindPageEvents() {
     }
     const form = event.currentTarget;
     const data = new FormData(form);
-    const start = data.get("start");
-    const type = String(data.get("type") || "");
+    const departRaw = String(data.get("depart_time") || "").trim();
+    const departMatch = departRaw.match(/^(\d{2}:\d{2})(?::\d{2})?$/);
+    const departTime = departMatch ? departMatch[1] : "";
+    let start = data.get("start");
+    let type = String(data.get("type") || "");
+    if (departRaw) {
+      if (!departTime) {
+        alert("Indiquez l'heure de départ.");
+        return;
+      }
+      if (start !== toDateKey(new Date())) {
+        alert("Un départ anticipé se demande pour la journée en cours.");
+        return;
+      }
+      type = "DEPART";
+    }
     const def = getAbsenceDef(type);
     const unit = def?.unit === "hours" || leaveIsHoursUnit(type)
       ? "hours"
@@ -16458,7 +16978,7 @@ function bindPageEvents() {
       alert("Ce code de congés payés n'est pas disponible pour votre profil.");
       return;
     }
-    let end = data.get("end");
+    let end = departTime ? start : data.get("end");
     if (def?.fixedDays && start) {
       end = addWorkingDaysKey(start, def.fixedDays);
     }
@@ -16492,10 +17012,10 @@ function bindPageEvents() {
         start,
         end,
         days,
-        hours: unit === "hours" ? Number(data.get("hours") || 0) : null,
+        hours: unit === "hours" && !departTime ? Number(data.get("hours") || 0) : null,
         unit,
         halfDay: unit === "half" ? data.get("half_day") : "",
-        motif: def?.label || type,
+        motif: departTime ? `Départ anticipé à ${departTime}` : (def?.label || type),
         attachmentName: data.get("file")?.name || "",
         comment: data.get("comment") || "",
         workflowStep: isAutoValidationRole() ? 99 : 1,
@@ -16904,6 +17424,9 @@ function bindAppEvents() {
   document.querySelector("#brand-home")?.addEventListener("click", () => {
     navigateToPage("home");
   });
+  document.querySelectorAll("[data-demo-persona]").forEach((button) => {
+    button.addEventListener("click", () => switchDemoPersona(button.dataset.demoPersona));
+  });
 
   document.querySelectorAll(".sidebar nav [data-page]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -17167,7 +17690,7 @@ function hydrateDemoWorkspace() {
     { id: "u-yanis", email: "yanis.morel@humaine.fr", full_name: "Yanis Morel", job_title: "Commercial", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1508", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-11-04", leave_balance_cp: 10, leave_balance_rtt: 3 }
   ];
   profiles.forEach((profile) => { profile.division_name = profile.division_name || profile.department; });
-  const me = profiles.find((profile) => profile.id === "u-camille") || profiles[0];
+  const me = profiles.find((profile) => profile.id === demoPersonaProfileId()) || profiles[0];
   session = {
     user: {
       id: me.id,
@@ -17178,6 +17701,7 @@ function hydrateDemoWorkspace() {
   appData.profile = me;
   appData.orgProfiles = profiles;
   appData.navVisibility = normalizeNavVisibility(loadStore("navVisibility", null));
+  if (appData.navVisibility.planning) appData.navVisibility.planning.employee = true;
   appData.studioCreators = normalizeStudioCreators(loadStore("studioCreators", ["camille.moreau@humaine.fr"]));
   appData.ibiOperators = normalizeIbiOperators(loadStore("ibiOperators", []));
   appData.ibiAllowed = false;
@@ -17317,6 +17841,17 @@ function hydrateDemoWorkspace() {
     status: "Validé",
     workflowStep: 2,
     created: new Date().toISOString()
+  }, {
+    id: "leave-demo-chloe",
+    userId: "u-chloe",
+    name: "Chloé Dubois",
+    type: "Congés Payés",
+    start: nextWork[3] || nextWork[0],
+    end: nextWork[3] || nextWork[0],
+    days: 1,
+    status: "Validé",
+    workflowStep: 2,
+    created: new Date().toISOString()
   }]);
   const todayKey = toDateKey(new Date());
   saveStore("punchCorrections", [{
@@ -17368,6 +17903,14 @@ function hydrateDemoWorkspace() {
     status: "A valider",
     created: new Date().toISOString()
   }, {
+    id: "att-demo-chloe",
+    userId: "u-chloe",
+    kind: "attestation",
+    type: "Attestation de travail",
+    reason: "Dossier bancaire",
+    status: "Prise en charge",
+    created: new Date().toISOString()
+  }, {
     id: "oth-demo-1",
     userId: "u-lea",
     kind: "other",
@@ -17390,9 +17933,56 @@ function hydrateDemoWorkspace() {
   journalPunchesInitialLoadDone = true;
 }
 
-window.humanaStartDemo = function () {
+const DEMO_PERSONAS = {
+  admin: { id: "u-camille", label: "Admin" },
+  manager: { id: "u-thomas", label: "Manager" },
+  employee: { id: "u-chloe", label: "Collaborateur" }
+};
+
+function normalizeDemoPersona(persona) {
+  return Object.prototype.hasOwnProperty.call(DEMO_PERSONAS, persona) ? persona : "admin";
+}
+
+function demoPersona() {
+  try {
+    return normalizeDemoPersona(sessionStorage.getItem(DEMO_PERSONA_KEY));
+  } catch (_) {
+    return "admin";
+  }
+}
+
+function demoPersonaProfileId() {
+  return DEMO_PERSONAS[demoPersona()].id;
+}
+
+function setDemoPersona(persona) {
+  try {
+    sessionStorage.setItem(DEMO_PERSONA_KEY, normalizeDemoPersona(persona));
+  } catch (_) { /* ignore */ }
+}
+
+function switchDemoPersona(persona) {
+  const next = normalizeDemoPersona(persona);
+  if (!demoMode || demoPersona() === next) return;
+  setDemoPersona(next);
+  currentPage = "home";
+  hydrateDemoWorkspace();
+  renderApp();
+}
+
+function demoPersonaSwitch() {
+  if (!demoMode) return "";
+  const current = demoPersona();
+  const buttons = Object.entries(DEMO_PERSONAS).map(([id, item]) =>
+    `<button type="button" class="demo-switch-btn${current === id ? " is-active" : ""}" data-demo-persona="${id}">${item.label}</button>`
+  ).join("");
+  return `<span class="demo-switch" role="group" aria-label="Vue du compte démo">${buttons}</span>`;
+}
+
+window.humanaStartDemo = function (persona) {
   if (!isLocalDevHost()) return;
-  guideForgetVisit("u-camille");
+  setDemoPersona(persona);
+  guideForgetVisit(demoPersonaProfileId());
   try { sessionStorage.setItem("humana_demo_mode", "1"); } catch (_) { /* ignore */ }
   markDemoStarted(true);
   if (!mpaMode) {
@@ -17441,6 +18031,8 @@ window.humanaStartDemo = function () {
     canImportEdsPayroll,
     edsPayrollImportMarkup,
     canImportPlanning,
+    canGeneratePlanning,
+    renderRndOnsiteCalendar,
     canViewGlobal,
     canViewHrAlerts,
     canViewJournal,
@@ -17451,6 +18043,7 @@ window.humanaStartDemo = function () {
     renderIbiAccessTable,
     ibiPagePath,
     canViewPlanning,
+    planningOwnView,
     canViewReports,
     canViewTeamPunches,
     cardHeading,
@@ -17503,6 +18096,7 @@ window.humanaStartDemo = function () {
     getTodayPunches,
     getUserName,
     hasOrgWideAccess,
+    hasDirectReports,
     hoursCard,
     hrRequestRows,
     isAdmin,

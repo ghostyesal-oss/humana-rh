@@ -293,7 +293,7 @@ function sanitizeImportedEmployee(row) {
   const holidayCalendar = ["ma", "fr"].includes(String(row.holiday_calendar || "").toLowerCase())
     ? String(row.holiday_calendar).toLowerCase()
     : "";
-  const shift = ["cs", "ces", "rnd"].includes(String(row.shift_code || "")) ? row.shift_code : "cs";
+  const shift = ["cs", "ces", "rnd", "adm"].includes(String(row.shift_code || "")) ? row.shift_code : "cs";
   const hired = DATE_RE.test(String(row.hired_at || "")) ? row.hired_at : null;
   const email = clip(row.email, 120).toLowerCase();
   return {
@@ -399,7 +399,7 @@ async function importEmployees(user, args) {
           `insert into public.profiles
              (id, email, full_name, role, job_title, department, matricule, shift_code, hired_at, leave_grade, holiday_calendar)
            values (gen_random_uuid(), nullif($1, ''), $2, $3, $4, $5, nullif($6, ''), $7, $8::date, $9,
-                   coalesce(nullif($10, ''), case when $7 = 'rnd' then 'ma' else 'fr' end))
+                   coalesce(nullif($10, ''), case when $7 in ('rnd', 'adm') then 'ma' else 'fr' end))
            returning id, email, full_name, role, matricule`,
           [
             emp.email,

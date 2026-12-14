@@ -207,7 +207,7 @@ const HR_ONLY_PROFILE_FIELDS = [
   "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
   "cnss_number", "mutuelle_number"
 ];
-const PUBLIC_APP_SETTING_KEYS = ["nav_visibility", "company_timezone", "gta_shifts", "plateau_plan"];
+const PUBLIC_APP_SETTING_KEYS = ["nav_visibility", "company_timezone", "gta_shifts", "plateau_plan", "rnd_bu_calendar"];
 // ibi_operators stays off this list: only an admin reads the addresses. Others get a yes/no from ibi_access.
 const EDS_PAYROLL_SETTING_KEY = "eds_payroll";
 
@@ -775,11 +775,13 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   const actor = await loadActorAccess(user);
   if (ADMIN_WRITE_TABLES.has(table) && !isAdmin(user)) {
     const eventsGranted = table === "company_events" && actorCanWrite(actor, "events");
-    if (table === "app_settings" && canManageEdsPayroll(user)) {
+    if (table === "app_settings") {
       const keys = payloadRows(payload).map((row) => row?.key);
-      if (!keys.length || keys.some((key) => key !== EDS_PAYROLL_SETTING_KEY)) {
-        throw denied("Accès refusé.");
-      }
+      const payrollOnly = keys.length > 0 && keys.every((key) => key === EDS_PAYROLL_SETTING_KEY);
+      const calendarOnly = keys.length > 0 && keys.every((key) => key === "rnd_bu_calendar");
+      const payrollOk = payrollOnly && canManageEdsPayroll(user);
+      const calendarOk = calendarOnly && (isHr(user) || await isVacationLead(user));
+      if (!payrollOk && !calendarOk) throw denied("Accès refusé.");
     } else if (!eventsGranted) {
       throw denied("Accès refusé.");
     }

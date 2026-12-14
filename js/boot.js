@@ -166,12 +166,15 @@
   }
 
   var localHost = String(window.location.hostname || "").toLowerCase();
-  var localButton = document.getElementById("local-login");
-  if (localButton && (localHost === "localhost" || localHost === "127.0.0.1" || localHost === "::1")) {
-    localButton.hidden = false;
-    localButton.dataset.humanaBound = "1";
-    localButton.addEventListener("click", function () {
-      if (typeof window.humanaStartDemo === "function") window.humanaStartDemo();
+  if (localHost === "localhost" || localHost === "127.0.0.1" || localHost === "::1") {
+    [["local-login", "admin"], ["local-login-manager", "manager"], ["local-login-employee", "employee"]].forEach(function (entry) {
+      var button = document.getElementById(entry[0]);
+      if (!button) return;
+      button.hidden = false;
+      button.dataset.humanaBound = "1";
+      button.addEventListener("click", function () {
+        if (typeof window.humanaStartDemo === "function") window.humanaStartDemo(entry[1]);
+      });
     });
   }
 })();
