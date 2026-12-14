@@ -32,7 +32,7 @@
           <p class="clock-hint">${new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
         </article>
         <article class="card" data-guide="punches">
-          ${H.cardHeading("Pointages du jour")}
+          ${H.cardHeading("Historique du jour")}
           <div class="punch-list">
             ${todayPunches.length
               ? todayPunches.map((punch) => `

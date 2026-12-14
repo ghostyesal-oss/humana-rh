@@ -62,10 +62,26 @@ const COLUMN_SQL = Object.freeze({
   variable_gross_salary: '"variable_gross_salary"',
   cnss_number: '"cnss_number"',
   mutuelle_number: '"mutuelle_number"',
+  record_modified_at: '"record_modified_at"',
+  treatment_name: '"treatment_name"',
+  org_unit_name: '"org_unit_name"',
+  employee_age: '"employee_age"',
+  cin_expires_at: '"cin_expires_at"',
+  product_line: '"product_line"',
+  salary: '"salary"',
+  remuneration_base: '"remuneration_base"',
+  remuneration_base_name: '"remuneration_base_name"',
   created_at: '"created_at"',
   updated_at: '"updated_at"',
   updated_by: '"updated_by"',
   presence_mode: '"presence_mode"',
+  destination: '"destination"',
+  previous_mode: '"previous_mode"',
+  next_mode: '"next_mode"',
+  previous_destination: '"previous_destination"',
+  next_destination: '"next_destination"',
+  changed_by: '"changed_by"',
+  changed_at: '"changed_at"',
   user_id: '"user_id"',
   punched_at: '"punched_at"',
   punch_type: '"punch_type"',
@@ -205,7 +221,8 @@ const HR_ONLY_PROFILE_FIELDS = [
   "nationality", "marital_status", "gender", "identification_no", "identification_expires_at",
   "document_type", "cin_number", "address", "city", "address_country", "personal_email",
   "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
-  "cnss_number", "mutuelle_number"
+  "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name",
+  "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"
 ];
 const PUBLIC_APP_SETTING_KEYS = ["nav_visibility", "company_timezone", "gta_shifts", "plateau_plan", "rnd_bu_calendar"];
 // ibi_operators stays off this list: only an admin reads the addresses. Others get a yes/no from ibi_access.
@@ -324,6 +341,7 @@ function resolveLogicalTable(requested) {
   else if (requested === "planning_entries") { table = "planning_entries"; fromSql = '"planning_entries"'; }
   else if (requested === "delay_reviews") { table = "delay_reviews"; fromSql = '"delay_reviews"'; }
   else if (requested === "director_presence") { table = "director_presence"; fromSql = '"director_presence"'; }
+  else if (requested === "director_presence_log") { table = "director_presence_log"; fromSql = '"director_presence_log"'; }
   else if (requested === "director_directory") { table = "director_directory"; fromSql = '"director_directory"'; }
   if (!table || !fromSql) throw denied(`Table non autorisée: ${requested}`, 400);
   return { table, fromSql };
@@ -544,7 +562,7 @@ async function teamScopeIds(user) {
 }
 
 async function applyReadScope(table, user, filters) {
-  if (table === "director_presence" || table === "director_directory") {
+  if (table === "director_presence" || table === "director_presence_log" || table === "director_directory") {
     if (!(await callerPresenceAccess(user)).read) throw denied("Droit de lecture manquant sur Présence direction.");
     return filters;
   }
@@ -771,6 +789,67 @@ function requireModuleWrite(actor, moduleId) {
   if (!actorCanWrite(actor, moduleId)) throw denied("Droit d'écriture manquant.");
 }
 
+const PRESENCE_MODES = new Set(["onsite", "remote", "leave", "absent", "travel"]);
+
+function normalizePresenceRow(row) {
+  const mode = String(row?.presence_mode || "");
+  if (!PRESENCE_MODES.has(mode)) throw denied("Mode de présence invalide.");
+  const date = String(row.work_date || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw denied("Jour invalide.");
+  const weekday = new Date(`${date}T12:00:00`).getDay();
+  if (weekday === 0 || weekday === 6) throw denied("Les week-ends ne se déclarent pas.");
+  row.work_date = date;
+  row.presence_mode = mode;
+  row.destination = mode === "travel" ? String(row.destination || "").trim().slice(0, 80) : "";
+}
+
+async function snapshotPresence(rows) {
+  const out = [];
+  for (const row of rows) {
+    const date = String(row.work_date || "").slice(0, 10);
+    const { rows: prior } = await adminQuery(
+      `select presence_mode, coalesce(destination, '') as destination
+       from public.director_presence where user_id = $1 and work_date = $2`,
+      [row.user_id, date]
+    );
+    out.push({
+      user_id: row.user_id,
+      work_date: date,
+      previous_mode: prior[0]?.presence_mode || "",
+      previous_destination: prior[0]?.destination || "",
+      next_mode: String(row.presence_mode || ""),
+      next_destination: String(row.destination || "")
+    });
+  }
+  return out;
+}
+
+async function writePresenceLog(user, entries) {
+  const changed = (entries || []).filter((entry) => (
+    entry.previous_mode !== entry.next_mode || entry.previous_destination !== entry.next_destination
+  ));
+  for (const entry of changed) {
+    try {
+      await adminQuery(
+        `insert into public.director_presence_log
+          (user_id, work_date, previous_mode, next_mode, previous_destination, next_destination, changed_by)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          entry.user_id,
+          entry.work_date,
+          entry.previous_mode,
+          entry.next_mode,
+          entry.previous_destination,
+          entry.next_destination,
+          user.sub
+        ]
+      );
+    } catch (error) {
+      console.warn("director_presence_log", error?.message || error);
+    }
+  }
+}
+
 async function assertWriteAllowed(table, fromSql, user, op, payload, filters, onConflict) {
   const actor = await loadActorAccess(user);
   if (ADMIN_WRITE_TABLES.has(table) && !isAdmin(user)) {
@@ -808,13 +887,13 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     }
   }
 
-  if (table === "director_directory") throw denied("Accès refusé.");
+  if (table === "director_directory" || table === "director_presence_log") throw denied("Accès refusé.");
   if (table === "director_presence") {
     if (!(await callerPresenceAccess(user)).write) throw denied("Droit d'écriture manquant sur Présence direction.");
     if (op === "insert" || op === "upsert") {
       for (const row of rows) {
         if (!row || row.user_id !== user.sub) throw denied("Vous ne pouvez indiquer que votre propre présence.");
-        if (!["onsite", "remote"].includes(row.presence_mode)) throw denied("Mode de présence invalide.");
+        normalizePresenceRow(row);
       }
     }
     if (op === "update" || op === "delete" || op === "upsert") {
@@ -1420,6 +1499,7 @@ async function executeQuery(user, body) {
       text += upsertConflictClause(body.onConflict, keys);
     }
     text += ` returning ${returningColumns(body.select || "*")}`;
+    const presenceBefore = table === "director_presence" ? await snapshotPresence(rows) : [];
     let result;
     try {
       result = await execWrite(text, values);
@@ -1432,6 +1512,7 @@ async function executeQuery(user, body) {
         throw error;
       }
     }
+    if (table === "director_presence") await writePresenceLog(user, presenceBefore);
     if (body.single || body.maybeSingle) {
       await auditPersonalWrite(user, table, op, result.rows, first);
       return { data: result.rows[0] || null, error: null };
@@ -1472,6 +1553,16 @@ async function executeQuery(user, body) {
     const { sql, params } = whereClause(filters);
     if (!sql) return { data: null, error: { message: "Delete sans filtre refusé" } };
     const result = await execWrite(`delete from public.${fromSql}${sql} returning *`, params);
+    if (table === "director_presence") {
+      await writePresenceLog(user, result.rows.map((row) => ({
+        user_id: row.user_id,
+        work_date: String(row.work_date || "").slice(0, 10),
+        previous_mode: row.presence_mode || "",
+        previous_destination: row.destination || "",
+        next_mode: "",
+        next_destination: ""
+      })));
+    }
     await auditPersonalWrite(user, table, op, result.rows, null);
     return { data: result.rows, error: null };
   }

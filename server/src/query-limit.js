@@ -14,6 +14,7 @@ const SELECT_MAX = Object.freeze({
   pending_invites: 200,
   company_events: 200,
   director_presence: 4000,
+  director_presence_log: 400,
   director_directory: 200,
   hr_alerts: 80
 });
@@ -32,6 +33,7 @@ const SELECT_DEFAULT = Object.freeze({
   pending_invites: 200,
   company_events: 200,
   director_presence: 2000,
+  director_presence_log: 200,
   director_directory: 200,
   hr_alerts: 40
 });

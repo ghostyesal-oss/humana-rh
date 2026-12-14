@@ -329,7 +329,7 @@ test("une personne inactive est conservée avec sa date de sortie", () => {
   assert.equal(planned[1].row.left_at, "2027-03-15");
 });
 
-test("les nouvelles colonnes EMP sont conservées, l'âge n'est pas stocké", () => {
+test("les nouvelles colonnes EMP sont conservées, y compris l'âge", () => {
   const grid = [[
     "External ID", "First Name", "Last Name", "Date of Birth", "AGE", "Country Name",
     "Region/State Name", "Town of Birth ID", "Place of Birth", "Nationality Name",
@@ -361,7 +361,33 @@ test("les nouvelles colonnes EMP sont conservées, l'âge n'est pas stocké", ()
   assert.equal(row.cnss_number, "123456789");
   assert.equal(row.mutuelle_number, "MUT-9");
   assert.equal(row.contract_type, "CDI");
-  assert.equal(row.age, undefined);
+  assert.equal(row.employee_age, 34);
+});
+
+test("les colonnes espagnoles Identificador, civilité, âge, salaire et product line sont lues", () => {
+  const grid = [[
+    "Identificador", "Nombre", "Primer apellido", "Fecha de corte", "Nombre de tratamiento",
+    "Nombre unidad org.", "Edad del empleado", "CIN_EXPDATE", "Product Line", "Salario",
+    "Base remuneraciones", "Nombre base remuneraciones"
+  ], [
+    "20252", "WALID", "AIT OUAHAMMI", "01/12/2026", "Mr",
+    "Finance MA", "32", "01/01/2031", "Retail", "42 000,50",
+    "B1", "Cadre"
+  ]];
+  const { summary, planned } = planEmployeeSync(employeesFromGrid(grid, "2026-12-14"), [], "2026-12-14");
+  const row = planned[0].row;
+  assert.equal(summary.insert, 1);
+  assert.equal(row.matricule, "20252");
+  assert.equal(row.full_name, "WALID AIT OUAHAMMI");
+  assert.equal(row.record_modified_at, "2026-12-01");
+  assert.equal(row.treatment_name, "Mr");
+  assert.equal(row.org_unit_name, "Finance MA");
+  assert.equal(row.employee_age, 32);
+  assert.equal(row.cin_expires_at, "2031-01-01");
+  assert.equal(row.product_line, "Retail");
+  assert.equal(row.salary, 42000.5);
+  assert.equal(row.remuneration_base, "B1");
+  assert.equal(row.remuneration_base_name, "Cadre");
 });
 
 test("une case salaire vide n'efface pas le brut déjà connu", () => {

@@ -8,10 +8,11 @@ import {
   jwtTtl,
   sessionAuthTimeSec,
   sessionDeadlineMs,
-  sessionRemainingMs
+  sessionRemainingMs,
+  sessionSeenSec
 } from "./session-ttl.js";
 
-export { jwtMaxAgeMs, jwtTtl, sessionAuthTimeSec, sessionDeadlineMs, sessionRemainingMs };
+export { jwtMaxAgeMs, jwtTtl, sessionAuthTimeSec, sessionDeadlineMs, sessionRemainingMs, sessionSeenSec };
 
 const COOKIE = "humana_session";
 const STATE_COOKIE = "humana_oauth_state";
@@ -94,7 +95,10 @@ export function signUser(profile, options = {}) {
   const authTime = Number(options.authTime) > 0
     ? Number(options.authTime)
     : Math.floor(Date.now() / 1000);
-  const remainingSec = Math.max(1, Math.ceil(sessionRemainingMs({ auth_time: authTime }) / 1000));
+  const seen = Number(options.seen) > 0
+    ? Number(options.seen)
+    : Math.floor(Date.now() / 1000);
+  const remainingSec = Math.max(1, Math.ceil(sessionRemainingMs({ auth_time: authTime, seen }) / 1000));
   return jwt.sign(
     {
       sub: profile.id,
@@ -102,7 +106,8 @@ export function signUser(profile, options = {}) {
       role: profile.role || "employee",
       name: profile.full_name || "",
       epoch: Number(profile.session_epoch) || 1,
-      auth_time: authTime
+      auth_time: authTime,
+      seen
     },
     jwtSecret(),
     { expiresIn: remainingSec }
@@ -307,7 +312,7 @@ async function findImportedProfileStub(fullName) {
 
 export function requireAuth(req, res, next) {
   const payload = readToken(req);
-  if (!payload?.sub) {
+  if (!payload?.sub || sessionRemainingMs(payload) <= 0) {
     return res.status(401).json({ data: null, error: { message: "Non authentifié." } });
   }
   req.user = payload;

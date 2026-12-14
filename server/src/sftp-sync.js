@@ -364,7 +364,9 @@ const IMPORTED_PROFILE_FIELDS = [
   "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender",
   "identification_no", "identification_expires_at", "document_type", "cin_number",
   "address", "city", "address_country", "personal_email", "contract_type", "seniority_date",
-  "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"
+  "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number",
+  "record_modified_at", "treatment_name", "org_unit_name", "employee_age", "cin_expires_at",
+  "product_line", "salary", "remuneration_base", "remuneration_base_name"
 ];
 
 async function loadProfiles() {
@@ -375,16 +377,20 @@ async function loadProfiles() {
             birth_region, birth_town_id, birth_place, nationality, marital_status, gender,
             identification_no, identification_expires_at, document_type, cin_number,
             address, city, address_country, personal_email, contract_type, seniority_date,
-            job_category, fixed_gross_salary, variable_gross_salary, cnss_number, mutuelle_number
+            job_category, fixed_gross_salary, variable_gross_salary, cnss_number, mutuelle_number,
+            record_modified_at, treatment_name, org_unit_name, employee_age, cin_expires_at,
+            product_line, salary, remuneration_base, remuneration_base_name
      from public.profiles`
   );
   return rows;
 }
 
 const PROFILE_DATE_FIELDS = new Set([
-  "hired_at", "left_at", "birth_date", "seniority_date", "identification_expires_at"
+  "hired_at", "left_at", "birth_date", "seniority_date", "identification_expires_at",
+  "record_modified_at", "cin_expires_at"
 ]);
-const PROFILE_MONEY_FIELDS = new Set(["fixed_gross_salary", "variable_gross_salary"]);
+const PROFILE_MONEY_FIELDS = new Set(["fixed_gross_salary", "variable_gross_salary", "salary"]);
+const PROFILE_INT_FIELDS = new Set(["employee_age"]);
 
 function profileBind(key, value, dropEmail = false) {
   if (key === "email" && dropEmail) return null;
@@ -411,6 +417,7 @@ function profileSqlExpr(key, index) {
   const slot = `NULLIF($${index}::text, '')`;
   if (PROFILE_DATE_FIELDS.has(key)) return `${slot}::date`;
   if (PROFILE_MONEY_FIELDS.has(key)) return `${slot}::numeric`;
+  if (PROFILE_INT_FIELDS.has(key)) return `${slot}::integer`;
   return slot;
 }
 

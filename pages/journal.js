@@ -49,7 +49,7 @@
           </label>` : ""}
           <label>
             Recherche
-            <input type="search" name="query" value="${H.escapeHtml(H.journalFilters.query || "")}" placeholder="Nom, matricule, statut...">
+            <input type="search" name="query" value="${H.escapeHtml(H.journalFilters.query || "")}" placeholder="Nom, prénom, matricule">
           </label>
           <div class="team-punches-actions">
             <button type="submit" class="primary">Actualiser</button>

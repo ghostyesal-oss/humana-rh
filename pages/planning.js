@@ -42,7 +42,7 @@
       ${H.planningState.importNotice ? `<p class="planning-import-notice">${H.escapeHtml(H.planningState.importNotice)}</p>` : ""}
       ${onGrid ? H.renderPlanningAssignPanel() : ""}
       ${reviews}
-      ${H.planningState.tab === "gaps" ? "" : H.tableSearchBar("planning", "Nom, matricule, équipe…", "planning,planning-log")}
+      ${H.planningState.tab === "gaps" ? "" : H.tableSearchBar("planning", "Nom, prénom, matricule", "planning,planning-log")}
       ${H.planningState.tab === "log" ? H.renderPlanningLog(model)
         : H.planningState.tab === "gaps" ? H.renderPlanningGaps(model)
         : `${H.renderPlanningGrid(model)}${model.dept === "rnd" ? H.renderRndOnsiteCalendar(model) : ""}`}`;

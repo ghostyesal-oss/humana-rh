@@ -5,10 +5,11 @@ const WATCHED = [
   "nationality", "marital_status", "gender", "identification_no", "identification_expires_at",
   "document_type", "cin_number", "address", "city", "address_country", "personal_email",
   "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
-  "cnss_number", "mutuelle_number"
+  "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name",
+  "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"
 ];
-const DATE_FIELDS = new Set(["hired_at", "birth_date", "seniority_date", "identification_expires_at"]);
-const MONEY_FIELDS = new Set(["fixed_gross_salary", "variable_gross_salary"]);
+const DATE_FIELDS = new Set(["hired_at", "birth_date", "seniority_date", "identification_expires_at", "record_modified_at", "cin_expires_at"]);
+const MONEY_FIELDS = new Set(["fixed_gross_salary", "variable_gross_salary", "salary"]);
 
 export function foldText(value) {
   return String(value || "")
@@ -45,9 +46,11 @@ export function dateKey(value) {
 
 function headerKey(raw, seen) {
   const text = foldText(raw).replace(/[_/]+/g, " ").replace(/\s+/g, " ").replace(/\.+$/g, "");
-  if (!text || text === "changes" || text === "cambios" || text === "tipo de registro" || text === "fecha de corte") return "";
+  if (!text || text === "changes" || text === "cambios" || text === "tipo de registro") return "";
+  if (text === "fecha de corte" || text === "cut-off date" || text === "cutoff date" || text === "cut off date") return "recordModifiedAt";
   if (text === "manager hr id" || text === "manager person id" || text === "id persona manager") return "managerCoreId";
   if (text === "hr id" || text === "person id" || text === "id persona") return "coreId";
+  if (text === "identificador" || text === "identifier") return "identifier";
   if (text === "external id" || text === "id externo") {
     if (seen.external) return "managerMatricule";
     seen.external = true;
@@ -69,7 +72,9 @@ function headerKey(raw, seen) {
   if (text === "nombre motivo fin" || text === "end reason" || text === "termination reason") return "leftReason";
   if (text === "status" || text === "estado") return "status";
   if (text === "date of birth" || text === "fecha de nacimiento" || text === "date de naissance") return "birthDate";
-  if (text === "age") return "";
+  if (text === "age" || text === "employee age" || text === "edad del empleado") return "employeeAge";
+  if (text === "nombre de tratamiento" || text === "treatment name") return "treatmentName";
+  if (text === "nombre unidad org" || text === "organization unit name" || text === "org unit name") return "orgUnitName";
   if (text === "country name" || text === "nombre pais" || text === "pays") {
     if (seen.country || seen.address) return "addressCountry";
     seen.country = true;
@@ -85,6 +90,7 @@ function headerKey(raw, seen) {
   if (text === "expiration date" || text === "date expiration") return "identificationExpires";
   if (text === "document type" || text === "type de document") return "documentType";
   if (text === "cin number" || text === "cin") return "cinNumber";
+  if (text === "cin expdate" || text === "cin expiry date" || text === "cin expiration date") return "cinExpires";
   if (text === "address" || text === "adresse") {
     seen.address = true;
     return "address";
@@ -100,6 +106,10 @@ function headerKey(raw, seen) {
   if (text === "job category name" || text === "categorie") return "jobCategory";
   if (text === "fixed gross salary" || text === "salario bruto fijo" || text === "salaire brut fixe") return "fixedGross";
   if (text === "variable gross salary" || text === "salario bruto variable" || text === "salaire brut variable") return "variableGross";
+  if (text === "salary" || text === "salario" || text === "salaire") return "salary";
+  if (text === "nombre base remuneraciones" || text === "remuneration base name") return "remunerationBaseName";
+  if (text === "base remuneraciones" || text === "remuneration base") return "remunerationBase";
+  if (text === "product line") return "productLine";
   if (text === "cnss number" || text === "cnss") return "cnssNumber";
   if (text === "numero mutuelle" || text === "mutuelle") return "mutuelleNumber";
   if (text === "incident id") return "incidentId";
@@ -138,6 +148,13 @@ export function parseCivilDate(value) {
   return `${slash[3]}-${slash[2].padStart(2, "0")}-${slash[1].padStart(2, "0")}`;
 }
 
+function parseAge(value) {
+  if (blankCell(value)) return null;
+  const age = Number(String(value).replace(/\s/g, ""));
+  if (!Number.isInteger(age) || age < 0 || age > 120) return null;
+  return age;
+}
+
 function parseMoney(value) {
   if (blankCell(value)) return null;
   let text = String(value).replace(/\u00a0/g, " ").trim().replace(/\s/g, "");
@@ -155,7 +172,7 @@ function cleanId(value) {
 }
 
 function personMatricule(raw) {
-  return cleanId(raw?.matricule) || cleanId(raw?.coreId);
+  return cleanId(raw?.matricule) || cleanId(raw?.coreId) || cleanId(raw?.identifier);
 }
 
 function usableEmail(value) {
@@ -225,6 +242,15 @@ export function employeeFromCells(cells, keys, today) {
     variable_gross_salary: parseMoney(raw.variableGross),
     cnss_number: raw.cnssNumber || "",
     mutuelle_number: raw.mutuelleNumber || "",
+    record_modified_at: parseHrDate(raw.recordModifiedAt),
+    treatment_name: raw.treatmentName || "",
+    org_unit_name: raw.orgUnitName || "",
+    employee_age: parseAge(raw.employeeAge),
+    cin_expires_at: parseCivilDate(raw.cinExpires),
+    product_line: raw.productLine || "",
+    salary: parseMoney(raw.salary),
+    remuneration_base: raw.remunerationBase || "",
+    remuneration_base_name: raw.remunerationBaseName || "",
     left_at: departure.left_at,
     employment_status: departure.employment_status,
     left_reason: String(raw.leftReason || "").trim(),
@@ -239,14 +265,14 @@ export function employeesFromGrid(grid, today = new Date().toISOString().slice(0
   let keys = [];
   for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
     const mapped = mapCoreHeaders(rows[index]);
-    if (mapped.includes("matricule") || mapped.includes("coreId")) {
+    if (mapped.includes("matricule") || mapped.includes("coreId") || mapped.includes("identifier")) {
       headerAt = index;
       keys = mapped;
       break;
     }
   }
   if (headerAt < 0) {
-    const error = new Error("Colonne External ID ou Person ID introuvable.");
+    const error = new Error("Colonne External ID, Person ID ou Identificador introuvable.");
     error.status = 400;
     throw error;
   }
@@ -427,6 +453,16 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
         variable_gross_salary: incoming.variable_gross_salary === "" ? null : incoming.variable_gross_salary,
         cnss_number: incoming.cnss_number || "",
         mutuelle_number: incoming.mutuelle_number || "",
+        record_modified_at: incoming.record_modified_at || "",
+        treatment_name: incoming.treatment_name || "",
+        org_unit_name: incoming.org_unit_name || "",
+        employee_age: incoming.employee_age == null || incoming.employee_age === "" ? null : incoming.employee_age,
+        cin_expires_at: incoming.cin_expires_at || "",
+        product_line: incoming.product_line || "",
+        salary: incoming.salary == null || incoming.salary === "" ? null : incoming.salary,
+        remuneration_base: incoming.remuneration_base || "",
+        remuneration_base_name: incoming.remuneration_base_name || "",
+        left: Boolean(incoming.left),
         manager_id: null,
         role: "employee"
       };

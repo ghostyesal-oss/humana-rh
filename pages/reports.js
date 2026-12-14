@@ -24,7 +24,7 @@
         </div>
       </article>
       <article class="card table-card page-spacer" data-guide="eds-preview">
-        ${H.tableSearchBar("eds", "Nom, matricule, département…")}
+        ${H.tableSearchBar("eds", "Nom, prénom, matricule")}
         <div class="table-wrap eds-table-wrap">
           <table class="eds-table">
             <thead><tr>${columns.map((col) => `<th${col.payroll ? " class=\"eds-payroll\"" : ""}>${H.escapeHtml(col.label)}</th>`).join("")}</tr></thead>

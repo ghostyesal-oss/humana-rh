@@ -16,10 +16,15 @@ export function sessionAuthTimeSec(payload) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+export function sessionSeenSec(payload) {
+  const n = Number(payload?.seen || payload?.auth_time || payload?.iat || 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export function sessionDeadlineMs(payload) {
-  const start = sessionAuthTimeSec(payload);
-  if (!start) return 0;
-  return start * 1000 + jwtMaxAgeMs();
+  const seen = sessionSeenSec(payload);
+  if (!seen) return 0;
+  return seen * 1000 + jwtMaxAgeMs();
 }
 
 export function sessionRemainingMs(payload, now = Date.now()) {

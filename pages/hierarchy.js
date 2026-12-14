@@ -62,7 +62,7 @@
           <input
             type="search"
             id="hierarchy-search"
-            placeholder="Nom, prénom, matricule, job, BU"
+            placeholder="Nom, prénom, matricule"
             value="${H.escapeHtml(searchQuery)}"
             autocomplete="off"
           >

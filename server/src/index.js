@@ -227,10 +227,11 @@ app.post("/api/auth/refresh", async (req, res) => {
     return res.status(401).json({ data: { session: null }, error: { message: "Session révoquée." } });
   }
   const authTime = sessionAuthTimeSec(user);
-  const token = signUser(profile, { authTime });
-  setSessionCookie(res, token, { auth_time: authTime });
+  const seen = Math.floor(Date.now() / 1000);
+  const token = signUser(profile, { authTime, seen });
+  setSessionCookie(res, token, { auth_time: authTime, seen });
   res.json({
-    data: { session: sessionPayload({ ...user, auth_time: authTime, epoch: profile.session_epoch }, profile) },
+    data: { session: sessionPayload({ ...user, auth_time: authTime, seen, epoch: profile.session_epoch }, profile) },
     error: null
   });
 });

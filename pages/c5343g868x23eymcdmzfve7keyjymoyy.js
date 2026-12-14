@@ -554,7 +554,7 @@ ${sheets}
           <form id="pay-filter" class="feature-form collapse-panel-form">
             <div class="form-row">
               <label>Recherche
-                <input name="query" type="search" placeholder="Nom, matricule, service" value="${H.escapeHtml(filters.query)}">
+                <input name="query" type="search" placeholder="Nom, prénom, matricule" value="${H.escapeHtml(filters.query)}">
               </label>
             </div>
             <div class="team-punches-actions">
@@ -703,7 +703,7 @@ ${sheets}
           <form id="bank-filter" class="feature-form collapse-panel-form">
             <div class="form-row">
               <label>Recherche
-                <input name="query" type="search" placeholder="Nom, matricule, service" value="${H.escapeHtml(filters.query)}">
+                <input name="query" type="search" placeholder="Nom, prénom, matricule" value="${H.escapeHtml(filters.query)}">
               </label>
               <label>Statut
                 <select name="status">

@@ -10,10 +10,14 @@ let session = null;
 let demoMode = false;
 let portalMode = false;
 const SESSION_MAX_MS = 60 * 60 * 1000;
+const IDLE_TOUCH_MS = 60 * 1000;
 const DEMO_STARTED_KEY = "humana_demo_started_at";
 const DEMO_PERSONA_KEY = "humana_demo_persona";
 const SESSION_EXPIRED_KEY = "humana_session_expired";
 let sessionExpiryTimer = 0;
+let lastActivityAt = 0;
+let lastIdleRefreshAt = 0;
+let idleLogoutBound = false;
 let signingOut = false;
 // MPA mode : chaque HTML porte <body data-page="xxx">.
 // Fallback SPA : index.html sans data-page → navigation interne classique.
@@ -35,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h21";
+const PAGE_MODULE_REV = "h24";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -269,7 +273,7 @@ function searchMissText(key, fallback) {
   return tableSearchQuery(key).trim() ? "Aucun résultat pour cette recherche." : fallback;
 }
 
-function tableSearchBar(key, placeholder = "Nom, matricule, équipe…", pages = "") {
+function tableSearchBar(key, placeholder = "Nom, prénom, matricule", pages = "") {
   return `
     <div class="table-search-bar">
       <label class="table-search">
@@ -372,6 +376,7 @@ let appData = {
   hrDocuments: [],
   payslips: [],
   hrAlerts: [],
+  profileNoticesOpen: false,
   birthdays: [],
   punchCorrections: [],
   overtimeRequests: [],
@@ -636,14 +641,14 @@ function applyModuleAccessToForm(form, access) {
 const pages = {
   home: ["Accueil", "Tout ce dont vous avez besoin, au même endroit."],
   pointeuse: ["Mon Quotidien Atlas", "Enregistrez vos arrivées et vos départs."],
-  global: ["Rapport", "Tableau de bord synthétique des pointages : KPI, tendances, top retards."],
+  global: ["Rapport", "Synthèse des temps de travail : KPI, tendances, top retards."],
   journal: ["Journal", "Connexions et modifications des profils, du planning, des rôles, des onglets et de Canva."],
   leave: ["Congés", "Demandes, soldes, validations et justificatifs."],
   attestations: ["Demande RH", "Attestations et avance sur salaire."],
   planning: ["Planning", "Grille d'équipe, journal et écarts par département."],
   events: ["Événements", "Annonces, réunions et temps forts partagés par les administrateurs."],
   hierarchy: ["Hiérarchie", "Votre manager, votre équipe et l'organigramme."],
-  presence: ["Présence direction", "Les administrateurs indiquent qui est sur site et qui est en télétravail."],
+  presence: ["Présence direction", "Qui est présent, et sous quel statut."],
   plateau: ["Plateau", "Plan des étages et affectation des places."],
   bank: ["Informations bancaires", ""],
   "team-punches": ["Mon équipe", "Admin : tous les collaborateurs. Manager : son équipe directe."],
@@ -2156,7 +2161,16 @@ const PROFILE_ADMIN_FIELDS = [
   "fixed_gross_salary",
   "variable_gross_salary",
   "cnss_number",
-  "mutuelle_number"
+  "mutuelle_number",
+  "record_modified_at",
+  "treatment_name",
+  "org_unit_name",
+  "employee_age",
+  "cin_expires_at",
+  "product_line",
+  "salary",
+  "remuneration_base",
+  "remuneration_base_name"
 ];
 const HR_DOCUMENT_OPTIONAL_FIELDS = ["visibility"];
 const GTA_KINDS = {
@@ -2465,7 +2479,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
   const page = paginateList("delay-inbox", filtered);
   const delayCount = `${filtered.length} retard${filtered.length > 1 ? "s" : ""}`;
   const delayBody = `
-      ${tableSearchBar("delay-inbox", "Nom, matricule, date…")}
+      ${tableSearchBar("delay-inbox", "Nom, prénom, matricule")}
       <p class="hierarchy-meta">${options.intro || "Une demande de rectification de l'entrée est un retard à rectifier. Validez-le s'il est réel, ou rectifiez l'heure d'arrivée."}</p>
       <div class="table-wrap">
         <table>
@@ -2664,7 +2678,7 @@ async function applyApprovedPunchCorrection(item) {
   const time = parseHhmm(item.time || item.requested_time);
   if (!userId || !dayKey || !time) return;
   if (!canReviewDelay(userId)) {
-    throw new Error("Vous ne pouvez pas rectifier ce pointage.");
+    throw new Error("Vous ne pouvez pas modifier ces horaires.");
   }
   const existing = await loadPunchesForUserDay(userId, dayKey);
   await upsertPunchAt(userId, dayKey, kind, time, existing);
@@ -3768,6 +3782,7 @@ function placeSelfOnPresenceRoster(roster) {
 function directorBoard() {
   if (!canAccessPage("presence")) return { roster: [], rows: [], missing: false };
   if (!usesDatabase()) {
+    appData.directorPresenceLog = loadStore("directorPresenceLog", []);
     return { roster: placeSelfOnPresenceRoster(directorRosterFromProfiles(appData.orgProfiles)), rows: loadStore("directorPresence", []), missing: false };
   }
   return {
@@ -3787,6 +3802,7 @@ async function loadDirectorBoard() {
   if (!usesDatabase()) {
     appData.directorRoster = directorRosterFromProfiles(appData.orgProfiles);
     appData.directorPresence = loadStore("directorPresence", []);
+    appData.directorPresenceLog = loadStore("directorPresenceLog", []);
     appData.directorBoardMissing = false;
     return;
   }
@@ -3797,7 +3813,7 @@ async function loadDirectorBoard() {
     .limit(200);
   const presenceRes = await supabaseClient
     .from("director_presence")
-    .select("id,user_id,work_date,presence_mode")
+    .select("id,user_id,work_date,presence_mode,destination,updated_at")
     .order("work_date", { ascending: false })
     .limit(2000);
   const missing = [rosterRes.error, presenceRes.error].some((error) => /does not exist|relation|director_/i.test(String(error?.message || "")));
@@ -3812,21 +3828,76 @@ async function loadDirectorBoard() {
   appData.directorBoardMissing = false;
   appData.directorRoster = rosterRes.data || [];
   appData.directorPresence = presenceRes.data || [];
+  const logRes = await supabaseClient
+    .from("director_presence_log")
+    .select("id,user_id,work_date,previous_mode,next_mode,previous_destination,next_destination,changed_by,changed_at")
+    .order("changed_at", { ascending: false })
+    .limit(200);
+  if (!logRes.error) appData.directorPresenceLog = logRes.data || [];
+}
+
+const PRESENCE_MODES = new Set(["onsite", "remote", "leave", "absent", "travel"]);
+
+function isSharedOfficeHoliday(dayKey) {
+  const key = String(dayKey || "").slice(0, 10);
+  return FR_HOLIDAYS_2026.includes(key) || MA_HOLIDAYS_2026.includes(key);
+}
+
+function rememberPresenceChange(userId, dates, mode, destination, previous) {
+  const now = new Date().toISOString();
+  const log = Array.isArray(appData.directorPresenceLog) ? appData.directorPresenceLog.slice() : loadStore("directorPresenceLog", []);
+  dates.forEach((date) => {
+    const before = (previous || []).find((row) => row.user_id === userId && String(row.work_date || "").slice(0, 10) === date);
+    const previousMode = before?.presence_mode || "";
+    const previousDestination = before?.destination || "";
+    if (previousMode === mode && previousDestination === destination) return;
+    log.unshift({
+      id: `pl-${userId}-${date}-${now}`,
+      user_id: userId,
+      work_date: date,
+      previous_mode: previousMode,
+      next_mode: mode,
+      previous_destination: previousDestination,
+      next_destination: destination,
+      changed_by: userId,
+      changed_at: now
+    });
+  });
+  appData.directorPresenceLog = log.slice(0, 200);
+  if (!usesDatabase()) saveStore("directorPresenceLog", appData.directorPresenceLog);
 }
 
 async function setDirectorPresence(input) {
   const userId = session?.user?.id;
   if (!userId || !canWriteModule("presence")) throw new Error("Droit d'écriture manquant sur Présence direction.");
-  const mode = input?.mode === "onsite" || input?.mode === "remote" ? input.mode : "";
+  const mode = PRESENCE_MODES.has(input?.mode) ? input.mode : "";
+  const destination = mode === "travel" ? String(input?.destination || "").trim().slice(0, 80) : "";
   const dates = [...new Set((Array.isArray(input?.dates) ? input.dates : [input?.date])
     .map((value) => String(value || "").slice(0, 10))
-    .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value)))].slice(0, 62);
-  if (!dates.length) throw new Error("Choisissez au moins un jour.");
+    .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value)))]
+    .filter((value) => {
+      const day = parseLocalDate(value).getDay();
+      return day !== 0 && day !== 6 && !isSharedOfficeHoliday(value);
+    })
+    .slice(0, 62);
+  if (!dates.length) throw new Error("Choisissez au moins un jour ouvré.");
+  const previous = Array.isArray(appData.directorPresence) ? appData.directorPresence : [];
   if (!usesDatabase()) {
     const rows = loadStore("directorPresence", []).filter((row) => !(row.user_id === userId && dates.includes(String(row.work_date).slice(0, 10))));
-    if (mode) dates.forEach((date) => rows.push({ id: `dp-${userId}-${date}`, user_id: userId, work_date: date, presence_mode: mode }));
+    const now = new Date().toISOString();
+    if (mode) {
+      dates.forEach((date) => rows.push({
+        id: `dp-${userId}-${date}`,
+        user_id: userId,
+        work_date: date,
+        presence_mode: mode,
+        destination,
+        updated_at: now
+      }));
+    }
     saveStore("directorPresence", rows);
     appData.directorPresence = rows;
+    rememberPresenceChange(userId, dates, mode, destination, previous);
     renderApp();
     return;
   }
@@ -3841,11 +3912,13 @@ async function setDirectorPresence(input) {
       user_id: userId,
       work_date: date,
       presence_mode: mode,
+      destination,
       updated_by: userId,
       updated_at: now
     })), { onConflict: "user_id,work_date" });
     if (error) throw error;
   }
+  rememberPresenceChange(userId, dates, mode, destination, previous);
   await loadDirectorBoard();
   renderApp();
 }
@@ -4511,8 +4584,17 @@ function coreDossierLines(profile) {
     ["Catégorie d'emploi", profile.job_category],
     ["Salaire brut fixe", profile.fixed_gross_salary == null || profile.fixed_gross_salary === "" ? "" : formatMad(profile.fixed_gross_salary)],
     ["Salaire brut variable", profile.variable_gross_salary == null || profile.variable_gross_salary === "" ? "" : formatMad(profile.variable_gross_salary)],
+    ["Salaire", profile.salary == null || profile.salary === "" ? "" : formatMad(profile.salary)],
+    ["Base de rémunération", profile.remuneration_base],
+    ["Nom de la base", profile.remuneration_base_name],
     ["CNSS", profile.cnss_number],
-    ["Mutuelle", profile.mutuelle_number]
+    ["Mutuelle", profile.mutuelle_number],
+    ["Civilité", profile.treatment_name],
+    ["Âge", profile.employee_age == null || profile.employee_age === "" ? "" : String(profile.employee_age)],
+    ["Expiration CIN", profile.cin_expires_at ? formatDate(String(profile.cin_expires_at).slice(0, 10)) : ""],
+    ["Unité d'organisation", profile.org_unit_name],
+    ["Product line", profile.product_line],
+    ["Date de modification", profile.record_modified_at ? formatDate(String(profile.record_modified_at).slice(0, 10)) : ""]
   ];
   return lines.filter(([, value]) => String(value || "").trim());
 }
@@ -4649,7 +4731,7 @@ function renderUserAccountSection() {
           <h3>Utilisateurs <span id="admin-user-count" class="admin-user-count">${userPage.total} / ${appData.orgProfiles.length}</span></h3>
           <label class="admin-user-search">
             Rechercher
-            <input type="search" id="admin-user-search" value="${escapeHtml(adminUserQuery)}" placeholder="Nom, matricule, e-mail…">
+            <input type="search" id="admin-user-search" value="${escapeHtml(adminUserQuery)}" placeholder="Nom, prénom, matricule">
           </label>
         </div>
         ${renderAdminUserFilterPanel()}
@@ -5549,6 +5631,186 @@ function countPendingHrRequests() {
   return pendingHrForValidator().length;
 }
 
+function noticeIsRecent(value) {
+  const time = new Date(value || 0).getTime();
+  return Number.isFinite(time) && time > 0 && Date.now() - time < 14 * 24 * 60 * 60 * 1000;
+}
+
+function noticeState() {
+  const state = loadStore("profileNoticeState", null);
+  const read = state?.read && typeof state.read === "object" ? state.read : {};
+  const dismissed = state?.dismissed && typeof state.dismissed === "object" ? state.dismissed : {};
+  return { read, dismissed };
+}
+
+function saveNoticeState(state) {
+  saveStore("profileNoticeState", { read: state.read, dismissed: state.dismissed });
+}
+
+function noticeAgo(value) {
+  const time = new Date(value || 0).getTime();
+  if (!Number.isFinite(time) || time <= 0) return "";
+  const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
+  if (minutes < 1) return "À l'instant";
+  if (minutes < 60) return `Il y a ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `Il y a ${hours} h`;
+  const days = Math.round(hours / 24);
+  return days <= 1 ? "Il y a 1 jour" : `Il y a ${days} jours`;
+}
+
+function noticeIcon(tone) {
+  const paths = {
+    validation: '<path d="M20 6L9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    modification: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+    autre: '<path d="M6 9a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 21a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
+  };
+  return `<svg class="profile-notice-glyph" viewBox="0 0 24 24" aria-hidden="true">${paths[tone] || paths.autre}</svg>`;
+}
+
+function profileNotices() {
+  const me = session?.user?.id;
+  if (!me) return [];
+  const dismissed = noticeState().dismissed;
+  const items = [];
+  const push = (item) => {
+    if (!dismissed[item.id]) items.push(item);
+  };
+  pendingLeaveForValidator().forEach((request) => {
+    const who = request.name || profileById(request.userId)?.full_name || "Un collaborateur";
+    const type = request.type || "Congé";
+    push({
+      id: `leave-todo-${request.id}`,
+      tone: "validation",
+      text: `${who} a une demande de congé à valider. ${type}`,
+      at: request.created,
+      page: "leave"
+    });
+  });
+  pendingHrForValidator().forEach((request) => {
+    const who = profileById(request.userId)?.full_name || "Un collaborateur";
+    const label = request.kind === "advance" ? "Avance sur salaire" : (request.type || "Demande RH");
+    push({
+      id: `hr-todo-${request.id}`,
+      tone: "validation",
+      text: `${who} a une demande à valider. ${label}`,
+      at: request.created,
+      page: "attestations"
+    });
+  });
+  getLeaveRequests().forEach((request) => {
+    if (request.userId !== me || !noticeIsRecent(request.created)) return;
+    const status = String(request.status || "");
+    const type = request.type || "Congé";
+    if (status.toLowerCase().includes("valider")) {
+      push({
+        id: `leave-wait-${request.id}`,
+        tone: "validation",
+        text: `Votre demande de congé est en attente. ${type}`,
+        at: request.created,
+        page: "leave"
+      });
+      return;
+    }
+    if (!/approuv|valid|refus/i.test(status)) return;
+    const refused = /refus/i.test(status);
+    push({
+      id: `leave-done-${request.id}`,
+      tone: "validation",
+      text: refused ? `Votre demande de congé a été refusée. ${type}` : `Votre demande de congé a été acceptée. ${type}`,
+      at: request.created,
+      page: "leave"
+    });
+  });
+  getOwnHrRequests().forEach((request) => {
+    if (!noticeIsRecent(request.created)) return;
+    const label = advanceStatusLabel(request.status);
+    if (label !== "Refusé" && label !== "Validé" && label !== "Prise en charge") return;
+    const type = request.type || "Demande RH";
+    const text = label === "Refusé"
+      ? `Votre demande a été refusée. ${type}`
+      : label === "Validé"
+        ? `Votre demande a été acceptée. ${type}`
+        : `Votre demande a été prise en charge. ${type}`;
+    push({
+      id: `hr-mine-${request.id}`,
+      tone: label === "Prise en charge" ? "autre" : "validation",
+      text,
+      at: request.created,
+      page: "attestations"
+    });
+  });
+  const corrections = usesDatabase() ? (appData.punchCorrections || []) : loadStore("punchCorrections", []);
+  corrections.forEach((item) => {
+    const userId = item.userId || item.user_id;
+    const at = item.created || item.created_at;
+    if (userId !== me || !noticeIsRecent(at)) return;
+    const status = String(item.status || "");
+    if (!/approuv|valid|rectif/i.test(status)) return;
+    push({
+      id: `corr-${item.id}`,
+      tone: "modification",
+      text: `Vos horaires de travail ont été modifiés. ${item.reason || "Correction validée"}`,
+      at,
+      page: "pointeuse"
+    });
+  });
+  (appData.hrAlerts || []).filter((alert) => !alert.read_at).forEach((alert) => {
+    const title = alert.title || "Alerte";
+    const body = alert.message || alert.body || "";
+    push({
+      id: `alert-${alert.id}`,
+      tone: "autre",
+      text: body ? `${title}. ${body}` : title,
+      at: alert.created_at,
+      page: "home"
+    });
+  });
+  return items.slice(0, 12);
+}
+
+function profileNoticeMarkup(initials) {
+  const notices = profileNotices();
+  if (!notices.length) {
+    return `<span class="avatar avatar-sidebar-user" aria-hidden="true">${initials}</span>`;
+  }
+  const open = Boolean(appData.profileNoticesOpen);
+  const read = noticeState().read;
+  const unread = notices.filter((item) => !read[item.id]).length;
+  const badge = unread ? `<span class="profile-notice-badge">${unread > 9 ? "9+" : unread}</span>` : "";
+  const label = unread
+    ? `${unread} notification${unread > 1 ? "s" : ""}`
+    : "Notifications";
+  const rows = notices.map((item) => `<li class="profile-notice${read[item.id] ? "" : " is-unread"}">
+      <span class="profile-notice-icon">${noticeIcon(item.tone)}</span>
+      <button type="button" class="profile-notice-open" data-profile-notice="${escapeHtml(item.page)}">
+        <span class="profile-notice-text">${escapeHtml(item.text)}</span>
+        <small>${escapeHtml(noticeAgo(item.at))}</small>
+      </button>
+      <button type="button" class="profile-notice-trash" data-notice-dismiss="${escapeHtml(item.id)}" aria-label="Supprimer la notification">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M8 7l1 12h6l1-12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <span class="profile-notice-dot" aria-hidden="true"></span>
+    </li>`).join("");
+  const list = open ? `<div class="profile-notices" role="dialog" aria-label="Mes notifications">
+    <div class="profile-notices-head">
+      <strong>Mes notifications</strong>
+      <button type="button" class="profile-notices-read" data-notices-read>Tout marquer comme lu</button>
+      <button type="button" class="profile-notices-iconbtn" data-notices-refresh aria-label="Actualiser">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.2-5.5M20 4v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button type="button" class="profile-notices-iconbtn" data-notices-close aria-label="Fermer">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <ul class="profile-notices-list">${rows}</ul>
+  </div>` : "";
+  return `<div class="profile-notice-wrap">
+    <button type="button" class="avatar avatar-sidebar-user profile-notice-btn" id="profile-notices" aria-expanded="${open ? "true" : "false"}" aria-label="${label}">${initials}${badge}</button>
+    ${list}
+  </div>`;
+}
+
 function navBadge(page) {
   if (page === "home" && canViewHrAlerts() && countUnreadHrAlerts()) {
     return `<span class="nav-badge">${countUnreadHrAlerts()}</span>`;
@@ -6149,7 +6411,7 @@ function renderTeamPunchDetailViewToggle() {
   const view = getTeamPunchDetailView();
   return `
     <div class="segmented team-detail-toggle" role="tablist" aria-label="Type de détail">
-      <button type="button" class="planning-tab${view === "punches" ? " is-active" : ""}" data-team-detail-view="punches" role="tab" aria-selected="${view === "punches" ? "true" : "false"}">Détail des pointages</button>
+      <button type="button" class="planning-tab${view === "punches" ? " is-active" : ""}" data-team-detail-view="punches" role="tab" aria-selected="${view === "punches" ? "true" : "false"}">Consulter les temps de travail</button>
       <button type="button" class="planning-tab${view === "status" ? " is-active" : ""}" data-team-detail-view="status" role="tab" aria-selected="${view === "status" ? "true" : "false"}">Détail des statuts</button>
     </div>`;
 }
@@ -6158,7 +6420,7 @@ function renderTeamPunchRows(dailyRows, options = {}) {
   const searchKey = options.searchKey || "team-detail";
   const canRectifyOf = typeof options.canRectify === "function" ? options.canRectify : canRectifyCollaboratorPunches;
   if (!dailyRows.length) {
-    return `<tr><td colspan="16" class="empty-cell">${searchMissText(searchKey, "Aucun pointage pour cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
+    return `<tr><td colspan="16" class="empty-cell">${searchMissText(searchKey, "Aucune activité enregistrée sur cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
   }
   return dailyRows.map((row) => {
     const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
@@ -6232,7 +6494,7 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
             <span class="hierarchy-result-count">${filtered.length} jour${filtered.length > 1 ? "s" : ""}</span>
           </div>
         </div>
-        ${tableSearchBar(searchKey, "Nom, matricule, date…", `${punchPageKey},${statusPageKey}`)}
+        ${tableSearchBar(searchKey, "Nom, prénom, matricule", `${punchPageKey},${statusPageKey}`)}
         <p class="hierarchy-meta">Temps passé en production, réunion, formation, coaching, break et pause déjeuner, d'après les pointages et les changements d'activité.</p>
         <div class="table-wrap">
           <table>
@@ -6254,13 +6516,13 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
   return `
     <${shell} class="${shellClass}" data-guide="team-detail">
       <div class="toolbar">
-        <h3>Détail des pointages</h3>
+        <h3>Consulter les temps de travail</h3>
         <div class="toolbar-actions">
           ${renderTeamPunchDetailViewToggle()}
           <span class="hierarchy-result-count">${filtered.length} jour${filtered.length > 1 ? "s" : ""}</span>
         </div>
       </div>
-      ${tableSearchBar(searchKey, "Nom, matricule, date…", `${punchPageKey},${statusPageKey}`)}
+      ${tableSearchBar(searchKey, "Nom, prénom, matricule", `${punchPageKey},${statusPageKey}`)}
       ${showLocationHint ? `<p class="data-note">Le lieu n'est renseigné que sur les pointages d'entrée. S'il reste vide après un nouveau pointage, redémarrez l'API pour appliquer les migrations.</p>` : ""}
       <div class="table-wrap">
         <table>
@@ -7804,7 +8066,7 @@ function renderGtaClockTools() {
     </section>
     <div class="feature-grid page-spacer">
       <article class="card form-card">
-        ${cardHeading("Correction de pointage")}
+        ${cardHeading("Demande de correction")}
         <p class="hierarchy-meta">Quota : ${remaining}/${PUNCH_CORRECTION_QUOTA} demandes ce mois. Après validation du manager, l'heure d'entrée, de pause ou de sortie est réellement mise à jour (le retard EDS est recalculé).</p>
         <form id="punch-correction-form" class="feature-form">
           <label>Date <input type="date" name="date" value="${today}" required></label>
@@ -8287,7 +8549,7 @@ function renderJournalAuditCard() {
         <span class="hierarchy-result-count">${rows.length} ligne${rows.length > 1 ? "s" : ""}</span>
       </div>
       <p class="hierarchy-meta">Qui a modifié un profil, un rôle, le planning, les onglets, le Studio créateur ou l'accès Canva.</p>
-      ${tableSearchBar("journal-audit", "Nom, rôle, planning, Canva…", "journal-audit")}
+      ${tableSearchBar("journal-audit", "Nom, prénom, matricule", "journal-audit")}
       <div class="table-wrap">
         <table>
           <thead><tr><th>Quand</th><th>Qui</th><th>Profil concerné</th><th>Où</th><th>Détail</th></tr></thead>
@@ -9460,7 +9722,7 @@ function openEdsPayrollDialog(mode = "one") {
       </div>
       <div class="eds-payroll-pane" data-eds-pane="mass"${mode === "mass" ? "" : " hidden"}>
         <div class="eds-payroll-mass-tools">
-          <input type="search" name="query" placeholder="Filtrer nom, matricule, e-mail..." autocomplete="off">
+          <input type="search" name="query" placeholder="Nom, prénom, matricule" autocomplete="off">
           <button type="button" class="outline-button" data-eds-select-all>Tout cocher</button>
           <button type="button" class="outline-button" data-eds-select-none>Tout décocher</button>
         </div>
@@ -10979,7 +11241,7 @@ function renderPlanningPunchDetail(model) {
   const countLabel = `${dailyRows.length} jour${dailyRows.length > 1 ? "s" : ""}`;
   return `
     <details class="planning-fold" data-planning-fold="detail" data-guide="planning-detail"${planningState.detailOpen ? " open" : ""}>
-      <summary>Détail des pointages <span class="hierarchy-result-count">${countLabel}</span></summary>
+      <summary>Consulter les temps de travail <span class="hierarchy-result-count">${countLabel}</span></summary>
       <div class="planning-fold-body">
         <p class="hierarchy-meta">Vacation ${escapeHtml(deptLabel)}, mois affiché. Le traffic manager et le resource manager retrouvent ici le détail des pointages et le détail des statuts.</p>
         <form id="planning-detail-dates" class="feature-form team-punches-filter">
@@ -10993,7 +11255,7 @@ function renderPlanningPunchDetail(model) {
           </div>
         </form>
         <div class="team-punches-actions">
-          <button type="button" class="outline-button" id="planning-export-punches"${dailyRows.length ? "" : " disabled"}>Exporter les pointages</button>
+          <button type="button" class="outline-button" id="planning-export-punches"${dailyRows.length ? "" : " disabled"}>Exporter les données de temps de travail</button>
           <button type="button" class="outline-button" id="planning-export-status"${dailyRows.length ? "" : " disabled"}>Exporter les statuts</button>
         </div>
         ${renderTeamPunchDetailCard(dailyRows, {
@@ -11646,11 +11908,11 @@ function buildPlanningModel() {
         codes.length = 0;
         codes.push("AI");
         notes.push("Absence injustifiée — aucun pointage. La ligne disparaît dès que le collaborateur pointe.");
-        logs.push({ dayKey, name: profile.full_name, kind: "AI", detail: "Jour ouvré sans pointage ni demande validée", source: "écart" });
+        logs.push({ dayKey, name: profile.full_name, kind: "AI", detail: "Journée travaillée sans horaires renseignés, ni demande validée", source: "écart" });
         gapAgents.unjustified.add(profile.id);
       } else if (working && !dayLeaves.length && !plannedAbsence) {
         notes.push("Non pointé");
-        logs.push({ dayKey, name: profile.full_name, kind: "AB", detail: "Jour ouvré sans pointage ni demande", source: "écart" });
+        logs.push({ dayKey, name: profile.full_name, kind: "AB", detail: "Journée travaillée sans horaires renseignés, ni demande", source: "écart" });
         gapAgents.missing.add(profile.id);
         const planned = slots && plannedHours > 0;
         if (!planned) codes.push("AB");
@@ -14058,7 +14320,7 @@ async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
   let fields = PROFILE_ADMIN_FIELDS.slice();
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["module_access", "holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number"]) {
+  for (const optional of ["module_access", "holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name", "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
@@ -14147,8 +14409,7 @@ async function loadCollection(key, { force = false } = {}) {
       await loadUpcomingBirthdays();
       break;
     case "hrAlerts":
-      if (canViewHrAlerts()) await loadHrAlerts(session.user.id);
-      else appData.hrAlerts = [];
+      await loadHrAlerts(session.user.id);
       break;
     case "gta":
       try {
@@ -14232,7 +14493,7 @@ async function loadCoreData({ force = false } = {}) {
     12000,
     "Chargement des données"
   );
-  if (canViewHrAlerts()) await loadCollection("hrAlerts", { force });
+  if (session?.user) await loadCollection("hrAlerts", { force });
 }
 
 async function loadPageData(page, { force = false, skip = [] } = {}) {
@@ -14311,6 +14572,62 @@ function scheduleSessionExpiry(expiresAt) {
   }, wait);
 }
 
+function scheduleIdleLogout() {
+  const idleAt = (lastActivityAt || Date.now()) + SESSION_MAX_MS;
+  const serverAt = Number(session?.expires_at);
+  const at = !demoMode && Number.isFinite(serverAt) && serverAt > 0 ? Math.min(idleAt, serverAt) : idleAt;
+  scheduleSessionExpiry(at);
+}
+
+function bindIdleLogout() {
+  if (idleLogoutBound || typeof document === "undefined") return;
+  idleLogoutBound = true;
+  const mark = () => noteUserActivity();
+  ["pointerdown", "keydown", "touchstart", "scroll"].forEach((type) => {
+    document.addEventListener(type, mark, { passive: true, capture: true });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") expireIfIdle();
+  });
+  window.addEventListener("focus", expireIfIdle);
+}
+
+function expireIfIdle() {
+  if (signingOut || (!session && !demoMode)) return;
+  const seen = demoMode ? (demoStartedAt() || lastActivityAt) : lastActivityAt;
+  if (seen && Date.now() - seen >= SESSION_MAX_MS) signOutUser({ expired: true });
+}
+
+function noteUserActivity() {
+  if (signingOut || (!session && !demoMode)) return;
+  const now = Date.now();
+  if (now - lastActivityAt < 1000) return;
+  lastActivityAt = now;
+  if (demoMode) {
+    try { sessionStorage.setItem(DEMO_STARTED_KEY, String(now)); } catch (_) { /* ignore */ }
+    scheduleIdleLogout();
+    return;
+  }
+  scheduleIdleLogout();
+  if (!supabaseClient?.auth?.refreshSession || now - lastIdleRefreshAt < IDLE_TOUCH_MS) return;
+  lastIdleRefreshAt = now;
+  supabaseClient.auth.refreshSession().catch(() => {});
+}
+
+function armIdleLogout() {
+  bindIdleLogout();
+  lastActivityAt = Date.now();
+  if (demoMode) {
+    try { sessionStorage.setItem(DEMO_STARTED_KEY, String(lastActivityAt)); } catch (_) { /* ignore */ }
+    scheduleIdleLogout();
+    return;
+  }
+  scheduleIdleLogout();
+  if (!supabaseClient?.auth?.refreshSession || Date.now() - lastIdleRefreshAt < IDLE_TOUCH_MS) return;
+  lastIdleRefreshAt = Date.now();
+  supabaseClient.auth.refreshSession().catch(() => {});
+}
+
 function isLocalDevHost() {
   const host = String(window.location.hostname || "").toLowerCase();
   return host === "localhost" || host === "127.0.0.1" || host === "::1";
@@ -14331,7 +14648,7 @@ function markDemoStarted(forceNow = false) {
 }
 
 function scheduleDemoExpiry() {
-  scheduleSessionExpiry(markDemoStarted() + SESSION_MAX_MS);
+  armIdleLogout();
 }
 
 function isDemoSessionExpired() {
@@ -14356,7 +14673,7 @@ function consumeSessionExpiredMessage() {
       window.history.replaceState({}, document.title, window.location.pathname || "/");
     }
   } catch (_) { /* ignore */ }
-  return "Session expirée après 1 h. Reconnectez-vous.";
+  return "Session expirée après 1 h sans activité. Reconnectez-vous.";
 }
 
 async function signOutUser({ expired = false } = {}) {
@@ -14429,6 +14746,7 @@ async function signOutUser({ expired = false } = {}) {
     hrDocuments: [],
     payslips: [],
     hrAlerts: [],
+  profileNoticesOpen: false,
   birthdays: [],
     punchCorrections: [],
     overtimeRequests: [],
@@ -14499,7 +14817,7 @@ async function bootstrapUser(options = {}) {
       }
       maybeShowMicrosoftWelcome();
       startLateReminderWatcher();
-      scheduleSessionExpiry(session?.expires_at);
+      armIdleLogout();
     }
   })();
 
@@ -14868,7 +15186,7 @@ const GUIDE_STEPS = [
   {
     page: "pointeuse",
     selector: "[data-guide='punches']",
-    title: "Pointages du jour",
+    title: "Historique du jour",
     body: "Cette liste reprend chacun de vos pointages de la journée avec horodatage."
   },
   {
@@ -14941,7 +15259,7 @@ const GUIDE_POINTEUSE_STEPS = [
   {
     page: "pointeuse",
     selector: "[data-guide='punches']",
-    title: "Pointages du jour",
+    title: "Historique du jour",
     body: "Cette liste reprend chacun de vos pointages de la journée avec horodatage."
   },
   {
@@ -14955,7 +15273,7 @@ const GUIDE_POINTEUSE_STEPS = [
 const GUIDE_TAB_COPY = {
   home: "Votre page du jour vous accueille avec un message personnalisé et le bouton de pointage.",
   pointeuse: "Retrouvez le détail de vos heures : chronologie, totaux et historique.",
-  global: "Ce tableau de bord vous donne une vue d'ensemble des pointages, avec les indicateurs, les tendances et les retards.",
+  global: "Ce tableau de bord vous donne une synthèse des temps de travail, avec les indicateurs, les tendances et les retards.",
   "team-punches": "Consultez les pointages de votre équipe, les retards à valider et les rectifications en attente.",
   reports: "L'EDS couvre le cycle du 21 au 20. Vous y trouverez le temps, les absences, les retards et l'export paie.",
   leave: "Retrouvez vos soldes, vos demandes et leurs validations.",
@@ -14963,7 +15281,7 @@ const GUIDE_TAB_COPY = {
   planning: "Consultez le planning de votre équipe, le journal et les écarts.",
   events: "Retrouvez les annonces, les réunions et les anniversaires du jour et du lendemain.",
   hierarchy: "Retrouvez votre manager, votre équipe et l'organigramme.",
-  presence: "Les administrateurs indiquent qui est sur site et qui est en télétravail.",
+  presence: "Qui est présent aujourd'hui, demain, cette semaine ou le mois prochain.",
   journal: "Consultez l'historique des connexions.",
   admin: "Gérez les comptes, les rôles et les droits de lecture ou d'écriture.",
   creator: "Gérez la visibilité des onglets selon chaque profil."
@@ -15015,8 +15333,8 @@ const GUIDE_INNER = {
     { page: "hierarchy", selector: "[data-guide='hierarchy-tree']", title: "Arborescence", body: "Utilisez la recherche pour filtrer par nom ou matricule. Les vignettes sont repliées par défaut : développez-en une pour afficher l'équipe correspondante." }
   ],
   presence: [
-    { page: "presence", selector: "[data-guide='presence-kpis']", title: "Le jour choisi", body: "Consultez le nombre d'administrateurs sur site, en télétravail, ou n'ayant pas encore renseigné leur statut." },
-    { page: "presence", selector: "[data-guide='presence-board']", title: "Semaine", body: "Cliquez sur votre ligne pour passer de « Site » à « Télétravail »." }
+    { page: "presence", selector: "[data-guide='presence-kpis']", title: "Le jour affiché", body: "Chaque compteur indique un statut. Cliquez-le pour filtrer la liste." },
+    { page: "presence", selector: "[data-guide='presence-board']", title: "Votre ligne", body: "Ouvrez une case de votre ligne et choisissez un statut. Les autres lignes sont en lecture seule." }
   ],
   journal: [
     { page: "journal", selector: "[data-guide='journal-filters']", title: "Filtres", body: "Sélectionnez les dates et recherchez par nom ou matricule. Le bouton « Actualiser » recharge le journal, et « Exporter CSV » télécharge les lignes affichées." },
@@ -15225,7 +15543,7 @@ function renderApp() {
           </button>`).join("")}</nav>
         <div class="sidebar-bottom">
           <button type="button" id="open-guide" class="sidebar-tuto">Tutorial</button>
-          <div class="user-card"><span class="avatar avatar-sidebar-user" aria-hidden="true">${safeInitials}</span><div class="user-card-text"><button type="button" class="user-card-name" id="open-own-profile" title="${safeName}">${safeName}</button><span class="user-card-email" title="${safeEmail}">${safeEmail}</span>${renderUserRolePills()}</div><button type="button" id="logout" class="logout-btn" aria-label="Se déconnecter">Sortir</button></div>
+          <div class="user-card">${profileNoticeMarkup(safeInitials)}<div class="user-card-text"><button type="button" class="user-card-name" id="open-own-profile" title="${safeName}">${safeName}</button><span class="user-card-email" title="${safeEmail}">${safeEmail}</span>${renderUserRolePills()}</div><button type="button" id="logout" class="logout-btn" aria-label="Se déconnecter">Sortir</button></div>
         </div>
       </aside>
       <button class="backdrop" type="button" aria-label="Fermer le menu"></button>
@@ -17441,7 +17759,56 @@ function bindAppEvents() {
   backdrop?.addEventListener("click", () => sidebar.classList.remove("open"));
 
   document.querySelector("#open-own-profile")?.addEventListener("click", () => {
+    appData.profileNoticesOpen = false;
     openOwnProfile();
+  });
+  document.querySelector("#profile-notices")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    appData.profileNoticesOpen = !appData.profileNoticesOpen;
+    renderApp();
+  });
+  if (!document.documentElement.dataset.profileNoticesBound) {
+    document.documentElement.dataset.profileNoticesBound = "1";
+    document.addEventListener("click", (event) => {
+      if (!appData.profileNoticesOpen) return;
+      if (event.target.closest("#profile-notices") || event.target.closest(".profile-notices")) return;
+      appData.profileNoticesOpen = false;
+      renderApp();
+    });
+  }
+  document.querySelector("[data-notices-read]")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const state = noticeState();
+    profileNotices().forEach((item) => {
+      state.read[item.id] = true;
+    });
+    saveNoticeState(state);
+    renderApp();
+  });
+  document.querySelector("[data-notices-refresh]")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    renderApp();
+  });
+  document.querySelector("[data-notices-close]")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    appData.profileNoticesOpen = false;
+    renderApp();
+  });
+  document.querySelectorAll("[data-notice-dismiss]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const state = noticeState();
+      state.dismissed[button.dataset.noticeDismiss] = true;
+      saveNoticeState(state);
+      renderApp();
+    });
+  });
+  document.querySelectorAll("[data-profile-notice]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const page = button.dataset.profileNotice;
+      appData.profileNoticesOpen = false;
+      if (page) navigateToPage(page);
+    });
   });
 
   document.querySelector("#open-guide")?.addEventListener("click", () => {
@@ -17538,6 +17905,7 @@ async function initialize() {
     ensureAppContainer();
     if (shouldBootAuthenticatedUi()) showAuthBootScreen();
     bindLoginEvents();
+    bindIdleLogout();
     if (!isLocalDevHost()) {
         try {
           sessionStorage.removeItem("humana_demo_mode");
@@ -17605,7 +17973,7 @@ async function initialize() {
     supabaseClient.auth.onAuthStateChange(async (event, nextSession) => {
       if (event === "TOKEN_REFRESHED" && nextSession) {
         session = nextSession;
-        scheduleSessionExpiry(nextSession.expires_at);
+        scheduleIdleLogout();
         return;
       }
       if (nextSession && (event === "SIGNED_IN" || event === "INITIAL_SESSION")) {
@@ -18057,15 +18425,11 @@ window.humanaStartDemo = function (persona) {
     escapeHtml,
     directorBoard,
     setDirectorPresence,
-    eventLocalDateTimeValue,
-    eventTypeMeta,
-    eventVisibilityLabel,
-    filterOrgTree,
-    formatCountdown,
-    formatDate,
+    isSharedOfficeHoliday,
     formatDuration,
     formatEventTimeShort,
     formatEventWhen,
+    formatDate,
     formatTime,
     formatTimeSeconds,
     getClockState,
