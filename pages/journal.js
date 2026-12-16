@@ -117,7 +117,7 @@
                     <td>${H.renderJournalStatus(entry.status)}</td>
                     <td>${H.escapeHtml(entry.reason)}</td>
                   </tr>`).join("")
-                : `<tr><td colspan="${H.JOURNAL_COLUMNS.length}" class="empty-cell">${H.tableSearchQuery("journal-live").trim() ? "Aucun résultat pour cette recherche." : "Aucune session pour cette période. Ajustez les filtres ou pointez une entrée."}</td></tr>`}
+                : `<tr><td colspan="${H.JOURNAL_COLUMNS.length}" class="empty-cell">${H.tableSearchQuery("journal-live").trim() ? "Aucun résultat pour cette recherche." : "Aucune session pour cette période. Ajustez les filtres ou enregistrez une arrivée."}</td></tr>`}
             </tbody>
           </table>
         </div>

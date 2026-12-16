@@ -12,8 +12,8 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("push", (event) => {
   let payload = {
-    title: "⏰ Pointage oublié",
-    body: "Pense à pointer ton arrivée sur Daylyx.",
+    title: "Présence non enregistrée",
+    body: "Pensez à indiquer votre arrivée sur Daylyx.",
     url: "/"
   };
   try {

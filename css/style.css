@@ -3746,6 +3746,10 @@ tbody tr:hover td { background: var(--surface-2); }
   gap: var(--s4);
 }
 
+.global-filter-fields {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+
 .form-row[hidden] {
   display: none;
 }
@@ -5853,10 +5857,15 @@ tbody tr:hover td { background: var(--surface-2); }
   }
 }
 
+@media (max-width: 900px) {
+  .global-filter-fields { grid-template-columns: 1fr 1fr; }
+}
+
 @media (max-width: 540px) {
   .page { padding: var(--s5) var(--s4) var(--s6); }
   .home-title { font-size: 26px; }
-  .form-row { grid-template-columns: 1fr; }
+  .form-row,
+  .global-filter-fields { grid-template-columns: 1fr; }
   .stats-grid { grid-template-columns: 1fr 1fr; }
 }
 
@@ -8198,6 +8207,38 @@ button.rnd-bu-hit:focus-visible {
 .admin-user-assign-form .primary,
 .collapse-panel-form .primary {
   justify-self: start;
+}
+.planning-hybrid-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.planning-hybrid-day {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 12px;
+  font-weight: 700;
+}
+.planning-hybrid-day.is-off {
+  opacity: 0.55;
+}
+.planning-hybrid-day select {
+  width: 100%;
+}
+@media (max-width: 900px) {
+  .planning-hybrid-days {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 540px) {
+  .planning-hybrid-days {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .admin-user-stack {
   grid-template-columns: 1fr;

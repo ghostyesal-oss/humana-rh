@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h24";
+const PAGE_MODULE_REV = "h28";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -152,7 +152,7 @@ let bootstrapInFlight = null;
 let hierarchySearch = "";
 const expandedOrgNodes = new Set();
 let teamPunchFilters = { start: "", end: "", userId: "", scope: "all", detailView: "punches" };
-let globalFilters = { start: "", end: "", scope: "all" };
+let globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "" };
 let dataRangeContext = "";
 let edsFilters = { start: "", end: "" };
 let teamPunchesInitialLoadDone = false;
@@ -474,7 +474,7 @@ function getDefaultNavVisibility() {
 
 const MODULE_ACCESS = [
   { id: "home", label: "Accueil", read: "always" },
-  { id: "pointeuse", label: "Mon Quotidien Atlas", read: "always", write: "Pointer et demander une correction" },
+  { id: "pointeuse", label: "Mon Quotidien Atlas", read: "always", write: "Enregistrer sa présence et demander une correction" },
   { id: "leave", label: "Congés", write: "Créer une demande" },
   { id: "attestations", label: "Demande RH", write: "Envoyer une demande" },
   { id: "hierarchy", label: "Hiérarchie" },
@@ -1937,18 +1937,100 @@ function ensureGlobalFilters() {
     globalFilters.start = range.start;
     globalFilters.end = range.end;
   }
-  globalFilters.scope = hasOrgWideAccess() && globalFilters.scope !== "team" ? "all" : "team";
+  globalFilters.scope = normalizeGlobalScope(globalFilters.scope);
+  globalFilters.dept = normalizeGlobalDept(globalFilters.dept);
+  globalFilters.personId = String(globalFilters.personId || "");
+  globalFilters.managerId = String(globalFilters.managerId || "");
   return globalFilters;
 }
 
+function normalizeGlobalScope(value) {
+  const id = String(value || "all").toLowerCase();
+  if (id === "person" || id === "collaborateur") return "person";
+  if (id === "team" || id === "equipe" || id === "équipe") return "team";
+  return "all";
+}
+
 function getGlobalScope() {
-  if (!hasOrgWideAccess()) return "team";
-  return ensureGlobalFilters().scope === "team" ? "team" : "all";
+  return ensureGlobalFilters().scope;
 }
 
 function getGlobalFilterRange() {
   const filters = ensureGlobalFilters();
   return { start: filters.start, end: filters.end };
+}
+
+function normalizeGlobalDept(value) {
+  const locked = trafficVacationDept();
+  if (locked) return locked;
+  const id = String(value || "all").toLowerCase();
+  if (id === "all" || PLANNING_DEPTS.some((item) => item.id === id)) return id;
+  return "all";
+}
+
+function getGlobalDept() {
+  return ensureGlobalFilters().dept;
+}
+
+function globalDeptLabel(dept = getGlobalDept()) {
+  return PLANNING_DEPTS.find((item) => item.id === dept)?.label || "Tous";
+}
+
+function getGlobalPoolProfiles() {
+  let profiles = hasOrgWideAccess()
+    ? [...(appData.orgProfiles || [])]
+    : getDirectReportProfiles();
+  const locked = trafficVacationDept();
+  if (locked) profiles = profiles.filter((profile) => planningDeptOf(profile) === locked);
+  const dept = getGlobalDept();
+  if (dept !== "all") profiles = profiles.filter((profile) => planningDeptOf(profile) === dept);
+  return profiles.sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr"));
+}
+
+function globalCollaboratorOptions() {
+  return getGlobalPoolProfiles();
+}
+
+function globalTeamManagerOptions() {
+  const pool = getGlobalPoolProfiles();
+  const seen = new Map();
+  pool.forEach((profile) => {
+    const managerId = String(profile.manager_id || "");
+    if (!managerId || seen.has(managerId)) return;
+    const manager = profileById(managerId);
+    if (manager) seen.set(managerId, manager);
+  });
+  return [...seen.values()].sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr"));
+}
+
+function getGlobalDashboardProfiles() {
+  const pool = getGlobalPoolProfiles();
+  const scope = getGlobalScope();
+  if (scope === "person") {
+    const id = String(ensureGlobalFilters().personId || "");
+    return id ? pool.filter((profile) => profile.id === id) : [];
+  }
+  if (scope === "team") {
+    const managerId = String(ensureGlobalFilters().managerId || "");
+    if (!managerId) return [];
+    const reports = pool.filter((profile) => profile.manager_id === managerId);
+    const manager = pool.find((profile) => profile.id === managerId);
+    return manager ? [manager, ...reports.filter((profile) => profile.id !== managerId)] : reports;
+  }
+  return pool;
+}
+
+function globalScopeLabel() {
+  const scope = getGlobalScope();
+  if (scope === "person") {
+    const name = profileById(ensureGlobalFilters().personId)?.full_name;
+    return name ? `collaborateur · ${name}` : "collaborateur";
+  }
+  if (scope === "team") {
+    const name = profileById(ensureGlobalFilters().managerId)?.full_name;
+    return name ? `équipe de ${name}` : "équipe";
+  }
+  return "vue globale";
 }
 
 function getTeamPunchProfiles(scope = getTeamPunchScope()) {
@@ -2814,7 +2896,7 @@ function renderManualDelayBlock(userId, dayKey, { withButton = true, hidden = fa
   return `
       <div class="planning-delay-add" data-manual-delay${hidden ? " hidden" : ""}>
         <h4>Ajouter un retard</h4>
-        <p class="hierarchy-meta">Pour un retard que la pointeuse n'a pas remonté, en début de service ou au retour de la pause déjeuner. L'heure saisie remplace le pointage et le retard est enregistré comme confirmé.</p>
+        <p class="hierarchy-meta">Pour un retard que l'arrivée n'a pas remonté, en début de service ou au retour de la pause déjeuner. L'heure saisie remplace l'horaire et le retard est enregistré comme confirmé.</p>
         <label>Type de retard
           <select name="delay_kind">
             <option value="start">Début de service</option>
@@ -2915,7 +2997,7 @@ function openPunchRectifyDialog(userId, dayKey) {
     <form id="punch-rectify-form" class="punch-rectify-card">
       <h3 id="punch-rectify-title">Rectifier les horaires</h3>
       <p class="hierarchy-meta">${escapeHtml(profile?.full_name || "Collaborateur")} · ${escapeHtml(formatDate(dayKey))}</p>
-      <p class="data-note">Utilisez cette correction lorsque le retard affiché n'est pas réel (oubli de badge, pause non pointée, heure erronée). Les heures EDS / retards sont recalculées.</p>
+      <p class="data-note">Utilisez cette correction lorsque le retard affiché n'est pas réel (oubli de badge, pause non enregistrée, heure erronée). Les heures EDS / retards sont recalculées.</p>
       <div class="form-row">
         <label>Entrée <input type="time" name="in" value="${escapeHtml(times.in)}"></label>
         <label>Sortie <input type="time" name="out" value="${escapeHtml(times.out)}"></label>
@@ -2926,7 +3008,7 @@ function openPunchRectifyDialog(userId, dayKey) {
       </div>
       <label class="popup-comment-field">
         Commentaire
-        <textarea name="reason" rows="6" required minlength="4" maxlength="400" placeholder="Ex. : arrivée à l'heure, oubli de pointer"></textarea>
+        <textarea name="reason" rows="6" required minlength="4" maxlength="400" placeholder="Ex. : arrivée à l'heure, oubli d'enregistrer"></textarea>
       </label>
       <input type="hidden" name="userId" value="${escapeHtml(userId)}">
       <input type="hidden" name="dayKey" value="${escapeHtml(dayKey)}">
@@ -6797,7 +6879,7 @@ function renderDayTimeline(punches, profile, options = {}) {
   };
 
   const expectedArrivalLabel = formatClock(lateAfterMin);
-  const actualArrivalLabel = inPunch ? formatClock(inMin) : "non pointée";
+  const actualArrivalLabel = inPunch ? formatClock(inMin) : "non renseignée";
 
   const segmentTip = (s) => {
     const label = typeLabels[s.type] || s.type;
@@ -7410,8 +7492,8 @@ function notifyOvertimeOnExitIfNeeded() {
 
 function fireBrowserLateNotification(info) {
   fireWindowsNotification({
-    title: "⏰ Pointage oublié",
-    body: `Il est ${info.triggerLabel} passé et tu n'as pas encore pointé ton arrivée. Retard : ${formatNotifMinutes(info.delayMinutes)}.`,
+    title: "Présence non enregistrée",
+    body: `Il est ${info.triggerLabel} passé et votre arrivée n'est pas encore indiquée. Retard : ${formatNotifMinutes(info.delayMinutes)}.`,
       tag: "humana-late-reminder",
     page: "pointeuse"
   });
@@ -7452,12 +7534,12 @@ function showLateReminderPopup(info) {
         <span class="late-mascot-foot late-mascot-foot-left"></span>
         <span class="late-mascot-foot late-mascot-foot-right"></span>
       </div>
-      <h3 id="late-reminder-title">Tu n'as pas encore pointé !</h3>
+      <h3 id="late-reminder-title">Votre présence n'est pas encore indiquée</h3>
       <p class="late-reminder-body">
-        Il est déjà passé <strong>${info.triggerLabel}</strong>. Ton retard atteint <strong>${info.delayMinutes} min</strong>. Pointe ton arrivée dès maintenant pour éviter un décompte au-delà de l'heure limite (${info.shift.lateAfter}).
+        Il est déjà passé <strong>${info.triggerLabel}</strong>. Votre retard atteint <strong>${info.delayMinutes} min</strong>. Indiquez votre arrivée dès maintenant pour éviter un décompte au-delà de l'heure limite (${info.shift.lateAfter}).
       </p>
       <div class="late-reminder-actions">
-        <button type="button" class="primary" id="late-reminder-clock">Pointer maintenant</button>
+        <button type="button" class="primary" id="late-reminder-clock">Ma présence</button>
         <button type="button" class="outline-button" id="late-reminder-snooze">Me rappeler dans 5 min</button>
         ${lateReminderWindowsMarkup()}
         <button type="button" class="outline-button" id="late-reminder-close" aria-label="Fermer">Fermer</button>
@@ -7496,8 +7578,8 @@ function showLateReminderPopup(info) {
     const btn = overlay.querySelector("#late-reminder-windows");
     if (permission === "granted") {
       await fireWindowsNotification({
-        title: "⏰ Pointage oublié",
-        body: `Il est ${info.triggerLabel} passé et tu n'as pas encore pointé ton arrivée. Retard : ${formatNotifMinutes(info.delayMinutes)}.`,
+        title: "Présence non enregistrée",
+        body: `Il est ${info.triggerLabel} passé et votre arrivée n'est pas encore indiquée. Retard : ${formatNotifMinutes(info.delayMinutes)}.`,
         tag: "humana-late-reminder",
         page: "pointeuse"
       });
@@ -7670,17 +7752,17 @@ function getClockStatusCopy() {
   if (hasToday) {
     return {
       title: "Hors poste",
-      hint: "Votre pointage du jour est enregistré.",
+      hint: "Votre présence du jour est enregistrée.",
       tone: "done",
-      homeLine: "Pointage enregistré aujourd'hui"
+      homeLine: "Présence enregistrée aujourd'hui"
     };
   }
 
   return {
-    title: "Pas encore pointé",
+    title: "Présence non indiquée",
     hint: "Un clic pour signaler votre arrivée.",
     tone: "out",
-    homeLine: "Vous n'avez pas encore pointé aujourd'hui"
+    homeLine: "Votre présence n'est pas encore indiquée aujourd'hui"
   };
 }
 
@@ -7691,7 +7773,7 @@ function renderClockActions() {
     return `
       <div class="clock-actions">
         <button type="button" id="clock-toggle" class="clock-button in">J'arrive</button>
-        <button type="button" class="clock-button break-start" disabled aria-disabled="true" title="Pointez d'abord votre arrivée">Pause déjeuner</button>
+        <button type="button" class="clock-button break-start" disabled aria-disabled="true" title="Indiquez d'abord votre arrivée">Pause déjeuner</button>
       </div>`;
   }
 
@@ -8180,7 +8262,7 @@ function renderGtaTeamInbox() {
     <article class="card table-card page-spacer" data-guide="eds-inbox">
       <div class="toolbar"><h3>Validations GTA</h3></div>
       ${tableSearchBar("gta-inbox")}
-      <p class="hierarchy-meta">Corrections de pointage, heures supplémentaires et feuilles de temps.</p>
+      <p class="hierarchy-meta">Demandes de correction, heures supplémentaires et feuilles de temps.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Collaborateur</th><th>Date</th><th>Demande</th><th>Statut</th><th></th></tr></thead>
@@ -10144,13 +10226,22 @@ const PLANNING_CODES = [
   { code: "MP", label: "Mise à pied" },
   { code: "SP", label: "Congé spécial" },
   { code: "EC", label: "Écart d'heures (R&D)" },
-  { code: "AB", label: "Non pointé" },
+  { code: "AB", label: "Horaires non renseignés" },
   { code: "FER", label: "Jour férié" }
 ];
 
 const PLANNING_COMPUTED_CODES = new Set(["RE", "DP", "EC", "AB"]);
 const PLANNING_ABSENCE_CODES = new Set(["CP", "AJ", "AI", "MA", "PA", "SS", "RC", "MP", "SP", "FER"]);
 const PLANNING_MANUAL_CODES = PLANNING_CODES.filter((item) => item.code === "PR" || item.code === "TT" || item.code === "DP");
+const PLANNING_HYBRID_DAYS = [
+  { id: "1", label: "Lundi" },
+  { id: "2", label: "Mardi" },
+  { id: "3", label: "Mercredi" },
+  { id: "4", label: "Jeudi" },
+  { id: "5", label: "Vendredi" },
+  { id: "6", label: "Samedi" },
+  { id: "0", label: "Dimanche" }
+];
 
 const PLANNING_KIND_MAP = {
   P: "PR", PRES: "PR", PRESENT: "PR", PRESENCE: "PR", PR: "PR",
@@ -11401,7 +11492,7 @@ function renderUnjustifiedAbsenceInbox(model) {
     <details class="planning-fold" data-planning-fold="unjustified"${planningState.aiOpen ? " open" : ""}>
       <summary>Absences injustifiées <span class="hierarchy-result-count">${absenceCount}</span></summary>
       <div class="planning-fold-body">
-      <p class="hierarchy-meta">Un collaborateur planifié sans pointage apparaît ici pour le traffic manager, le resource manager et le manager. Dès qu'il pointe, la ligne disparaît. S'il pointe en retard, le retard s'affiche dans <strong>Retards à valider</strong>. La justification se fait dans l'autre outil.</p>
+      <p class="hierarchy-meta">Un collaborateur planifié sans horaires renseignés apparaît ici pour le traffic manager, le resource manager et le manager. Dès qu'il indique sa présence, la ligne disparaît. S'il arrive en retard, le retard s'affiche dans <strong>Retards à valider</strong>. La justification se fait dans l'autre outil.</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -11907,11 +11998,11 @@ function buildPlanningModel() {
       } else if (isUnjustifiedAbsenceDay(profile, dayKey, { slots, dayRow: dayRow || null, dayLeaves })) {
         codes.length = 0;
         codes.push("AI");
-        notes.push("Absence injustifiée — aucun pointage. La ligne disparaît dès que le collaborateur pointe.");
+        notes.push("Absence injustifiée — aucune présence indiquée. La ligne disparaît dès que le collaborateur enregistre son arrivée.");
         logs.push({ dayKey, name: profile.full_name, kind: "AI", detail: "Journée travaillée sans horaires renseignés, ni demande validée", source: "écart" });
         gapAgents.unjustified.add(profile.id);
       } else if (working && !dayLeaves.length && !plannedAbsence) {
-        notes.push("Non pointé");
+        notes.push("Horaires non renseignés");
         logs.push({ dayKey, name: profile.full_name, kind: "AB", detail: "Journée travaillée sans horaires renseignés, ni demande", source: "écart" });
         gapAgents.missing.add(profile.id);
         const planned = slots && plannedHours > 0;
@@ -11999,6 +12090,53 @@ function planningAssignWorkDates(start, end, mode) {
     cursor.setDate(cursor.getDate() + 1);
   }
   return dates;
+}
+
+function defaultPlanningHybridMap() {
+  return { 1: "PR", 2: "PR", 3: "PR", 4: "PR", 5: "PR" };
+}
+
+function normalizePlanningHybridMap(raw) {
+  const allowed = Object.fromEntries(PLANNING_MANUAL_CODES.map((item) => [item.code, true]));
+  const source = raw && typeof raw === "object" ? raw : {};
+  const map = {};
+  PLANNING_HYBRID_DAYS.forEach((day) => {
+    const kind = String(source[day.id] || "").toUpperCase();
+    if (allowed[kind]) map[day.id] = kind;
+  });
+  return map;
+}
+
+function readPlanningHybridMap(data) {
+  const map = {};
+  PLANNING_HYBRID_DAYS.forEach((day) => {
+    if (!data.get(`hybrid_on_${day.id}`)) return;
+    map[day.id] = String(data.get(`hybrid_kind_${day.id}`) || "PR");
+  });
+  return normalizePlanningHybridMap(map);
+}
+
+function planningAssignHybridSlots(start, end, hybridMap) {
+  const map = normalizePlanningHybridMap(hybridMap);
+  const from = parseLocalDate(start);
+  const to = parseLocalDate(end);
+  const slots = [];
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) return slots;
+  const cursor = new Date(from);
+  while (cursor <= to) {
+    const kind = map[String(cursor.getDay())];
+    if (kind) slots.push({ date: toDateKey(cursor), kind });
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return slots;
+}
+
+function planningHybridLegend(hybridMap) {
+  const map = normalizePlanningHybridMap(hybridMap);
+  return PLANNING_HYBRID_DAYS
+    .filter((day) => map[day.id])
+    .map((day) => `${day.label} ${map[day.id]}`)
+    .join(" · ");
 }
 
 function buildMassPlanningEntries(profiles, options) {
@@ -12462,22 +12600,45 @@ async function applyMassPlanning(formOrData) {
   const end = String(data.get("end") || "");
   const kind = String(data.get("kind") || "PR");
   const daysMode = String(data.get("days") || "week");
+  const hybridMap = daysMode === "hybrid" ? readPlanningHybridMap(data) : {};
   const profiles = resolvePlanningAssignProfiles(data);
   if (!profiles.length) throw new Error("Aucun agent dans ce périmètre.");
   if (!start || !end) throw new Error("Indiquez une période.");
   if (parseLocalDate(end) < parseLocalDate(start)) throw new Error("La date de fin doit être après la date de début.");
   const span = Math.round((parseLocalDate(end) - parseLocalDate(start)) / 86400000) + 1;
   if (span > 62) throw new Error("Période trop longue (max 62 jours).");
+  const userIds = profiles.map((profile) => profile.id);
+  const hours = data.get("hours");
+  const split = data.get("split");
+  if (daysMode === "hybrid") {
+    const slots = planningAssignHybridSlots(start, end, hybridMap);
+    if (!slots.length) throw new Error("Cochez au moins un jour de la semaine.");
+    let total = 0;
+    for (const slot of slots) {
+      const entries = buildMassPlanningEntries(profiles, {
+        dates: [slot.date],
+        kind: slot.kind,
+        hours,
+        split
+      });
+      await savePlanningEntries(entries, { replaceFrom: slot.date, replaceTo: slot.date, userIds });
+      total += entries.length;
+    }
+    const shifted = await applyMassShiftCode(profiles, String(data.get("shift_code") || ""));
+    planningState.dept = trafficVacationDept() || "all";
+    const agents = `${profiles.length} agent${profiles.length > 1 ? "s" : ""}`;
+    planningState.importNotice = `${total} créneau${total > 1 ? "x" : ""} affecté${total > 1 ? "s" : ""} · ${agents} · ${slots.length} jour${slots.length > 1 ? "s" : ""} · ${planningHybridLegend(hybridMap)}${shifted ? ` · vacation mise à jour (${shifted})` : ""}.`;
+    return;
+  }
   const dates = kind === "clear" ? [] : planningAssignWorkDates(start, end, daysMode);
   if (kind !== "clear" && !dates.length) throw new Error("Aucun jour dans cette période.");
-  const userIds = profiles.map((profile) => profile.id);
   const entries = kind === "clear"
     ? []
     : buildMassPlanningEntries(profiles, {
       dates,
       kind,
-      hours: data.get("hours"),
-      split: data.get("split")
+      hours,
+      split
     });
   await savePlanningEntries(entries, { replaceFrom: start, replaceTo: end, userIds });
   const shifted = await applyMassShiftCode(profiles, String(data.get("shift_code") || ""));
@@ -12497,12 +12658,40 @@ function planningAssignPreviewText(formOrData) {
   const start = String(data.get("start") || "");
   const end = String(data.get("end") || "");
   const kind = String(data.get("kind") || "PR");
-  if (kind === "clear") {
+  const daysMode = String(data.get("days") || "week");
+  if (kind === "clear" && daysMode !== "hybrid") {
     return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · le planning sera effacé sur la période.`;
   }
-  const dates = planningAssignWorkDates(start, end, String(data.get("days") || "week"));
   const split = data.get("split") === "half" ? 2 : 1;
+  if (daysMode === "hybrid") {
+    const slots = planningAssignHybridSlots(start, end, readPlanningHybridMap(data));
+    const legend = planningHybridLegend(readPlanningHybridMap(data));
+    if (!slots.length) return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · cochez au moins un jour. Les jours non cochés restent inchangés.`;
+    return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${slots.length} jour${slots.length > 1 ? "s" : ""} · ${profiles.length * slots.length * split} créneaux · ${legend}. Les jours non cochés restent inchangés.`;
+  }
+  const dates = planningAssignWorkDates(start, end, daysMode);
   return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${dates.length} jour${dates.length > 1 ? "s" : ""} · ${profiles.length * dates.length * split} créneaux.`;
+}
+
+function renderPlanningHybridDays(assign) {
+  const map = Object.keys(assign.hybrid || {}).length
+    ? normalizePlanningHybridMap(assign.hybrid)
+    : defaultPlanningHybridMap();
+  return `
+        <div class="planning-hybrid-days" role="group" aria-label="Type par jour de la semaine">
+          ${PLANNING_HYBRID_DAYS.map((day) => {
+            const on = Object.prototype.hasOwnProperty.call(map, day.id);
+            const kind = map[day.id] || "PR";
+            return `
+            <label class="planning-hybrid-day${on ? "" : " is-off"}">
+              <input type="checkbox" name="hybrid_on_${day.id}" value="1" data-hybrid-day="${day.id}"${on ? " checked" : ""}>
+              <span>${escapeHtml(day.label)}</span>
+              <select name="hybrid_kind_${day.id}"${on ? "" : " disabled"}>
+                ${PLANNING_MANUAL_CODES.map((item) => `<option value="${item.code}"${item.code === kind ? " selected" : ""}>${item.code}</option>`).join("")}
+              </select>
+            </label>`;
+          }).join("")}
+        </div>`;
 }
 
 function renderPlanningAssignPanel() {
@@ -12563,19 +12752,23 @@ function renderPlanningAssignPanel() {
         <div class="form-row">
           <label>
             Jours
-            <select name="days">
+            <select name="days" id="planning-assign-days">
               <option value="week"${(assign.days || "week") === "week" ? " selected" : ""}>Lundi → vendredi</option>
               <option value="all"${assign.days === "all" ? " selected" : ""}>Tous les jours</option>
+              <option value="hybrid"${assign.days === "hybrid" ? " selected" : ""}>Hybride · jour par jour</option>
             </select>
           </label>
+          ${assign.days === "hybrid" ? `
+          <p class="hierarchy-meta">Cochez les jours à affecter. Le type choisi pour le lundi s'applique à tous les lundis de la période, et ainsi de suite. Les jours non cochés restent inchangés.</p>` : `
           <label>
             Type
             <select name="kind">
               ${PLANNING_MANUAL_CODES.map((item) => `<option value="${item.code}"${(assign.kind || "PR") === item.code ? " selected" : ""}>${item.code} · ${escapeHtml(item.label)}</option>`).join("")}
               <option value="clear"${assign.kind === "clear" ? " selected" : ""}>Effacer le planning</option>
             </select>
-          </label>
+          </label>`}
         </div>
+        ${assign.days === "hybrid" ? renderPlanningHybridDays(assign) : ""}
         <div class="form-row">
           <label>
             Heures / jour
@@ -13029,7 +13222,7 @@ function openPlanningDayDialog(userId, dayKey) {
       .sort((left, right) => left.slot - right.slot)
       .map((item) => `${Number(item.slot) === 2 ? "Après-midi" : (slots.length > 1 ? "Matin" : "Journée")} : ${item.kind} (${item.hours}h)`)
       .join(" · ")
-    : "Aucun créneau saisi (la case peut afficher un congé ou un pointage).";
+    : "Aucun créneau saisi (la case peut afficher un congé ou des horaires).";
   const overlay = document.createElement("div");
   overlay.id = "planning-day-overlay";
   overlay.className = "punch-rectify-overlay";
@@ -13043,7 +13236,7 @@ function openPlanningDayDialog(userId, dayKey) {
       <p class="hierarchy-meta">${escapeHtml(profile?.full_name || "Collaborateur")} · ${escapeHtml(formatDate(dayKey))}</p>
       <p class="data-note">${escapeHtml(current)}</p>
       <p class="data-note">${editor.label ? escapeHtml(editor.label) : "Aucun changement manuel enregistré pour cette journée."}</p>
-      ${unjustifiedPending ? `<p class="data-note">Cette journée est une <strong>absence injustifiée (AI)</strong> tant que le collaborateur n'a pas pointé. Le pointage retire la ligne. Un pointage en retard apparaît dans Retards à valider.</p>` : ""}
+      ${unjustifiedPending ? `<p class="data-note">Cette journée est une <strong>absence injustifiée (AI)</strong> tant que le collaborateur n'a pas indiqué sa présence. L'arrivée retire la ligne. Un retard apparaît dans Retards à valider.</p>` : ""}
       ${canEdit ? "" : renderManualDelayBlock(userId, dayKey)}
       ${canEdit ? `
       <label>
@@ -13212,7 +13405,7 @@ function renderPlanningLog(model) {
 function renderPlanningGaps(model) {
   const total = model.profiles.length || 1;
   const bars = [
-    { label: "Agents non pointés", count: model.gapAgents.missing.size },
+    { label: "Agents sans horaires renseignés", count: model.gapAgents.missing.size },
     { label: "Agents en retard", count: model.gapAgents.delay.size },
     { label: "Agents en départ anticipé", count: model.gapAgents.early.size },
     { label: "R&D sous 8h", count: model.gapAgents.hours.size },
@@ -13246,8 +13439,11 @@ function renderPlanningGaps(model) {
 function buildGlobalDashboardData() {
   const range = getGlobalFilterRange();
   const scope = getGlobalScope();
-  const profiles = getTeamPunchProfiles(scope);
-  const dailyRows = summarizeTeamPunchesByDay(appData.teamPunches || [], range.start, range.end);
+  const dept = getGlobalDept();
+  const profiles = getGlobalDashboardProfiles();
+  const profileIds = new Set(profiles.map((profile) => profile.id));
+  const dailyRows = summarizeTeamPunchesByDay(appData.teamPunches || [], range.start, range.end)
+    .filter((row) => profileIds.has(row.userId));
 
   const rowsWithStats = dailyRows
     .filter((row) => row.hasStarted)
@@ -13343,6 +13539,8 @@ function buildGlobalDashboardData() {
   return {
     range,
     scope,
+    dept,
+    deptLabel: globalDeptLabel(dept),
     profiles,
     totals,
     activeUsers: activeUserIds.size,
@@ -13754,7 +13952,7 @@ function renderGlobalDonut(data) {
           <circle r="32" cx="60" cy="60" stroke="var(--surface-2)" stroke-width="18" fill="none"></circle>
           ${segments}
           <text class="global-donut-total" x="60" y="58" text-anchor="middle">${total}</text>
-          <text class="global-donut-caption" x="60" y="74" text-anchor="middle">jours pointés</text>
+          <text class="global-donut-caption" x="60" y="74" text-anchor="middle">jours travaillés</text>
         </svg>
         <ul class="global-donut-legend">${legend}</ul>
       </div>
@@ -14724,7 +14922,7 @@ async function signOutUser({ expired = false } = {}) {
   journalOpenColumn = "";
   leaveCalendarMonth = null;
   edsFilters = { start: "", end: "" };
-  globalFilters = { start: "", end: "", scope: "all" };
+  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "" };
   dataRangeContext = "";
   appData = {
     loading: false,
@@ -15139,7 +15337,7 @@ const GUIDE_STEPS = [
     page: "home",
     selector: ".sidebar nav [data-page='home']",
     title: "Accueil",
-    body: "Votre page du jour vous accueille avec un message personnalisé et le bouton de pointage."
+    body: "Votre page du jour vous accueille avec un message personnalisé et le bouton de présence."
   },
   {
     page: "home",
@@ -15157,7 +15355,7 @@ const GUIDE_STEPS = [
     page: "home",
     selector: "[data-guide='day']",
     title: "Ma journée",
-    body: "Retrouvez en un coup d'œil si votre arrivée est pointée et le temps déjà effectué. Commencez par « J'arrive », puis les boutons « Pause » et « Je pars » deviennent disponibles."
+    body: "Retrouvez en un coup d'œil si votre arrivée est indiquée et le temps déjà effectué. Commencez par « J'arrive », puis les boutons « Pause » et « Je pars » deviennent disponibles."
   },
   {
     page: "home",
@@ -15227,7 +15425,7 @@ const GUIDE_HOME_STEPS = [
     page: "home",
     selector: "[data-guide='day']",
     title: "Ma journée",
-    body: "Retrouvez en un coup d'œil si votre arrivée est pointée et le temps déjà effectué. Commencez par « J'arrive », puis les boutons « Pause » et « Je pars » deviennent disponibles."
+    body: "Retrouvez en un coup d'œil si votre arrivée est indiquée et le temps déjà effectué. Commencez par « J'arrive », puis les boutons « Pause » et « Je pars » deviennent disponibles."
   },
   {
     page: "home",
@@ -15271,10 +15469,10 @@ const GUIDE_POINTEUSE_STEPS = [
 ];
 
 const GUIDE_TAB_COPY = {
-  home: "Votre page du jour vous accueille avec un message personnalisé et le bouton de pointage.",
+  home: "Votre page du jour vous accueille avec un message personnalisé et le bouton de présence.",
   pointeuse: "Retrouvez le détail de vos heures : chronologie, totaux et historique.",
   global: "Ce tableau de bord vous donne une synthèse des temps de travail, avec les indicateurs, les tendances et les retards.",
-  "team-punches": "Consultez les pointages de votre équipe, les retards à valider et les rectifications en attente.",
+  "team-punches": "Consultez les temps de travail de votre équipe, les retards à valider et les rectifications en attente.",
   reports: "L'EDS couvre le cycle du 21 au 20. Vous y trouverez le temps, les absences, les retards et l'export paie.",
   leave: "Retrouvez vos soldes, vos demandes et leurs validations.",
   attestations: "Effectuez vos demandes RH, qu'il s'agisse d'attestations ou d'avances sur salaire.",
@@ -15289,7 +15487,7 @@ const GUIDE_TAB_COPY = {
 
 const GUIDE_INNER = {
   global: [
-    { page: "global", selector: "[data-guide='global-period']", title: "Période", body: "Les champs « Du » et « Au » délimitent les dates affichées. Le périmètre vous permet de visualiser toute l'organisation ou seulement votre équipe directe." },
+    { page: "global", selector: "[data-guide='global-period']", title: "Filtres", body: "Vue globale, un collaborateur, ou une équipe via son manager. La vacation (CS, CES, R&D, Administration) affine la liste. Actualiser recharge les heures de la période." },
     { page: "global", selector: "[data-guide='global-kpi']", title: "Indicateurs", body: "Suivez les heures réalisées, les collaborateurs actifs, l'absentéisme, les retards, les heures supplémentaires et les demandes de rectifications." },
     { page: "global", selector: "[data-guide='global-charts']", title: "Graphiques", body: "Visualisez la charge du jour, la répartition entre site et télétravail, et les incidents d'assiduité par département." },
     { page: "global", selector: "[data-guide='global-abs']", title: "Absences et retards", body: "Le focus par collaborateur reprend les incidents enregistrés : les absences justifiées et injustifiées, ainsi que les retards et les départs." }
@@ -16773,7 +16971,10 @@ function bindPageEvents() {
       globalFilters = {
         start,
         end,
-        scope: isAdmin() ? (data.get("scope") || globalFilters.scope || "all") : "team"
+        scope: normalizeGlobalScope(data.get("scope") || globalFilters.scope),
+        dept: normalizeGlobalDept(data.get("dept") || globalFilters.dept),
+        personId: String(data.get("personId") || globalFilters.personId || ""),
+        managerId: String(data.get("managerId") || globalFilters.managerId || "")
       };
       resetTablePage("global-abs");
       if (usesDatabase()) {
@@ -16792,6 +16993,28 @@ function bindPageEvents() {
       planningState.tab = button.dataset.planningTab || "grid";
       renderApp();
     });
+  });
+  document.querySelector("#global-dept")?.addEventListener("change", (event) => {
+    globalFilters.dept = normalizeGlobalDept(event.currentTarget.value);
+    resetTablePage("global-abs");
+    renderApp();
+  });
+  document.querySelector("#global-scope")?.addEventListener("change", (event) => {
+    globalFilters.scope = normalizeGlobalScope(event.currentTarget.value);
+    resetTablePage("global-abs");
+    renderApp();
+  });
+  document.querySelector("#global-person")?.addEventListener("change", (event) => {
+    globalFilters.personId = String(event.currentTarget.value || "");
+    globalFilters.scope = "person";
+    resetTablePage("global-abs");
+    renderApp();
+  });
+  document.querySelector("#global-manager")?.addEventListener("change", (event) => {
+    globalFilters.managerId = String(event.currentTarget.value || "");
+    globalFilters.scope = "team";
+    resetTablePage("global-abs");
+    renderApp();
   });
   document.querySelector("#planning-dept")?.addEventListener("change", (event) => {
     planningState.dept = event.currentTarget.value || "cs";
@@ -16886,12 +17109,14 @@ function bindPageEvents() {
       hours: data.get("hours"),
       split: String(data.get("split") || "half"),
       days: String(data.get("days") || "week"),
+      hybrid: readPlanningHybridMap(data),
       shiftCode: String(data.get("shift_code") || "")
     };
   };
   const refreshAssignPreview = () => {
+    const form = document.querySelector("#planning-assign-form");
     const preview = document.querySelector("#planning-assign-preview");
-    if (preview && assignForm) preview.textContent = planningAssignPreviewText(assignForm);
+    if (preview && form) preview.textContent = planningAssignPreviewText(form);
   };
   document.querySelector(".planning-assign")?.addEventListener("toggle", (event) => {
     planningState.assignOpen = event.currentTarget.open;
@@ -16910,6 +17135,23 @@ function bindPageEvents() {
     planningState._assignDraft.scopeValue = "";
     planningState.assignOpen = true;
     renderApp();
+  });
+  document.querySelector("#planning-assign-days")?.addEventListener("change", (event) => {
+    event.stopPropagation();
+    snapshotAssign();
+    if (planningState._assignDraft.days === "hybrid" && !Object.keys(planningState._assignDraft.hybrid || {}).length) {
+      planningState._assignDraft.hybrid = defaultPlanningHybridMap();
+    }
+    planningState.assignOpen = true;
+    renderApp();
+  });
+  document.querySelectorAll("[data-hybrid-day]").forEach((box) => {
+    box.addEventListener("change", (event) => {
+      event.stopPropagation();
+      snapshotAssign();
+      planningState.assignOpen = true;
+      renderApp();
+    });
   });
   assignForm?.addEventListener("input", refreshAssignPreview);
   assignForm?.addEventListener("change", refreshAssignPreview);
@@ -18074,7 +18316,7 @@ function hydrateDemoWorkspace() {
   appData.ibiOperators = normalizeIbiOperators(loadStore("ibiOperators", []));
   appData.ibiAllowed = false;
   teamPunchFilters = { start: "", end: "", userId: "", scope: "team", detailView: "punches" };
-  globalFilters = { start: "", end: "", scope: "team" };
+  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "" };
   dataRangeContext = "";
   appData.companyTimezone = loadStore("companyTimezone", "GMT+1") === "GMT" ? "GMT" : "GMT+1";
   const lea = profiles.find((profile) => profile.id === "u-lea");
@@ -18239,7 +18481,7 @@ function hydrateDemoWorkspace() {
     date: todayKey,
     time: "12:40",
     punchKind: "break_start",
-    reason: "Pause déjeuner non pointée",
+    reason: "Pause déjeuner non enregistrée",
     status: "A valider",
     created: new Date().toISOString()
   }]);
@@ -18443,6 +18685,11 @@ window.humanaStartDemo = function (persona) {
     getDirectReportProfiles,
     getEdsRange,
     ensureGlobalFilters,
+    getGlobalDept,
+    globalDeptLabel,
+    globalCollaboratorOptions,
+    globalTeamManagerOptions,
+    globalScopeLabel,
     getGlobalFilterRange,
     getGlobalScope,
     getHrDocuments,
