@@ -48,6 +48,10 @@ function runGpg(args, passphrase, input) {
         reject(pgpError("Mot de passe de la clé PGP refusé."));
         return;
       }
+      if (/no secret key/i.test(detail)) {
+        reject(pgpError("Le fichier est chiffré avec une autre clé que celle du serveur. SFTP_PGP_PASSPHRASE ne suffit pas : il faut la clé privée prod dans /opt/humana/secrets/globalhr-export.asc (BEGIN PGP PRIVATE KEY BLOCK), celle qui correspond au fichier .asc du SFTP."));
+        return;
+      }
       reject(pgpError(detail ? `Déchiffrement du fichier impossible. ${detail}` : "Déchiffrement du fichier impossible."));
     });
   });
