@@ -56,6 +56,7 @@ services:
       context: .
       dockerfile: server/Dockerfile
     restart: unless-stopped
+    container_name: humana-preprod-api
     env_file: .env.preprod
     environment:
       DATABASE_URL: postgres://humana:${POSTGRES_PASSWORD}@postgres:5432/humana
@@ -97,6 +98,7 @@ services:
     restart: unless-stopped
     container_name: humana-preprod-caddy
     environment:
+      CADDY_CONFIG: /etc/caddy/Caddyfile.preprod
       HUMANA_DOMAIN: ${HUMANA_DOMAIN}
       CADDY_ADDRESS: ${CADDY_ADDRESS:-http://:80}
       API_URL: ""

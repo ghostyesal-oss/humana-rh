@@ -1,0 +1,56 @@
+{
+	auto_https off
+	log {
+		output stdout
+		format json
+		level ERROR
+	}
+}
+
+# HTTP interne seulement. Le Caddy prod termine TLS pour preprod.daylyx.com.
+:80 {
+	log {
+		output stdout
+		format json
+	}
+	encode gzip
+	header X-Content-Type-Options nosniff
+	header X-Frame-Options DENY
+	header Referrer-Policy strict-origin-when-cross-origin
+
+	handle /api* {
+		reverse_proxy humana-preprod-api:3000
+	}
+
+	handle {
+		root * /srv
+		redir /index.html / 301
+		@webindex path /web/index.html
+		redir @webindex / 301
+		@html {
+			path_regexp html ^/(.+)\.html$
+			not path /web/*
+		}
+		redir @html /{re.html.1} 301
+		@webhtml path_regexp webhtml ^/web/(.+)\.html$
+		redir @webhtml /{re.webhtml.1} 301
+		@hashed {
+			path *.js *.css *.mjs *.webmanifest
+			query h=*
+		}
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		@images path *.webp *.png *.jpg *.jpeg *.svg *.woff2
+		header @images Cache-Control "public, max-age=31536000, immutable"
+		@revalidate {
+			not query h=*
+			not path *.webp *.png *.jpg *.jpeg *.svg *.woff2
+		}
+		header @revalidate Cache-Control "no-cache"
+		rewrite /sw.js /js/sw.js
+		rewrite / /web/index.html
+		@pages not path /js/* /css/* /pages/* /assets/* /web/* /config.js /sw.js
+		rewrite @pages /web{http.request.uri.path}
+		try_files {path} {path}.html
+		file_server
+	}
+}
