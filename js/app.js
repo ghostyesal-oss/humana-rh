@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h33";
+const PAGE_MODULE_REV = "h36";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -4804,9 +4804,12 @@ function renderUserAccountSection() {
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
         <h3>Récupération Core RH</h3>
-        <p class="hierarchy-meta">Trois fichiers .csv seulement : employés (EMP), managers (MNG), absences (VAL_ABS). Les .csv.asc et les autres extensions sont ignorés. Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Le fichier employés garde aussi l'état civil, le contrat, l'adresse, le téléphone et les salaires bruts. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
+        <p class="hierarchy-meta">Trois familles : employés (EMP), managers (MNG), absences (VAL_ABS), en .csv ou .csv.asc déchiffré. Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
         <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
-        <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
+        <div class="admin-sftp-actions">
+          <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
+          ${adminSftpLastReport?.ok && adminSftpLastReport?.summary ? `<button type="button" class="primary" id="admin-sftp-report">Voir le bilan</button>` : ""}
+        </div>
       </article>
       <article class="card table-card admin-user-list" data-guide="admin-users">
         <div class="toolbar">
@@ -5158,6 +5161,7 @@ function bindAdminProfileRowActions() {
 }
 
 let adminSftpNotice = "";
+let adminSftpLastReport = null;
 
 function sftpStatusText(data) {
   if (!data?.enabled) {
@@ -5186,6 +5190,97 @@ async function refreshAdminSftpStatus() {
   } catch (error) {
     node.textContent = error.message || "Statut indisponible.";
   }
+}
+
+function closeAdminSftpReport() {
+  document.removeEventListener("keydown", onAdminSftpReportKey);
+  document.getElementById("admin-sftp-report-overlay")?.remove();
+}
+
+function onAdminSftpReportKey(event) {
+  if (event.key === "Escape") closeAdminSftpReport();
+}
+
+function sftpReportList(items, empty) {
+  const list = (items || []).filter(Boolean);
+  if (!list.length) return `<p class="hierarchy-meta">${escapeHtml(empty)}</p>`;
+  return `<ul>${list.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+}
+
+function exportAdminSftpMergedCsv() {
+  const profiles = [...(appData.orgProfiles || [])].sort((left, right) =>
+    String(left.full_name || "").localeCompare(String(right.full_name || ""), "fr")
+  );
+  const payroll = typeof canEditEdsPayroll === "function" && canEditEdsPayroll();
+  const headers = [
+    "Matricule", "Nom", "E-mail", "Poste", "Département", "Division", "Manager",
+    "Statut", "Entrée", "Sortie", "Téléphone", "Ville", "Contrat"
+  ];
+  if (payroll) headers.push("Salaire brut fixe", "Salaire brut variable");
+  const rows = profiles.map((profile) => {
+    const row = [
+      profile.matricule || "",
+      profile.full_name || "",
+      profile.email || "",
+      profile.job_title || "",
+      profile.department || "",
+      profile.division_name || "",
+      managerName(profile.manager_id),
+      profile.employment_status || "",
+      profile.hired_at || "",
+      profile.left_at || "",
+      profile.phone || "",
+      profile.city || "",
+      profile.contract_type || ""
+    ];
+    if (payroll) row.push(profile.fixed_gross_salary || "", profile.variable_gross_salary || "");
+    return row;
+  });
+  const stamp = new Date().toISOString().slice(0, 10);
+  downloadCsv(`core-rh-fusion-${stamp}.csv`, headers, rows);
+  auditReportExport("sftp.merged_export", { start: stamp, end: stamp }, rows.length);
+}
+
+function openAdminSftpReport(report) {
+  const data = report || adminSftpLastReport;
+  if (!data?.ok) return;
+  closeAdminSftpReport();
+  const s = data.summary || {};
+  const when = data.at ? formatDateTimeShort(data.at) : "";
+  const overlay = document.createElement("div");
+  overlay.id = "admin-sftp-report-overlay";
+  overlay.className = "punch-rectify-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.innerHTML = `
+    <div class="punch-rectify-card admin-sftp-report-card">
+      <h3>Bilan de la récupération</h3>
+      <p class="hierarchy-meta">${escapeHtml(when ? `Terminé le ${when}` : "Récupération terminée.")} ${escapeHtml(data.message || "")}</p>
+      <h4>Fichiers pris en compte</h4>
+      ${sftpReportList(s.files, "Aucun fichier EMP / MNG / VAL_ABS.")}
+      <h4>Ignorés sur le serveur de fichiers</h4>
+      ${sftpReportList(s.ignoredFiles, "Rien d'ignoré (xlsx, txt, ou autre hors EMP / MNG / VAL_ABS).")}
+      <h4>Employés</h4>
+      <p class="hierarchy-meta">${Number(s.read) || 0} lignes lues · ${Number(s.inserted) || 0} ajoutées · ${Number(s.updated) || 0} mises à jour · ${Number(s.skipped) || 0} inchangées (ignorées) · ${Number(s.left) || 0} départs conservés.</p>
+      <h4>Managers</h4>
+      <p class="hierarchy-meta">${Number(s.managerUpdated) || 0} liens mis à jour · ${Number(s.managerSkipped) || 0} déjà à jour · ${Number(s.managerUnknown) || 0} sans personne connue.</p>
+      <h4>Absences</h4>
+      <p class="hierarchy-meta">${Number(s.absenceInserted) || 0} ajoutées · ${Number(s.absenceUpdated) || 0} mises à jour · ${Number(s.absenceSkipped) || 0} inchangées · ${Number(s.absenceUnknown) || 0} sans personne connue.</p>
+      <div class="punch-rectify-actions">
+        <button type="button" class="outline-button" data-sftp-report-close>Fermer</button>
+        <button type="button" class="primary" data-sftp-report-export>Exporter les données fusionnées</button>
+      </div>
+    </div>`;
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) closeAdminSftpReport();
+  });
+  overlay.querySelector("[data-sftp-report-close]")?.addEventListener("click", closeAdminSftpReport);
+  overlay.querySelector("[data-sftp-report-export]")?.addEventListener("click", () => {
+    exportAdminSftpMergedCsv();
+  });
+  document.body.appendChild(overlay);
+  overlay.querySelector("[data-sftp-report-export]")?.focus();
+  document.addEventListener("keydown", onAdminSftpReportKey);
 }
 
 async function postAdminSftpSync() {
@@ -5260,6 +5355,9 @@ function bindUserAccountSection() {
   });
 
   refreshAdminSftpStatus();
+  document.querySelector("#admin-sftp-report")?.addEventListener("click", () => {
+    openAdminSftpReport(adminSftpLastReport);
+  });
   document.querySelector("#admin-sftp-run")?.addEventListener("click", () => {
     const node = document.querySelector("#admin-sftp-status");
     if (!usesDatabase()) {
@@ -5270,10 +5368,11 @@ function bindUserAccountSection() {
     if (node) node.textContent = "Récupération en cours…";
     postAdminSftpSync()
       .then(async (data) => {
+        adminSftpLastReport = data;
         if (node) node.textContent = data?.message || "Récupération terminée.";
         if (usesDatabase()) await loadPageData("admin", { force: true });
         currentPage = "admin";
-      renderApp();
+        renderApp();
       })
       .catch((error) => {
         const message = error?.message || "Récupération impossible.";
@@ -12767,7 +12866,7 @@ function renderPlanningAssignPanel() {
   if (!canImportPlanning()) return "";
   const month = planningMonthRange();
   const assign = planningState._assignDraft || {};
-  const scope = assign.scope || "shift";
+  const scope = assign.scope === "shift" || !assign.scope ? "department" : assign.scope;
   const lists = planningAssignScopeLists();
   const cibles = planningAssignCibleOptions();
   const scopeValue = assign.scopeValue || ((scope === "shift" || scope === "department") ? (trafficVacationDept() || cibles[0]?.id || "cs") : "");
@@ -12797,7 +12896,6 @@ function renderPlanningAssignPanel() {
           <label>
             Périmètre
             <select name="scope" id="planning-assign-scope">
-              <option value="shift"${scope === "shift" ? " selected" : ""}>Vacation (CS / CES / R&amp;D / Administration)</option>
               <option value="department"${scope === "department" ? " selected" : ""}>Équipe (département)</option>
               <option value="manager"${scope === "manager" ? " selected" : ""}>Équipe d'un manager</option>
               <option value="collaborator"${scope === "collaborator" ? " selected" : ""}>Collaborateur</option>

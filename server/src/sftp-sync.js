@@ -581,13 +581,18 @@ async function doRun(trigger) {
       managerFiles: managerNames.length,
       managerUpdated: 0,
       managerSkipped: 0,
+      managerUnknown: 0,
       absenceFiles: absenceNames.length,
       absenceRows: 0,
       absenceInserted: 0,
       absenceUpdated: 0,
       absenceSkipped: 0,
       absenceUnknown: 0,
-      files: [...employeeNames, ...managerNames, ...absenceNames]
+      files: [...employeeNames, ...managerNames, ...absenceNames],
+      ignoredFiles: (listed || [])
+        .filter((entry) => entry?.type !== "d")
+        .map((entry) => String(entry?.name || "").trim())
+        .filter((name) => name && !chosen.includes(name))
     };
     for (const name of employeeNames) {
       const file = await readRemote(client, folder, name);
@@ -614,6 +619,7 @@ async function doRun(trigger) {
       }
       summary.managerUpdated += plan.summary.update;
       summary.managerSkipped += plan.summary.skip;
+      summary.managerUnknown = (summary.managerUnknown || 0) + (plan.summary.unknown || 0);
     }
     if (absenceNames.length) await ensureEmployeeDirectory();
     for (const name of absenceNames) {
