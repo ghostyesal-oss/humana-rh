@@ -1,0 +1,168 @@
+# Préprod sur le VPS unique. Ne publie pas 80/443 : le Caddy de prod termine TLS
+# pour preprod.daylyx.com et relaie vers humana-preprod-caddy.
+#
+# Obligatoire — sinon Compose interpolerait le .env de production :
+#   docker compose --env-file .env.preprod -f docker-compose.preprod.yml up -d --build
+#
+# Réseau Docker de la prod (souvent humana_humana) : docker network ls
+name: humana-preprod
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: humana
+      POSTGRES_USER: humana
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./server/sql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U humana -d humana"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - preprod
+
+  postgres-bank:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: bank
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${BANK_POSTGRES_PASSWORD}
+    volumes:
+      - bankdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - preprod
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    env_file: .env.preprod
+    environment:
+      DATABASE_URL: postgres://humana:${POSTGRES_PASSWORD}@postgres:5432/humana
+      APP_DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD}
+      APP_DATABASE_HOST: postgres
+      APP_DATABASE_USER: humana_app
+      APP_DATABASE_NAME: humana
+      PORT: "3000"
+      STORAGE_ROOT: /data/storage
+      HUMANA_DOMAIN: ${HUMANA_DOMAIN}
+      APP_ORIGIN: ${APP_ORIGIN}
+      BOOTSTRAP_CREATOR_EMAILS: ${BOOTSTRAP_CREATOR_EMAILS:-}
+      PAYROLL_EMAILS: ${PAYROLL_EMAILS:-}
+      BANK_DATA_KEY: ${BANK_DATA_KEY:-}
+      BANK_DATABASE_URL: postgres://bank:${BANK_POSTGRES_PASSWORD}@postgres-bank:5432/bank
+      BANK_POSTGRES_PASSWORD: ${BANK_POSTGRES_PASSWORD}
+    logging: *default-logging
+    volumes:
+      - storage:/data/storage
+      - ${GLOBALHR_ASC_PATH:-/opt/humana/secrets/globalhr-export.asc}:/run/secrets/globalhr-export.asc:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-bank:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      - preprod
+
+  caddy:
+    build:
+      context: .
+      dockerfile: deploy/caddy.Dockerfile
+    restart: unless-stopped
+    container_name: humana-preprod-caddy
+    environment:
+      HUMANA_DOMAIN: ${HUMANA_DOMAIN}
+      CADDY_ADDRESS: ${CADDY_ADDRESS:-http://:80}
+      API_URL: ""
+      REDIRECT_URL: ${APP_ORIGIN}
+      PAYROLL_EMAILS: ${PAYROLL_EMAILS:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      LEGAL_PUBLISHER_NAME: ${LEGAL_PUBLISHER_NAME:-}
+      LEGAL_PUBLISHER_ADDRESS: ${LEGAL_PUBLISHER_ADDRESS:-}
+      LEGAL_SIRET: ${LEGAL_SIRET:-}
+      LEGAL_PUBLICATION_DIRECTOR: ${LEGAL_PUBLICATION_DIRECTOR:-}
+      LEGAL_DPO_NAME: ${LEGAL_DPO_NAME:-}
+      LEGAL_DPO_EMAIL: ${LEGAL_DPO_EMAIL:-}
+    logging: *default-logging
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_started
+    networks:
+      - preprod
+      - edge
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: .env.preprod
+    environment:
+      PGHOST: postgres
+      PGUSER: humana
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: humana
+      BANK_PGHOST: postgres-bank
+      BANK_PGUSER: bank
+      BANK_PGPASSWORD: ${BANK_POSTGRES_PASSWORD}
+      BANK_PGDATABASE: bank
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+      BACKUP_INTERVAL_SEC: ${BACKUP_INTERVAL_SEC:-86400}
+      STORAGE_ROOT: /data/storage
+      BACKUP_OFFSITE_DIR: /offsite
+    volumes:
+      - pgbackups:/backups
+      - storage:/data/storage:ro
+      - ${BACKUP_OFFSITE_HOST:-./backups-offsite-preprod}:/offsite
+      - ./scripts/backup-postgres.sh:/backup.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-bank:
+        condition: service_healthy
+    logging: *default-logging
+    entrypoint: ["/bin/sh", "/backup.sh", "--loop"]
+    networks:
+      - preprod
+
+volumes:
+  pgdata:
+  bankdata:
+  storage:
+  caddy_data:
+  caddy_config:
+  pgbackups:
+
+networks:
+  preprod:
+  edge:
+    external: true
+    name: ${HUMANA_DOCKER_NETWORK:-humana_humana}

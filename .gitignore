@@ -11,6 +11,7 @@ schema-storage.sql
 # Environnement local / secrets
 .env
 .env.local
+.env.preprod
 .env.*.local
 deploy/.env
 *.pem

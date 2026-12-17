@@ -71,6 +71,17 @@ www.daylyx.com {
 	import humana_site
 }
 
+# Préprod sur le même VPS : TLS ici, HTTP interne vers le Caddy du projet humana-preprod.
+# Sans ce conteneur, le sous-domaine répond 502. Grafana et la prod restent inchangés.
+preprod.daylyx.com {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	header X-Content-Type-Options nosniff
+	header X-Frame-Options DENY
+	header Referrer-Policy strict-origin-when-cross-origin
+	reverse_proxy humana-preprod-caddy:80
+}
+
 # Supervision du VPS. Grafana n'est pas publié sur Internet : seul Caddy le relaie en HTTPS.
 supervisor.daylyx.com {
 	encode gzip

@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h28";
+const PAGE_MODULE_REV = "h33";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -11248,7 +11248,7 @@ function planningDeptOf(profile) {
   const dept = String(profile?.department || profile?.job_title || "").toLowerCase();
   if (dept.includes("r&d") || dept.includes("r et d") || /(recherche|\brnd\b|\brd\b)/.test(dept)) return "rnd";
   if (/\bces\b/.test(dept)) return "ces";
-  if (/administration|administratif/.test(dept)) return "adm";
+  if (/administration|administratif|ressources?\s+humaines?|\brh\b/.test(dept)) return "adm";
   return "cs";
 }
 
@@ -11261,6 +11261,18 @@ function planningDeptOptions() {
   const dept = trafficVacationDept();
   if (!dept) return PLANNING_DEPTS;
   return PLANNING_DEPTS.filter((item) => item.id === dept);
+}
+
+function planningAssignCibleOptions() {
+  const labels = {
+    cs: "CS",
+    ces: "CES",
+    rnd: "R&D",
+    adm: "Administration / RH"
+  };
+  return planningDeptOptions()
+    .filter((item) => item.id !== "all")
+    .map((item) => ({ id: item.id, label: labels[item.id] || item.label }));
 }
 
 function planningRosterProfiles() {
@@ -12065,7 +12077,8 @@ function resolvePlanningAssignProfiles(data) {
     return all.filter((profile) => planningDeptOf(profile) === value);
   }
   if (scope === "department") {
-    return all.filter((profile) => String(profile.department || "") === value);
+    if (!value || value === "all") return all;
+    return all.filter((profile) => planningDeptOf(profile) === value);
   }
   if (scope === "manager") {
     return all.filter((profile) => profile.manager_id === value);
@@ -12139,33 +12152,75 @@ function planningHybridLegend(hybridMap) {
     .join(" · ");
 }
 
+function planningAssignEndHhmm(dataOrValue) {
+  const raw = dataOrValue && typeof dataOrValue.get === "function"
+    ? String(dataOrValue.get("depart_time") || dataOrValue.get("end_time") || "").trim()
+    : String(dataOrValue || "").trim();
+  if (/^\d{1,2}:\d{2}$/.test(raw)) return normalizeHhmm(raw, "16:00");
+  return "16:00";
+}
+
+function planningAssignNeedsDepart(dataOrAssign) {
+  if (dataOrAssign && typeof dataOrAssign.get === "function") {
+    if (String(dataOrAssign.get("days") || "week") === "hybrid") {
+      return Object.values(readPlanningHybridMap(dataOrAssign)).includes("DP");
+    }
+    return String(dataOrAssign.get("kind") || "PR").toUpperCase() === "DP";
+  }
+  const assign = dataOrAssign && typeof dataOrAssign === "object" ? dataOrAssign : {};
+  if (String(assign.days || "week") === "hybrid") {
+    return Object.values(normalizePlanningHybridMap(assign.hybrid)).includes("DP");
+  }
+  return String(assign.kind || "PR").toUpperCase() === "DP";
+}
+
+function planningHoursUntilEnd(endHhmm, shift) {
+  const startMin = minutesFromHhmm(shift?.start || "08:00");
+  const endMin = minutesFromHhmm(endHhmm);
+  if (!(endMin > startMin)) return 0;
+  const lunchFrom = minutesFromHhmm(shift?.lunchFrom || "12:00");
+  const lunchTo = minutesFromHhmm(shift?.lunchTo || "14:00");
+  const lunchCap = Number(shift?.lunchMin) || 0;
+  let lunch = 0;
+  if (endMin <= lunchFrom) lunch = 0;
+  else if (endMin <= lunchTo) return Math.max(0, Math.min(12, Math.round(((lunchFrom - startMin) / 60) * 100) / 100));
+  else lunch = lunchCap;
+  const hours = (endMin - startMin - lunch) / 60;
+  return Math.max(0, Math.min(12, Math.round(hours * 100) / 100));
+}
+
+function planningAssignShiftForProfile(profile, shiftCode) {
+  const code = String(shiftCode || "").toLowerCase();
+  if (code && SHIFT_PRESETS[code]) return resolveShiftPreset(code);
+  return getProfileShift(profile);
+}
+
 function buildMassPlanningEntries(profiles, options) {
   const allowed = Object.fromEntries(PLANNING_MANUAL_CODES.map((item) => [item.code, true]));
   const kind = allowed[String(options.kind || "PR").toUpperCase()] ? String(options.kind).toUpperCase() : "PR";
-  const hours = Math.max(0, Math.min(12, Number(options.hours || 0)));
-  const split = options.split === "half" && hours > 0;
-  const slotHours = split ? Math.round((hours / 2) * 100) / 100 : hours;
+  const isDp = kind === "DP";
+  const endTime = isDp ? planningAssignEndHhmm(options.endTime) : "";
+  const shiftCode = String(options.shiftCode || "");
   const entries = [];
   profiles.forEach((profile) => {
+    const shift = planningAssignShiftForProfile(profile, shiftCode);
+    const hours = isDp
+      ? planningHoursUntilEnd(endTime, shift)
+      : Math.max(0, Math.min(12, Number(shift.plannedHours || 8)));
     options.dates.forEach((workDate) => {
-      const base = {
+      entries.push({
         user_id: profile.id,
         work_date: workDate,
+        slot: 1,
         kind,
-        hours: slotHours,
+        hours,
         department: profile.department || "",
         structure: "",
         location: kind === "TT" ? "Télétravail" : "",
-        note: "Affectation masse",
+        note: isDp ? `Affectation masse · départ ${endTime}` : "Affectation masse",
         source: "assign",
         matricule: profile.matricule || ""
-      };
-      if (split) {
-        entries.push({ ...base, slot: 1 });
-        entries.push({ ...base, slot: 2 });
-      } else {
-        entries.push({ ...base, slot: 1, hours });
-      }
+      });
     });
   });
   return entries;
@@ -12608,8 +12663,15 @@ async function applyMassPlanning(formOrData) {
   const span = Math.round((parseLocalDate(end) - parseLocalDate(start)) / 86400000) + 1;
   if (span > 62) throw new Error("Période trop longue (max 62 jours).");
   const userIds = profiles.map((profile) => profile.id);
-  const hours = data.get("hours");
-  const split = data.get("split");
+  const endTime = planningAssignEndHhmm(data);
+  const shiftCode = String(data.get("shift_code") || "");
+  const needsDepart = planningAssignNeedsDepart(data);
+  if (needsDepart) {
+    const sampleShift = planningAssignShiftForProfile(profiles[0], shiftCode);
+    if (!(planningHoursUntilEnd(endTime, sampleShift) > 0)) {
+      throw new Error("L'heure de départ doit être après le début de vacation.");
+    }
+  }
   if (daysMode === "hybrid") {
     const slots = planningAssignHybridSlots(start, end, hybridMap);
     if (!slots.length) throw new Error("Cochez au moins un jour de la semaine.");
@@ -12618,8 +12680,8 @@ async function applyMassPlanning(formOrData) {
       const entries = buildMassPlanningEntries(profiles, {
         dates: [slot.date],
         kind: slot.kind,
-        hours,
-        split
+        endTime,
+        shiftCode
       });
       await savePlanningEntries(entries, { replaceFrom: slot.date, replaceTo: slot.date, userIds });
       total += entries.length;
@@ -12637,8 +12699,8 @@ async function applyMassPlanning(formOrData) {
     : buildMassPlanningEntries(profiles, {
       dates,
       kind,
-      hours,
-      split
+      endTime,
+      shiftCode
     });
   await savePlanningEntries(entries, { replaceFrom: start, replaceTo: end, userIds });
   const shifted = await applyMassShiftCode(profiles, String(data.get("shift_code") || ""));
@@ -12662,15 +12724,22 @@ function planningAssignPreviewText(formOrData) {
   if (kind === "clear" && daysMode !== "hybrid") {
     return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · le planning sera effacé sur la période.`;
   }
-  const split = data.get("split") === "half" ? 2 : 1;
+  const endTime = planningAssignEndHhmm(data);
+  const shiftCode = String(data.get("shift_code") || "");
+  const sampleShift = shiftCode
+    ? resolveShiftPreset(shiftCode)
+    : (profiles[0] ? getProfileShift(profiles[0]) : resolveShiftPreset("cs"));
+  const needsDepart = planningAssignNeedsDepart(data);
+  const dayHours = needsDepart ? planningHoursUntilEnd(endTime, sampleShift) : Number(sampleShift.plannedHours || 8);
+  const hoursNote = needsDepart ? `départ ${hhmmToLabel(endTime)} · ${dayHours} h/j` : `${dayHours} h/j`;
   if (daysMode === "hybrid") {
     const slots = planningAssignHybridSlots(start, end, readPlanningHybridMap(data));
     const legend = planningHybridLegend(readPlanningHybridMap(data));
     if (!slots.length) return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · cochez au moins un jour. Les jours non cochés restent inchangés.`;
-    return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${slots.length} jour${slots.length > 1 ? "s" : ""} · ${profiles.length * slots.length * split} créneaux · ${legend}. Les jours non cochés restent inchangés.`;
+    return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${slots.length} jour${slots.length > 1 ? "s" : ""} · ${profiles.length * slots.length} créneaux · ${legend} · ${hoursNote}. Les jours non cochés restent inchangés.`;
   }
   const dates = planningAssignWorkDates(start, end, daysMode);
-  return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${dates.length} jour${dates.length > 1 ? "s" : ""} · ${profiles.length * dates.length * split} créneaux.`;
+  return `${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${dates.length} jour${dates.length > 1 ? "s" : ""} · ${profiles.length * dates.length} créneaux · ${hoursNote}.`;
 }
 
 function renderPlanningHybridDays(assign) {
@@ -12686,7 +12755,7 @@ function renderPlanningHybridDays(assign) {
             <label class="planning-hybrid-day${on ? "" : " is-off"}">
               <input type="checkbox" name="hybrid_on_${day.id}" value="1" data-hybrid-day="${day.id}"${on ? " checked" : ""}>
               <span>${escapeHtml(day.label)}</span>
-              <select name="hybrid_kind_${day.id}"${on ? "" : " disabled"}>
+              <select name="hybrid_kind_${day.id}" data-hybrid-kind="${day.id}"${on ? "" : " disabled"}>
                 ${PLANNING_MANUAL_CODES.map((item) => `<option value="${item.code}"${item.code === kind ? " selected" : ""}>${item.code}</option>`).join("")}
               </select>
             </label>`;
@@ -12700,14 +12769,14 @@ function renderPlanningAssignPanel() {
   const assign = planningState._assignDraft || {};
   const scope = assign.scope || "shift";
   const lists = planningAssignScopeLists();
-  const scopeValue = assign.scopeValue || (scope === "shift" ? (trafficVacationDept() || "cs") : "");
+  const cibles = planningAssignCibleOptions();
+  const scopeValue = assign.scopeValue || ((scope === "shift" || scope === "department") ? (trafficVacationDept() || cibles[0]?.id || "cs") : "");
   let valueOptions = "";
-  if (scope === "shift") {
-    valueOptions = planningDeptOptions().map((item) => `<option value="${item.id}"${item.id === scopeValue ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("");
-  } else if (scope === "department") {
-    valueOptions = lists.departments.length
-      ? lists.departments.map((item) => `<option value="${escapeHtml(item)}"${item === scopeValue ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")
-      : `<option value="">Aucune équipe</option>`;
+  if (scope === "shift" || scope === "department") {
+    const selected = cibles.some((item) => item.id === scopeValue)
+      ? scopeValue
+      : (trafficVacationDept() || cibles[0]?.id || "cs");
+    valueOptions = cibles.map((item) => `<option value="${item.id}"${item.id === selected ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("");
   } else if (scope === "collaborator") {
     const selectedPerson = lists.people.some((item) => item.id === scopeValue)
       ? scopeValue
@@ -12769,19 +12838,13 @@ function renderPlanningAssignPanel() {
           </label>`}
         </div>
         ${assign.days === "hybrid" ? renderPlanningHybridDays(assign) : ""}
+        ${planningAssignNeedsDepart(assign) ? `
         <div class="form-row">
           <label>
-            Heures / jour
-            <input type="number" name="hours" min="0" max="12" step="0.5" value="${escapeHtml(String(assign.hours ?? 8))}">
+            Heure de départ
+            <input type="time" name="depart_time" step="900" value="${escapeHtml(assign.endTime || "16:00")}">
           </label>
-          <label>
-            Découpage
-            <select name="split">
-              <option value="one"${assign.split === "one" ? " selected" : ""}>Journée (1 créneau)</option>
-              <option value="half"${(assign.split || "half") === "half" ? " selected" : ""}>2 × demi-journée</option>
-            </select>
-          </label>
-        </div>
+        </div>` : ""}
         <label>
           Vacation à appliquer (optionnel)
           <select name="shift_code">
@@ -17107,7 +17170,7 @@ function bindPageEvents() {
       end: String(data.get("end") || ""),
       kind: String(data.get("kind") || "PR"),
       hours: data.get("hours"),
-      split: String(data.get("split") || "half"),
+      endTime: planningAssignEndHhmm(data),
       days: String(data.get("days") || "week"),
       hybrid: readPlanningHybridMap(data),
       shiftCode: String(data.get("shift_code") || "")
@@ -17145,7 +17208,13 @@ function bindPageEvents() {
     planningState.assignOpen = true;
     renderApp();
   });
-  document.querySelectorAll("[data-hybrid-day]").forEach((box) => {
+  document.querySelector("#planning-assign-form [name=kind]")?.addEventListener("change", (event) => {
+    event.stopPropagation();
+    snapshotAssign();
+    planningState.assignOpen = true;
+    renderApp();
+  });
+  document.querySelectorAll("[data-hybrid-day], [data-hybrid-kind]").forEach((box) => {
     box.addEventListener("change", (event) => {
       event.stopPropagation();
       snapshotAssign();
