@@ -348,7 +348,10 @@ async function findEmployeeFolder(client, startDir) {
     }
     const names = (listed || []).map((entry) => entry?.name).filter(Boolean);
     seenText.push(`${dir} = ${names.slice(0, 8).join(", ") || "vide"}`);
-    if (filesInOrder(listed, "employees").length) return { dir, listed, seenText };
+    const hasCore = filesInOrder(listed, "employees").length
+      || filesInOrder(listed, "managers").length
+      || filesInOrder(listed, "absences").length;
+    if (hasCore) return { dir, listed, seenText };
     for (const entry of listed || []) {
       if (entry?.type !== "d" || !/^(export|import)$/i.test(String(entry?.name || ""))) continue;
       push(remoteJoin(dir, entry.name));
@@ -565,9 +568,9 @@ async function doRun(trigger) {
     const absenceNames = config.absencesFile ? namedCsv(config.absencesFile, "absences") : filesInOrder(listed, "absences");
     const chosen = [...employeeNames, ...managerNames, ...absenceNames];
     if (chosen.some((name) => isEncryptedName(name))) await unlockPgp();
-    if (!employeeNames.length) {
+    if (!chosen.length) {
       const detail = located.seenText.join(" ; ") || config.dir;
-      const error = new Error(`Aucun fichier employés (EMP). ${detail}`.slice(0, 230));
+      const error = new Error(`Aucun fichier EMP, MNG ou VAL_ABS. ${detail}`.slice(0, 230));
       error.status = 404;
       throw error;
     }
