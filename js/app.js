@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h60";
+const PAGE_MODULE_REV = "h61";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -12492,7 +12492,8 @@ function buildPlanningModel() {
       const plannedAbsence = Boolean(slots && slots.some((item) => PLANNING_ABSENCE_CODES.has(item.kind)));
       const working = plannedHours == null ? isWorkingDayKey(dayKey, profile) : (plannedHours > 0 || plannedAbsence);
       const dayRow = dailyByKey.get(`${profile.id}|${dayKey}`) || null;
-      const dayLeaves = userLeaves.filter((item) => leaveCoversPlanningDay(item, dayKey));
+      const weekend = isWeekendDate(parseLocalDate(dayKey));
+      const dayLeaves = weekend ? [] : userLeaves.filter((item) => leaveCoversPlanningDay(item, dayKey));
       const codes = [];
       const notes = [];
       if (!slots && isHolidayKey(dayKey, profile)) {
@@ -12584,12 +12585,15 @@ function buildPlanningModel() {
           if (plannedPresence && code === "AB") return false;
           return true;
         });
+      const shownCodes = weekend
+        ? displayCodes.filter((code) => code === "FER" || code === "PR" || code === "TT" || code === "DE" || code === "RE" || code === "DP")
+        : displayCodes;
       cells[dayKey] = {
-        codes: displayCodes,
-        title: notes.join(" · "),
-        off: !working,
+        codes: shownCodes,
+        title: weekend && !shownCodes.length ? "Jour OFF" : notes.join(" · "),
+        off: weekend ? !shownCodes.some((code) => code === "PR" || code === "TT" || code === "DE") : !working,
         edited: Boolean(slots && slots.some((item) => item.source === "manual" || item.source === "assign")),
-        unjustifiedPending
+        unjustifiedPending: weekend ? false : unjustifiedPending
       };
     });
     return { profile, cells };
