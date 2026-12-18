@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h40";
+const PAGE_MODULE_REV = "h41";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -12377,14 +12377,18 @@ function buildMassPlanningEntries(profiles, options) {
   return entries;
 }
 
-async function savePlanningEntries(entries, { replaceFrom, replaceTo, userIds }) {
+async function savePlanningEntries(entries, { replaceFrom, replaceTo, replaceDates, userIds, reload = true }) {
   const ids = [...new Set((userIds || []).filter(Boolean))];
+  const dates = [...new Set((replaceDates || []).map((day) => String(day || "").slice(0, 10)).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)))];
   if (demoMode || !usesDatabase()) {
+    const daySet = new Set(dates);
     appData.planningEntries = [
       ...getPlanningEntries().filter((row) => {
         const day = String(row.work_date || "").slice(0, 10);
         const uid = row.user_id || row.userId;
-        return !(ids.includes(uid) && day >= replaceFrom && day <= replaceTo);
+        if (!ids.includes(uid)) return true;
+        if (daySet.size) return !daySet.has(day);
+        return !(replaceFrom && replaceTo && day >= replaceFrom && day <= replaceTo);
       }),
       ...entries.map((row, index) => ({
         ...row,
@@ -12401,57 +12405,50 @@ async function savePlanningEntries(entries, { replaceFrom, replaceTo, userIds })
     );
     return { imported: entries.length };
   }
+  const send = async (rows, { clearScope }) => {
+    const { data, error } = await supabaseClient.rpc("import_planning_entries", {
+      entries: rows,
+      replace_from: clearScope ? replaceFrom : "",
+      replace_to: clearScope ? replaceTo : "",
+      replace_dates: clearScope ? dates : [],
+      replace_user_ids: clearScope ? ids : []
+    });
+    if (error) throw error;
+    if (data && data.error) throw new Error(data.error.message || "Affectation planning refusée.");
+  };
   if (!entries.length) {
-    const { data, error } = await supabaseClient.rpc("import_planning_entries", {
-      entries: [],
-      replace_from: replaceFrom,
-      replace_to: replaceTo,
-      replace_user_ids: ids
-    });
-    if (error) throw error;
-    if (data && data.error) throw new Error(data.error.message || "Affectation planning refusée.");
-    dataStamp.planningEntries = 0;
-    await loadPlanningEntries();
-    return { imported: 0 };
-  }
-  const chunks = chunkPlanningEntries(entries, 1500);
-  for (let i = 0; i < chunks.length; i += 1) {
-    const { data, error } = await supabaseClient.rpc("import_planning_entries", {
-      entries: chunks[i],
-      replace_from: replaceFrom,
-      replace_to: replaceTo,
-      replace_user_ids: i === 0 ? ids : []
-    });
-    if (error) throw error;
-    if (data && data.error) throw new Error(data.error.message || "Affectation planning refusée.");
+    await send([], { clearScope: true });
+  } else {
+    const chunks = chunkPlanningEntries(entries, 1500);
+    for (let i = 0; i < chunks.length; i += 1) {
+      await send(chunks[i], { clearScope: i === 0 });
+    }
   }
   dataStamp.planningEntries = 0;
-  await loadPlanningEntries();
+  if (reload) await loadPlanningEntries();
   return { imported: entries.length };
 }
 
 async function applyMassShiftCode(profiles, shiftCode) {
   if (!shiftCode || !["cs", "ces", "rnd", "adm"].includes(shiftCode)) return 0;
-  let count = 0;
-  const pending = [];
+  const holiday = defaultHolidayCalendarForShift(shiftCode);
+  const ids = [];
   profiles.forEach((profile) => {
     if (profile.shift_code === shiftCode) return;
     profile.shift_code = shiftCode;
-    profile.holiday_calendar = defaultHolidayCalendarForShift(shiftCode);
-    count += 1;
-    if (!demoMode && usesDatabase()) {
-      pending.push(supabaseClient.from("profiles").update({
-        shift_code: shiftCode,
-        holiday_calendar: profile.holiday_calendar
-      }).eq("id", profile.id));
-    }
+    profile.holiday_calendar = holiday;
+    ids.push(profile.id);
   });
-  for (let i = 0; i < pending.length; i += 15) {
-    const batch = await Promise.all(pending.slice(i, i + 15));
-    const failed = batch.find((item) => item.error);
-    if (failed?.error) throw failed.error;
+  if (!ids.length || demoMode || !usesDatabase()) return ids.length;
+  for (let i = 0; i < ids.length; i += 80) {
+    const slice = ids.slice(i, i + 80);
+    const { error } = await supabaseClient.from("profiles").update({
+      shift_code: shiftCode,
+      holiday_calendar: holiday
+    }).in("id", slice);
+    if (error) throw error;
   }
-  return count;
+  return ids.length;
 }
 
 const TT_QUOTA_BY_DEPT = { rnd: 3, cs: 2, ces: 2, adm: 2 };
@@ -12789,7 +12786,8 @@ async function applyTtRotationMonth() {
   await savePlanningEntries(entries, {
     replaceFrom,
     replaceTo: range.end,
-    userIds: profiles.map((profile) => profile.id)
+    userIds: profiles.map((profile) => profile.id),
+    reload: false
   });
   const ttCount = generated.filter((row) => row.kind === "TT").length;
   const prCount = generated.filter((row) => row.kind === "PR").length;
@@ -12826,17 +12824,18 @@ async function applyMassPlanning(formOrData) {
   if (daysMode === "hybrid") {
     const slots = planningAssignHybridSlots(start, end, hybridMap);
     if (!slots.length) throw new Error("Cochez au moins un jour de la semaine.");
-    let total = 0;
-    for (const slot of slots) {
-      const entries = buildMassPlanningEntries(profiles, {
-        dates: [slot.date],
-        kind: slot.kind,
-        endTime,
-        shiftCode
-      });
-      await savePlanningEntries(entries, { replaceFrom: slot.date, replaceTo: slot.date, userIds });
-      total += entries.length;
-    }
+    const entries = slots.flatMap((slot) => buildMassPlanningEntries(profiles, {
+      dates: [slot.date],
+      kind: slot.kind,
+      endTime,
+      shiftCode
+    }));
+    await savePlanningEntries(entries, {
+      replaceDates: slots.map((slot) => slot.date),
+      userIds,
+      reload: false
+    });
+    const total = entries.length;
     const shifted = await applyMassShiftCode(profiles, String(data.get("shift_code") || ""));
     planningState.dept = trafficVacationDept() || "all";
     const agents = `${profiles.length} agent${profiles.length > 1 ? "s" : ""}`;
@@ -12853,7 +12852,7 @@ async function applyMassPlanning(formOrData) {
       endTime,
       shiftCode
     });
-  await savePlanningEntries(entries, { replaceFrom: start, replaceTo: end, userIds });
+  await savePlanningEntries(entries, { replaceFrom: start, replaceTo: end, userIds, reload: false });
   const shifted = await applyMassShiftCode(profiles, String(data.get("shift_code") || ""));
   planningState.dept = trafficVacationDept() || "all";
   const agents = `${profiles.length} agent${profiles.length > 1 ? "s" : ""}`;

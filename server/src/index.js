@@ -123,8 +123,13 @@ app.use("/api", csrf({
 }));
 
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, name: "auth" });
-const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 90, name: "write" });
-const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 240, name: "api" });
+const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, name: "write" });
+const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 600, name: "api" });
+
+function limitMutations(req, res, next) {
+  if (String(req.body?.op || "select") === "select") return next();
+  return writeLimiter(req, res, next);
+}
 app.use("/api", (req, res, next) => {
   if (req.path === "/health") return next();
   return apiLimiter(req, res, next);
@@ -236,7 +241,7 @@ app.post("/api/auth/refresh", async (req, res) => {
   });
 });
 
-app.post("/api/db", requireAuth, writeLimiter, async (req, res) => {
+app.post("/api/db", requireAuth, limitMutations, async (req, res) => {
   try {
     const result = await runQuery(req.user, readQueryRequest(req.body));
     const status = result.error ? (result.error.code === "PGRST116" ? 406 : 400) : 200;

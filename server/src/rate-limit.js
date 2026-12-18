@@ -2,7 +2,9 @@ const memory = new Map();
 
 function clientKey(req) {
   const raw = req.ip || req.socket?.remoteAddress || "unknown";
-  return String(raw).replace(/^::ffff:/, "");
+  const ip = String(raw).replace(/^::ffff:/, "");
+  const user = String(req.user?.sub || "").trim();
+  return user ? `${user}|${ip}` : ip;
 }
 
 function pruneMemory(now) {

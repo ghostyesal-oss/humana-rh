@@ -129,6 +129,19 @@ function asUuidList(values) {
   return out;
 }
 
+function asDateList(values) {
+  const seen = new Set();
+  const out = [];
+  for (const value of values || []) {
+    const day = String(value || "").trim().slice(0, 10);
+    if (!DATE_RE.test(day) || seen.has(day)) continue;
+    seen.add(day);
+    if (out.length >= 62) break;
+    out.push(day);
+  }
+  return out;
+}
+
 function sanitizePlanningEntry(row) {
   if (!row || typeof row !== "object") return null;
   const userId = String(row.user_id || "").trim();
@@ -175,6 +188,7 @@ async function importPlanningEntries(user, args) {
   }
   const replaceFrom = DATE_RE.test(String(args.replace_from || "")) ? args.replace_from : "";
   const replaceTo = DATE_RE.test(String(args.replace_to || "")) ? args.replace_to : "";
+  const replaceDates = asDateList(args.replace_dates);
   const replaceIds = asUuidList(args.replace_user_ids);
   if (!entries.length && !replaceIds.length) {
     return { data: { imported: 0, replaced: 0 }, error: null };
@@ -199,7 +213,15 @@ async function importPlanningEntries(user, args) {
     const uniqueTargets = [...new Set(targetIds)];
     const targetUserId = uniqueTargets.length === 1 ? uniqueTargets[0] : null;
     let replaced = 0;
-    if (replaceIds.length && replaceFrom && replaceTo) {
+    if (replaceIds.length && replaceDates.length) {
+      const deleted = await client.query(
+        `delete from public.planning_entries
+         where work_date = any($1::date[])
+           and user_id = any($2::uuid[])`,
+        [replaceDates, replaceIds]
+      );
+      replaced = deleted.rowCount || 0;
+    } else if (replaceIds.length && replaceFrom && replaceTo) {
       const deleted = await client.query(
         `delete from public.planning_entries
          where work_date between $1::date and $2::date
