@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h42";
+const PAGE_MODULE_REV = "h45";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -186,12 +186,16 @@ const TEAM_LEAVE_LIMIT = 4000;
 const PLANNING_ENTRY_LIMIT = 15000;
 let adminUserQuery = "";
 let adminUserFormOpen = false;
-let adminAssignOpen = false;
+let adminAssignOpen = true;
 let adminAssignNotice = "";
+let adminAssignScope = "";
+let adminAssignScopeQuery = "";
+const adminAssignScopeValues = new Set();
 const adminUserFilters = {
   role: "",
   managerId: "",
   department: "",
+  division: "",
   leaveGrade: "",
   holidayCalendar: "",
   shiftCode: "",
@@ -1107,7 +1111,7 @@ const SHIFT_DEPT_META = [
   { code: "cs", name: "CS" },
   { code: "ces", name: "CES" },
   { code: "rnd", name: "R&D" },
-  { code: "adm", name: "Administration" }
+  { code: "adm", name: "Administration / RH" }
 ];
 const TIMELINE_LIMITS_MIN = [7 * 60, 17 * 60];
 
@@ -4603,12 +4607,33 @@ function adminDepartmentList() {
     .sort((left, right) => left.localeCompare(right, "fr"));
 }
 
+function adminDivisionList() {
+  return [...new Set((appData.orgProfiles || [])
+    .map((profile) => String(profile.division_name || "").trim())
+    .filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right, "fr"));
+}
+
+function adminShiftLabel(code) {
+  const key = String(code || "cs").toLowerCase();
+  return (SHIFT_DEPT_META.find((item) => item.code === key) || {}).name || key.toUpperCase();
+}
+
+function adminRoleChoices() {
+  const roles = [...ASSIGNABLE_ROLES];
+  (appData.orgProfiles || []).forEach((profile) => {
+    if (profile.role && roleLabels[profile.role] && !roles.includes(profile.role)) roles.push(profile.role);
+  });
+  return roles;
+}
+
 function hasAdminUserFilters() {
   return Boolean(
     adminUserQuery
     || adminUserFilters.role
     || adminUserFilters.managerId
     || adminUserFilters.department
+    || adminUserFilters.division
     || adminUserFilters.leaveGrade
     || adminUserFilters.holidayCalendar
     || adminUserFilters.shiftCode
@@ -4623,7 +4648,7 @@ function getFilteredAdminProfiles() {
   const query = foldPlanningToken(adminUserQuery);
   if (query) {
     list = list.filter((profile) => foldPlanningToken(
-      `${profile.full_name || ""} ${profile.email || ""} ${profile.matricule || ""} ${profile.job_title || ""} ${profile.department || ""}`
+      `${profile.full_name || ""} ${profile.email || ""} ${profile.matricule || ""} ${profile.job_title || ""} ${profile.department || ""} ${profile.division_name || ""}`
     ).includes(query));
   }
   if (adminUserFilters.role) {
@@ -4636,6 +4661,11 @@ function getFilteredAdminProfiles() {
   }
   if (adminUserFilters.department) {
     list = list.filter((profile) => String(profile.department || "") === adminUserFilters.department);
+  }
+  if (adminUserFilters.division) {
+    list = list.filter((profile) => adminUserFilters.division === "__none__"
+      ? !String(profile.division_name || "").trim()
+      : String(profile.division_name || "") === adminUserFilters.division);
   }
   if (adminUserFilters.leaveGrade) {
     list = list.filter((profile) => getLeaveGrade(profile) === adminUserFilters.leaveGrade);
@@ -4713,12 +4743,13 @@ function departureLabel(profile) {
 
 function renderAdminUserRows(profiles) {
   if (!profiles.length) {
-    return `<tr><td colspan="5" class="empty-cell">Aucun utilisateur${hasAdminUserFilters() ? " ne correspond aux filtres" : " actif"}.</td></tr>`;
+    return `<tr><td colspan="6" class="empty-cell">Aucun utilisateur${hasAdminUserFilters() ? " ne correspond aux filtres" : " actif"}.</td></tr>`;
   }
   return profiles.map((profile) => `
     <tr>
       <td><strong>${escapeHtml(profile.full_name)}</strong><br><small>${escapeHtml(profile.job_title || "")}${profile.matricule ? ` · ${escapeHtml(profile.matricule)}` : ""}</small>${departureLabel(profile) ? `<br><small>${escapeHtml(departureLabel(profile))}</small>` : ""}</td>
-      <td>${escapeHtml(profile.email || "—")}</td>
+      <td>${escapeHtml(profile.division_name || "—")}</td>
+      <td><span class="admin-shift-pill admin-shift-pill--${escapeHtml(String(profile.shift_code || "cs").toLowerCase())}">${escapeHtml(adminShiftLabel(profile.shift_code))}</span></td>
       <td>${badge(roleLabels[profile.role] || profile.role)}${profile.tabs_unlocked === false ? `<br><small>Première connexion — Accueil et Mon Quotidien Atlas</small>` : ""}</td>
       <td>${escapeHtml(managerName(profile.manager_id))}</td>
       <td class="admin-row-actions">
@@ -4843,7 +4874,7 @@ function renderUserAccountSection() {
         ${renderAdminUserFilterPanel()}
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th>Manager</th><th></th></tr></thead>
+            <thead><tr><th>Nom</th><th>BU</th><th>Vacation</th><th>Rôle</th><th>Manager</th><th></th></tr></thead>
             <tbody id="admin-user-tbody">
               ${renderAdminUserRows(userPage.items)}
             </tbody>
@@ -4968,7 +4999,13 @@ function renderAdminUserFilterPanel() {
           ${adminFilterSelect("managerId", "Manager", managerFilter)}
         </div>
         <div class="form-row">
+          ${adminFilterSelect("division", "BU", `
+            <option value="">Toutes</option>
+            ${adminDivisionList().map((bu) => `<option value="${escapeHtml(bu)}"${adminUserFilters.division === bu ? " selected" : ""}>${escapeHtml(bu)}</option>`).join("")}
+            <option value="__none__"${adminUserFilters.division === "__none__" ? " selected" : ""}>Sans BU</option>`)}
           ${adminFilterSelect("department", "Équipe", deptFilter)}
+        </div>
+        <div class="form-row">
           ${adminFilterSelect("leaveGrade", "Grade de congés", gradeFilter)}
         </div>
         <div class="form-row">
@@ -4986,62 +5023,172 @@ function renderAdminUserFilterPanel() {
     </details>`;
 }
 
-function adminAssignPreviewText(count = getFilteredAdminProfiles().length) {
-  if (!count) return "Aucun collaborateur dans le filtre actuel.";
-  if (count === 1) return "1 personne du filtre actuel sera mise à jour (seuls les champs renseignés changent).";
-  return `${count} personnes du filtre actuel seront mises à jour (seuls les champs renseignés changent).`;
+function adminAssignScopeChoices(scope = adminAssignScope) {
+  const profiles = appData.orgProfiles || [];
+  if (scope === "division") {
+    const choices = adminDivisionList().map((value) => ({ value, label: value }));
+    if (profiles.some((profile) => !String(profile.division_name || "").trim())) {
+      choices.push({ value: "__none__", label: "Sans BU" });
+    }
+    return choices;
+  }
+  if (scope === "manager") {
+    const managers = profiles
+      .filter((profile) => profiles.some((item) => item.manager_id === profile.id))
+      .sort((left, right) => String(left.full_name || "").localeCompare(String(right.full_name || ""), "fr"))
+      .map((profile) => ({ value: profile.id, label: profile.full_name || "Collaborateur", detail: "" }));
+    if (profiles.some((profile) => !profile.manager_id)) managers.push({ value: "__none__", label: "Sans manager", detail: "" });
+    return managers;
+  }
+  if (scope === "person") {
+    return [...profiles]
+      .sort((left, right) => String(left.full_name || "").localeCompare(String(right.full_name || ""), "fr"))
+      .map((profile) => ({
+        value: profile.id,
+        label: profile.full_name || "Collaborateur",
+        detail: [profile.matricule, profile.division_name].filter(Boolean).join(" · ")
+      }));
+  }
+  if (scope === "shift") {
+    return SHIFT_DEPT_META.map(({ code, name }) => ({ value: code, label: name }));
+  }
+  return [];
 }
 
-function renderAdminAssignPanel(count = getFilteredAdminProfiles().length) {
+function adminAssignScopeKey(profile, scope = adminAssignScope) {
+  if (scope === "division") return String(profile.division_name || "").trim() || "__none__";
+  if (scope === "manager") return profile.manager_id || "__none__";
+  if (scope === "person") return profile.id || "";
+  if (scope === "shift") return String(profile.shift_code || "cs").toLowerCase();
+  return "";
+}
+
+function adminAssignScopeSearchable(scope = adminAssignScope) {
+  return scope === "manager" || scope === "person";
+}
+
+function adminAssignVisibleChoices() {
+  const choices = adminAssignScopeChoices();
+  if (!adminAssignScopeSearchable()) return choices;
+  const query = foldPlanningToken(adminAssignScopeQuery);
+  if (!query) return choices;
+  return choices.filter((choice) => foldPlanningToken(`${choice.label || ""} ${choice.detail || ""}`).includes(query));
+}
+
+function profilesMatchingAssignScope() {
+  if (!adminAssignScope || !adminAssignScopeValues.size) return [];
+  return (appData.orgProfiles || []).filter((profile) => adminAssignScopeValues.has(adminAssignScopeKey(profile)));
+}
+
+function adminAssignPreviewText() {
+  if (!adminAssignScope) return "Choisissez d'abord un périmètre.";
+  const checked = adminAssignScopeValues.size;
+  if (!checked) return "Cochez une ou plusieurs valeurs dans la liste.";
+  const count = profilesMatchingAssignScope().length;
+  const values = checked > 1 ? `${checked} valeurs cochées` : "1 valeur cochée";
+  if (!count) return `${values} · aucune personne correspondante.`;
+  if (count === 1) return `${values} · 1 personne sera mise à jour.`;
+  return `${values} · ${count} personnes seront mises à jour.`;
+}
+
+function renderAdminScopeResults() {
+  const choices = adminAssignVisibleChoices();
+  if (!adminAssignScopeChoices().length) return `<p class="hierarchy-meta">Aucune valeur pour ce périmètre.</p>`;
+  if (!choices.length) return `<p class="hierarchy-meta">Aucun résultat pour cette recherche.</p>`;
+  const counts = new Map();
+  (appData.orgProfiles || []).forEach((profile) => {
+    const key = adminAssignScopeKey(profile);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
   return `
-    <details class="admin-user-assign"${adminAssignOpen ? " open" : ""} id="admin-assign-panel">
-      <summary>Affecter un rôle, un manager, une vacation…</summary>
-      <form id="admin-assign-form" class="feature-form admin-user-assign-form">
-        <p class="hierarchy-meta" id="admin-assign-preview">${escapeHtml(adminAssignPreviewText(count))}</p>
-        <p class="hierarchy-meta">Choisir un rôle applique les droits Lecture / Écriture de ce rôle. Le détail se règle avec Gérer. Les RH, un administrateur ou un créateur peut le faire.</p>
-        <p class="hierarchy-meta">Par défaut, CS et CES chôment les jours fériés français, R&amp;D et Administration les jours fériés marocains.</p>
-        ${adminAssignNotice ? `<p class="planning-import-notice">${escapeHtml(adminAssignNotice)}</p>` : ""}
+    <div class="admin-scope-tools">
+      <button type="button" class="outline-button" id="admin-scope-all">Tout cocher</button>
+      <button type="button" class="outline-button" id="admin-scope-none">Tout décocher</button>
+    </div>
+    <div class="admin-scope-list" role="group" aria-label="Valeurs du périmètre">
+      ${choices.map((choice) => `
+        <label class="admin-scope-item">
+          <input type="checkbox" data-admin-scope-value="${escapeHtml(choice.value)}" ${adminAssignScopeValues.has(choice.value) ? "checked" : ""}>
+          <span>${escapeHtml(choice.label)}${choice.detail ? `<small class="admin-scope-detail">${escapeHtml(choice.detail)}</small>` : ""}</span>
+          <small>${adminAssignScope === "person" ? "" : (counts.get(choice.value) || 0)}</small>
+        </label>`).join("")}
+    </div>`;
+}
+
+function renderAdminScopeChoices() {
+  if (!adminAssignScope) {
+    return `<p class="hierarchy-meta">La liste apparaît après le choix du périmètre.</p>`;
+  }
+  const search = adminAssignScopeSearchable()
+    ? `<label class="admin-scope-search">
+        Rechercher
+        <input type="search" id="admin-scope-search" value="${escapeHtml(adminAssignScopeQuery)}" placeholder="Nom, prénom" autocomplete="off">
+      </label>`
+    : "";
+  return `${search}<div id="admin-scope-results">${renderAdminScopeResults()}</div>`;
+}
+
+function renderAdminAssignPanel() {
+  return `
+    <article class="card admin-assign-board" id="admin-assign-panel">
+      <h3>Affectation en masse</h3>
+      <p class="hierarchy-meta">Choisissez le périmètre, cochez une ou plusieurs valeurs, puis le rôle, la vacation ou un autre réglage à appliquer.</p>
+      ${adminAssignNotice ? `<p class="planning-import-notice">${escapeHtml(adminAssignNotice)}</p>` : ""}
+      <form id="admin-assign-form" class="feature-form admin-assign-actions">
+        <label>
+          Périmètre
+          <select id="admin-assign-scope" name="scope">
+            <option value=""${!adminAssignScope ? " selected" : ""}>Choisir…</option>
+            <option value="shift"${adminAssignScope === "shift" ? " selected" : ""}>Vacation</option>
+            <option value="manager"${adminAssignScope === "manager" ? " selected" : ""}>Manager</option>
+            <option value="person"${adminAssignScope === "person" ? " selected" : ""}>Collaborateur</option>
+            <option value="division"${adminAssignScope === "division" ? " selected" : ""}>BU</option>
+          </select>
+        </label>
+        <div id="admin-scope-host">${renderAdminScopeChoices()}</div>
+        <p class="hierarchy-meta" id="admin-assign-preview">${escapeHtml(adminAssignPreviewText())}</p>
         <div class="form-row">
           <label>
-            Rôle
+            Rôle à appliquer
             <select name="role">
               <option value="">Inchangé</option>
               ${ASSIGNABLE_ROLES.map((role) => `<option value="${role}">${escapeHtml(roleLabels[role])}</option>`).join("")}
             </select>
           </label>
           <label>
-            Manager
+            Vacation à appliquer
+            <select name="shift_code">
+              <option value="">Inchangée</option>
+              ${SHIFT_DEPT_META.map(({ code, name }) => `<option value="${code}">${escapeHtml(name)}</option>`).join("")}
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            Manager à appliquer
             <select name="manager_id">
               <option value="">Inchangé</option>
               <option value="__none__">Aucun manager</option>
               ${(appData.orgProfiles || []).map((profile) => `<option value="${profile.id}">${escapeHtml(profile.full_name)}</option>`).join("")}
             </select>
           </label>
-        </div>
-        <div class="form-row">
           <label>
             Jours fériés
             <select name="holiday_calendar">
               ${holidayCalendarOptions("", { emptyLabel: "Inchangés" })}
             </select>
           </label>
-          <label>
-            Règle de télétravail
-            <select name="telework_days">
-              ${teleworkDaysOptions(null, null, { emptyLabel: "Inchangée" })}
-            </select>
-          </label>
         </div>
         <label>
-          Vacation
-          <select name="shift_code">
-            <option value="">Inchangée</option>
-            ${SHIFT_DEPT_META.map(({ code, name }) => `<option value="${code}">${escapeHtml(name)}</option>`).join("")}
+          Règle de télétravail
+          <select name="telework_days">
+            ${teleworkDaysOptions(null, null, { emptyLabel: "Inchangée" })}
           </select>
         </label>
-        <button type="submit" class="primary">Appliquer au filtre</button>
+        <p class="hierarchy-meta">Un rôle applique les droits Lecture / Écriture de ce rôle. CS et CES suivent les jours fériés français, R&amp;D et Administration / RH les jours fériés marocains.</p>
+        <button type="submit" class="primary" id="admin-assign-submit">Appliquer au périmètre</button>
       </form>
-    </details>`;
+    </article>`;
 }
 
 function parseAdminAssignPatch(data) {
@@ -5100,7 +5247,7 @@ async function deleteAdminProfile(profile) {
 async function persistAdminAssign(profiles, patch) {
   const keys = Object.keys(patch);
   if (!keys.length) throw new Error("Choisissez au moins un champ à modifier.");
-  if (!profiles.length) throw new Error("Aucun collaborateur dans le filtre actuel.");
+  if (!profiles.length) throw new Error("Aucune personne ne correspond au périmètre coché.");
   let remainingAdmins = countAdmins();
   let updated = 0;
   let skipped = 0;
@@ -5140,17 +5287,75 @@ async function persistAdminAssign(profiles, patch) {
   return { updated, skipped };
 }
 
+function syncAdminFilterControls() {
+  document.querySelectorAll("[data-admin-user-filter]").forEach((select) => {
+    const key = select.dataset.adminUserFilter;
+    if (Object.prototype.hasOwnProperty.call(adminUserFilters, key)) select.value = adminUserFilters[key] || "";
+  });
+}
+
+function refreshAdminScopePreview() {
+  const preview = document.querySelector("#admin-assign-preview");
+  if (preview) preview.textContent = adminAssignPreviewText();
+}
+
+function refreshAdminScopeResults() {
+  const host = document.querySelector("#admin-scope-results");
+  if (host) host.innerHTML = renderAdminScopeResults();
+  refreshAdminScopePreview();
+  bindAdminScopeChoices();
+}
+
+function refreshAdminScopeList() {
+  const host = document.querySelector("#admin-scope-host");
+  if (host) host.innerHTML = renderAdminScopeChoices();
+  refreshAdminScopePreview();
+  bindAdminScopeSearch();
+  bindAdminScopeChoices();
+}
+
+function bindAdminScopeSearch() {
+  const input = document.querySelector("#admin-scope-search");
+  if (!input || input.dataset.humanaBound) return;
+  input.dataset.humanaBound = "1";
+  input.addEventListener("input", () => {
+    adminAssignScopeQuery = input.value;
+    refreshAdminScopeResults();
+  });
+}
+
+function bindAdminScopeChoices() {
+  document.querySelectorAll("[data-admin-scope-value]").forEach((input) => {
+    if (input.dataset.humanaBound) return;
+    input.dataset.humanaBound = "1";
+    input.addEventListener("change", () => {
+      const value = input.dataset.adminScopeValue || "";
+      if (!value) return;
+      if (input.checked) adminAssignScopeValues.add(value);
+      else adminAssignScopeValues.delete(value);
+      refreshAdminScopePreview();
+    });
+  });
+  document.querySelector("#admin-scope-all")?.addEventListener("click", () => {
+    adminAssignVisibleChoices().forEach((choice) => adminAssignScopeValues.add(choice.value));
+    refreshAdminScopeResults();
+  });
+  document.querySelector("#admin-scope-none")?.addEventListener("click", () => {
+    adminAssignVisibleChoices().forEach((choice) => adminAssignScopeValues.delete(choice.value));
+    refreshAdminScopeResults();
+  });
+}
+
 function refreshAdminUserTable() {
   resetTablePage("admin-users");
   const page = paginateList("admin-users", getFilteredAdminProfiles());
   const tbody = document.querySelector("#admin-user-tbody");
   const count = document.querySelector("#admin-user-count");
   const host = document.querySelector("[data-table-pager-host='admin-users']");
-  const preview = document.querySelector("#admin-assign-preview");
   if (tbody) tbody.innerHTML = renderAdminUserRows(page.items);
   if (count) count.textContent = `${page.total} / ${appData.orgProfiles.length}`;
   if (host) host.innerHTML = renderTablePager(page);
-  if (preview) preview.textContent = adminAssignPreviewText(page.total);
+  syncAdminFilterControls();
   bindAdminProfileRowActions();
   bindTablePagers();
 }
@@ -5330,6 +5535,15 @@ function bindUserAccountSection() {
   document.querySelector("#admin-assign-panel")?.addEventListener("toggle", (event) => {
     adminAssignOpen = event.currentTarget.open;
   });
+  syncAdminFilterControls();
+  bindAdminScopeSearch();
+  bindAdminScopeChoices();
+  document.querySelector("#admin-assign-scope")?.addEventListener("change", (event) => {
+    adminAssignScope = String(event.currentTarget.value || "");
+    adminAssignScopeQuery = "";
+    adminAssignScopeValues.clear();
+    refreshAdminScopeList();
+  });
 
   const userForm = document.querySelector("#admin-user-form");
   const shiftSelect = userForm?.querySelector("[name='shift_code']");
@@ -5428,7 +5642,24 @@ function bindUserAccountSection() {
   document.querySelector("#admin-assign-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const patch = parseAdminAssignPatch(new FormData(event.currentTarget));
-    const profiles = getFilteredAdminProfiles();
+    if (!adminAssignScope) {
+      alert("Choisissez d'abord un périmètre.");
+      return;
+    }
+    if (!adminAssignScopeValues.size) {
+      alert("Cochez au moins une valeur dans la liste.");
+      return;
+    }
+    const profiles = profilesMatchingAssignScope();
+    if (!Object.keys(patch).length) {
+      alert("Choisissez un rôle, une vacation, ou un autre réglage.");
+      return;
+    }
+    if (!profiles.length) {
+      alert("Aucune personne ne correspond aux cases cochées.");
+      return;
+    }
+    if (profiles.length > 1 && !confirm(`Appliquer cette affectation à ${profiles.length} personnes ?`)) return;
     adminAssignOpen = true;
     withAction(async () => {
       const result = await persistAdminAssign(profiles, patch);
