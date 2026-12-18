@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h53";
+const PAGE_MODULE_REV = "h54";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -9476,6 +9476,35 @@ function renderHrTeamFollowup() {
     </article>`;
 }
 
+function isDepartedProfile(profile) {
+  return (profile?.employment_status || "active") === "departed";
+}
+
+function hierarchyOrgProfiles(source) {
+  const profiles = source || appData.orgProfiles || [];
+  const selfId = session?.user?.id || "";
+  const visible = profiles.filter((profile) => profile?.id && (!isDepartedProfile(profile) || profile.id === selfId));
+  const visibleIds = new Set(visible.map((profile) => profile.id));
+  const byId = new Map(profiles.filter((profile) => profile?.id).map((profile) => [profile.id, profile]));
+  return visible.map((profile) => {
+    let managerId = profile.manager_id || "";
+    const seen = new Set([profile.id]);
+    while (managerId && !visibleIds.has(managerId) && !seen.has(managerId)) {
+      seen.add(managerId);
+      managerId = byId.get(managerId)?.manager_id || "";
+    }
+    if (!visibleIds.has(managerId)) managerId = "";
+    if (managerId === (profile.manager_id || "")) return profile;
+    return { ...profile, manager_id: managerId || null };
+  });
+}
+
+function hierarchyDirectReports(source, userId) {
+  return (source || appData.orgProfiles || []).filter((profile) =>
+    profile?.manager_id === userId && !isDepartedProfile(profile)
+  );
+}
+
 function buildOrgTree(profiles) {
   const nodes = new Map(profiles.map((profile, index) => [
     profile.id,
@@ -9624,7 +9653,7 @@ function refreshOrgTree() {
   const tree = document.querySelector("#org-tree");
   const count = document.querySelector("#hierarchy-result-count");
   if (!tree || !count) return;
-  const profiles = appData.orgProfiles || [];
+  const profiles = hierarchyOrgProfiles();
   const fullTree = buildOrgTree(profiles);
   const query = hierarchySearch.trim();
   const displayTree = query ? filterOrgTree(fullTree, query) : fullTree;
@@ -17137,7 +17166,7 @@ function bindHierarchyOrgEvents() {
   if (expandLevel && !expandLevel.dataset.humanaBound) {
     expandLevel.dataset.humanaBound = "1";
     expandLevel.addEventListener("click", () => {
-      const profiles = appData.orgProfiles || [];
+      const profiles = hierarchyOrgProfiles();
       const query = hierarchySearch.trim();
       const fullTree = buildOrgTree(profiles);
       expandVisibleOrgLevel(query ? filterOrgTree(fullTree, query) : fullTree);
@@ -17584,7 +17613,7 @@ function bindPageEvents() {
       const count = document.querySelector("#hierarchy-result-count");
       if (!tree || !count) return;
 
-      const profiles = appData.orgProfiles;
+      const profiles = hierarchyOrgProfiles();
       const fullTree = buildOrgTree(profiles);
       const query = hierarchySearch.trim();
       const displayTree = query ? filterOrgTree(fullTree, query) : fullTree;
@@ -19465,6 +19494,8 @@ window.humanaStartDemo = function (persona) {
     profileSearchText,
     filterPlanningModel,
     filterOrgTree,
+    hierarchyOrgProfiles,
+    hierarchyDirectReports,
     prepareOrgSearchView,
     pendingLeaveForValidator,
     privateFileLinkAttributes,

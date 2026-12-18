@@ -19,11 +19,11 @@
       return `<article class="card"><p class="empty-state">Connectez-vous avec Microsoft pour afficher l'organigramme de l'entreprise.</p></article>`;
     }
 
-    const profiles = H.appData.orgProfiles;
+    const profiles = H.hierarchyOrgProfiles();
     const chain = H.getManagerChain(profiles, H.session.user.id);
     const tree = H.buildOrgTree(profiles);
     const manager = chain.length > 1 ? chain[chain.length - 2] : null;
-    const directReports = profiles.filter((profile) => profile.manager_id === H.session.user.id);
+    const directReports = H.hierarchyDirectReports(H.appData.orgProfiles, H.session.user.id);
     const searchQuery = H.hierarchySearch.trim();
     const searching = Boolean(searchQuery);
     const displayTree = searching ? H.filterOrgTree(tree, searchQuery) : tree;
