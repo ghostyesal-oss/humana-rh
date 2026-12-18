@@ -5,6 +5,7 @@ import { assertAttestationInsert } from "./attestation.js";
 import { assertSalaryAdvanceInsert } from "./salary-advance.js";
 import { edsClockMonth, edsCycleIsClosed, edsPayrollChangesClosedMonths } from "./eds-period.js";
 import { ensureEmployeeDirectory } from "./migrate.js";
+import { assertTextLimits } from "./text-limits.js";
 
 const tx = new AsyncLocalStorage();
 
@@ -1439,7 +1440,12 @@ async function executeQuery(user, body) {
   if (op === "insert" || op === "upsert") {
     const rows = Array.isArray(body.payload) ? body.payload : [body.payload];
     await prepareWriteRows(table, user, rows);
+    rows.forEach((row) => assertTextLimits(table, row));
     body.payload = Array.isArray(body.payload) ? rows : rows[0];
+  }
+
+  if (op === "update") {
+    assertTextLimits(table, body.payload);
   }
 
   if (op !== "select") {

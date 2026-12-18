@@ -25,6 +25,8 @@ import { rateLimit } from "./rate-limit.js";
 import { runQuery } from "./query.js";
 import { runRpc } from "./rpc.js";
 import { publicUrl, readFile, removeFile, saveFile, assertCanReadStorage } from "./storage.js";
+import { assertUploadContent } from "./upload-guard.js";
+import { publicErrorMessage } from "./public-error.js";
 import { listBankAccounts, readBankAccount, saveBankAccount } from "./bank-accounts.js";
 import { ensureBankSchema } from "./bank-db.js";
 import { runMigrations } from "./migrate.js";
@@ -160,20 +162,26 @@ app.post("/api/sftp/employees/sync", requireAuth, requireRoleAdmin, async (_req,
   }
 });
 
-app.get("/api/health", async (_req, res) => {
+function metricsTokenMatches(req) {
+  const expected = String(process.env.METRICS_TOKEN || "");
+  if (expected.length < 24) return false;
+  const header = String(req.headers.authorization || "");
+  const given = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+app.get("/api/health", async (req, res) => {
   const payload = await buildHealth(() => query("select 1"));
-  res.status(payload.ok ? 200 : 503).json(payload);
+  res.status(payload.ok ? 200 : 503).json(metricsTokenMatches(req) ? payload : { ok: payload.ok });
 });
 
 // Supervision (Prometheus) : désactivé tant que METRICS_TOKEN n'est pas défini.
 app.get("/api/metrics", (req, res) => {
   const expected = String(process.env.METRICS_TOKEN || "");
   if (expected.length < 24) return res.status(404).json({ error: "Not found" });
-  const header = String(req.headers.authorization || "");
-  const given = header.startsWith("Bearer ") ? header.slice(7) : "";
-  const a = crypto.createHash("sha256").update(given).digest();
-  const b = crypto.createHash("sha256").update(expected).digest();
-  if (!crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: "Unauthorized" });
+  if (!metricsTokenMatches(req)) return res.status(401).json({ error: "Unauthorized" });
   res.set("Cache-Control", "no-store");
   res.type("text/plain; version=0.0.4; charset=utf-8").send(prometheusMetrics());
 });
@@ -248,7 +256,7 @@ app.post("/api/db", requireAuth, limitMutations, async (req, res) => {
     res.status(status).json(result);
   } catch (error) {
     logJson("error", "db query", { err: error, status: error.status || 500 });
-    res.status(error.status || 500).json({ data: null, error: { message: error.message || "Erreur serveur" } });
+    res.status(error.status || 500).json({ data: null, error: { message: publicErrorMessage(error) } });
   }
 });
 
@@ -258,7 +266,7 @@ app.post("/api/rpc/:name", requireAuth, writeLimiter, async (req, res) => {
     res.json(result);
   } catch (error) {
     logJson("error", "rpc", { err: error, status: error.status || 500, name: String(req.params.name || "") });
-    res.status(error.status || 500).json({ data: null, error: { message: error.message || "Erreur serveur" } });
+    res.status(error.status || 500).json({ data: null, error: { message: publicErrorMessage(error) } });
   }
 });
 
@@ -269,6 +277,7 @@ app.post("/api/storage/:bucket", requireAuth, upload.single("file"), async (req,
     }
     const filePath = String(req.body.path || req.file?.originalname || "");
     if (!req.file) return res.status(400).json({ data: null, error: { message: "Fichier manquant." } });
+    assertUploadContent(req.params.bucket, filePath, req.file.buffer);
     await saveFile(req.params.bucket, filePath, req.file.buffer);
     res.json({
       data: {
@@ -278,7 +287,10 @@ app.post("/api/storage/:bucket", requireAuth, upload.single("file"), async (req,
       error: null
     });
   } catch (error) {
-    res.status(400).json({ data: null, error: { message: error.message } });
+    if (error?.code === "LIMIT_FILE_SIZE") {
+      return res.status(400).json({ data: null, error: { message: "Fichier trop volumineux." } });
+    }
+    res.status(error.status || 400).json({ data: null, error: { message: publicErrorMessage(error, "Envoi impossible.") } });
   }
 });
 
@@ -297,7 +309,7 @@ app.get("/api/storage/:bucket", requireAuth, async (req, res) => {
     res.setHeader("Content-Disposition", "attachment");
     res.send(data);
   } catch (error) {
-    res.status(error.status || 404).json({ error: { message: error.message || "Fichier introuvable." } });
+    res.status(error.status || 404).json({ error: { message: publicErrorMessage(error, "Fichier introuvable.") } });
   }
 });
 
@@ -313,7 +325,7 @@ app.post("/api/storage/:bucket/signed-url", requireAuth, async (req, res) => {
       error: null
     });
   } catch (error) {
-    res.status(error.status || 404).json({ data: null, error: { message: error.message || "Fichier introuvable." } });
+    res.status(error.status || 404).json({ data: null, error: { message: publicErrorMessage(error, "Fichier introuvable.") } });
   }
 });
 
@@ -324,7 +336,7 @@ app.get("/api/ibi/accounts", requireAuth, async (req, res) => {
   } catch (error) {
     const status = error.status || 500;
     if (status >= 500) logJson("error", "ibi.list", { err: error, status });
-    res.status(status).json({ data: null, error: { message: error.message || "Lecture impossible." } });
+    res.status(status).json({ data: null, error: { message: publicErrorMessage(error, "Lecture impossible.") } });
   }
 });
 
@@ -336,7 +348,7 @@ app.get("/api/ibi/accounts/:profileId", requireAuth, async (req, res) => {
   } catch (error) {
     const status = error.status || 500;
     if (status >= 500) logJson("error", "ibi.read", { err: error, status });
-    res.status(status).json({ data: null, error: { message: error.message || "Lecture impossible." } });
+    res.status(status).json({ data: null, error: { message: publicErrorMessage(error, "Lecture impossible.") } });
   }
 });
 
@@ -347,7 +359,7 @@ app.put("/api/ibi/accounts/:profileId", requireAuth, writeLimiter, async (req, r
   } catch (error) {
     const status = error.status || 500;
     if (status >= 500) logJson("error", "ibi.write", { err: error, status });
-    res.status(status).json({ data: null, error: { message: error.message || "Enregistrement impossible." } });
+    res.status(status).json({ data: null, error: { message: publicErrorMessage(error, "Enregistrement impossible.") } });
   }
 });
 
@@ -362,27 +374,27 @@ app.post("/api/storage/:bucket/remove", requireAuth, async (req, res) => {
     }
     res.json({ data: true, error: null });
   } catch (error) {
-    res.status(400).json({ data: null, error: { message: error.message } });
+    res.status(error.status || 400).json({ data: null, error: { message: publicErrorMessage(error, "Suppression impossible.") } });
   }
 });
 
 app.use((error, _req, res, next) => {
   if (res.headersSent) return next(error);
   if (error.code === "EBADCSRFTOKEN") {
-    return res.status(403).json({ data: null, error: { message: "csrf token invalid" } });
+    return res.status(403).json({ data: null, error: { message: "Jeton de sécurité invalide." } });
   }
   const status = Number(error.status || error.statusCode || 500);
   if (status >= 500) logJson("error", "unhandled", { err: error, status });
   return res.status(status).json({
     data: null,
-    error: { message: error.message || "Erreur serveur" }
+    error: { message: publicErrorMessage(error) }
   });
 });
 
-app.use("/api", (req, res) => {
+app.use("/api", (_req, res) => {
   res.status(404).json({
     data: null,
-    error: { message: `Route API introuvable: ${req.method} ${req.originalUrl}` }
+    error: { message: "Route API introuvable." }
   });
 });
 

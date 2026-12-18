@@ -25,7 +25,7 @@
             </label>
             <label>
               Commentaire
-              <textarea name="reason" rows="4" placeholder="..." required${blocked ? " disabled" : ""}></textarea>
+              <textarea name="reason" rows="4" maxlength="400" placeholder="..." required${blocked ? " disabled" : ""}></textarea>
             </label>
             <button type="submit" class="primary"${blocked ? " disabled" : ""}>Envoyer la demande</button>
           </form>
@@ -55,7 +55,7 @@
             </label>
             <label>
               Commentaire
-              <textarea name="comment" rows="3" placeholder="Precisez le contexte si besoin..."></textarea>
+              <textarea name="comment" rows="3" maxlength="400" placeholder="Precisez le contexte si besoin..."></textarea>
             </label>
             <button type="submit" class="primary">Envoyer la demande</button>
           </form>
@@ -126,7 +126,7 @@
             </label>
             <label>
               Motif / précision
-              <textarea name="reason" rows="4" placeholder="Ex. dossier de location, banque, administration..." required${attestationBlocked ? " disabled" : ""}></textarea>
+              <textarea name="reason" rows="4" maxlength="400" placeholder="Ex. dossier de location, banque, administration..." required${attestationBlocked ? " disabled" : ""}></textarea>
             </label>
             <button type="submit" class="primary"${attestationBlocked ? " disabled" : ""}>Envoyer la demande</button>
           </form>
@@ -143,7 +143,7 @@
             </label>
             <label>
               Motif / précision
-              <textarea name="reason" rows="4" placeholder="Ex. erreur de bulletin, question mutuelle..." required></textarea>
+              <textarea name="reason" rows="4" maxlength="400" placeholder="Ex. erreur de bulletin, question mutuelle..." required></textarea>
             </label>
             <button type="submit" class="primary">Envoyer la demande</button>
           </form>

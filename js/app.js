@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h54";
+const PAGE_MODULE_REV = "h55";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -8588,7 +8588,7 @@ function renderGtaClockTools() {
               ${time24Select("minute", "Minute", 59)}
             </span>
           </label>
-          <label>Motif <textarea name="reason" rows="2" required placeholder="commentaire..."></textarea></label>
+          <label>Motif <textarea name="reason" rows="2" maxlength="400" required placeholder="commentaire..."></textarea></label>
           <button type="submit" class="primary" ${remaining ? "" : "disabled"}>Signaler l'anomalie</button>
         </form>
       </article>

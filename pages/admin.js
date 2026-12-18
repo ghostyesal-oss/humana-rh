@@ -19,15 +19,15 @@
           <form id="admin-hr-doc-form" class="feature-form" enctype="multipart/form-data">
             <label>
               Titre
-              <input type="text" name="title" required placeholder="Ex. Règlement intérieur">
+              <input type="text" name="title" maxlength="140" required placeholder="Ex. Règlement intérieur">
             </label>
             <label>
               Description
-              <input type="text" name="description" placeholder="Courte description">
+              <input type="text" name="description" maxlength="500" placeholder="Courte description">
             </label>
             <label>
               Catégorie
-              <input type="text" name="category" value="General">
+              <input type="text" name="category" maxlength="80" value="General">
             </label>
             <label>
               Visibilité
