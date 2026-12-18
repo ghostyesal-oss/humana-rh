@@ -8168,6 +8168,7 @@ button.rnd-bu-hit:focus-visible {
 .planning-assign,
 .planning-fold,
 .admin-user-assign,
+.admin-assign-board,
 .collapse-panel {
   margin: 0 0 12px;
   padding: 8px 12px 10px;
@@ -8178,6 +8179,7 @@ button.rnd-bu-hit:focus-visible {
 .planning-assign > summary,
 .planning-fold > summary,
 .admin-user-assign > summary,
+.admin-assign-board > summary,
 .collapse-panel > summary {
   cursor: pointer;
   font-size: 13px;
@@ -8200,7 +8202,8 @@ button.rnd-bu-hit:focus-visible {
 .collapse-panel:not([open]) > .collapse-panel-form,
 .planning-assign:not([open]) > .planning-assign-form,
 .planning-fold:not([open]) > .planning-fold-body,
-.admin-user-assign:not([open]) > .admin-user-assign-form {
+.admin-user-assign:not([open]) > .admin-user-assign-form,
+.admin-assign-board:not([open]) > .admin-assign-body {
   display: none;
 }
 .planning-assign-form .primary,
@@ -8347,8 +8350,12 @@ button.rnd-bu-hit:focus-visible {
   background: var(--table-head, var(--surface));
 }
 .admin-assign-board {
+  display: block;
+}
+.admin-assign-body {
   display: grid;
   gap: 12px;
+  margin-top: 8px;
 }
 .admin-assign-board .toolbar {
   display: flex;

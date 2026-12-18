@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h46";
+const PAGE_MODULE_REV = "h47";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -5130,8 +5130,9 @@ function renderAdminScopeChoices() {
 
 function renderAdminAssignPanel() {
   return `
-    <article class="card admin-assign-board" id="admin-assign-panel">
-      <h3>Affectation en masse</h3>
+    <details class="card admin-assign-board" id="admin-assign-panel"${adminAssignOpen ? " open" : ""}>
+      <summary>Affectation en masse</summary>
+      <div class="admin-assign-body">
       <p class="hierarchy-meta">Choisissez le périmètre, cochez une ou plusieurs valeurs, puis le rôle, la vacation ou un autre réglage à appliquer.</p>
       ${adminAssignNotice ? `<p class="planning-import-notice">${escapeHtml(adminAssignNotice)}</p>` : ""}
       <form id="admin-assign-form" class="feature-form admin-assign-actions">
@@ -5188,7 +5189,8 @@ function renderAdminAssignPanel() {
         <p class="hierarchy-meta">Un rôle applique les droits Lecture / Écriture de ce rôle. CS et CES suivent les jours fériés français, R&amp;D et Administration / RH les jours fériés marocains.</p>
         <button type="submit" class="primary" id="admin-assign-submit">Appliquer au périmètre</button>
       </form>
-    </article>`;
+      </div>
+    </details>`;
 }
 
 function parseAdminAssignPatch(data) {
