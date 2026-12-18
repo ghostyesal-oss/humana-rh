@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h50";
+const PAGE_MODULE_REV = "h51";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -4682,6 +4682,18 @@ function getFilteredAdminProfiles() {
   return list;
 }
 
+function isAdminDepartedProfile(profile) {
+  return (profile?.employment_status || "active") === "departed";
+}
+
+function getFilteredAdminStaffProfiles() {
+  return getFilteredAdminProfiles().filter((profile) => !isAdminDepartedProfile(profile));
+}
+
+function getFilteredAdminDepartedProfiles() {
+  return getFilteredAdminProfiles().filter((profile) => isAdminDepartedProfile(profile));
+}
+
 function ageFromBirth(value) {
   const key = String(value || "").slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return "";
@@ -4741,9 +4753,10 @@ function departureLabel(profile) {
   return "";
 }
 
-function renderAdminUserRows(profiles) {
+function renderAdminUserRows(profiles, emptyLabel) {
   if (!profiles.length) {
-    return `<tr><td colspan="6" class="empty-cell">Aucun utilisateur${hasAdminUserFilters() ? " ne correspond aux filtres" : " actif"}.</td></tr>`;
+    const fallback = hasAdminUserFilters() ? "Aucun utilisateur ne correspond aux filtres." : "Aucun utilisateur actif.";
+    return `<tr><td colspan="6" class="empty-cell">${escapeHtml(emptyLabel || fallback)}</td></tr>`;
   }
   return profiles.map((profile) => `
     <tr>
@@ -4765,7 +4778,10 @@ function renderUserAccountSection() {
   const editingInvite = appData.pendingInvites.find((invite) => invite.id === editingInviteId);
   const editing = editingProfile || editingInvite;
   const isInvite = Boolean(editingInvite && !editingProfile);
-  const userPage = paginateList("admin-users", getFilteredAdminProfiles());
+  const userPage = paginateList("admin-users", getFilteredAdminStaffProfiles());
+  const departedPage = paginateList("admin-departed", getFilteredAdminDepartedProfiles());
+  const staffTotal = (appData.orgProfiles || []).filter((profile) => profile && !isAdminDepartedProfile(profile)).length;
+  const departedTotal = (appData.orgProfiles || []).filter((profile) => profile && isAdminDepartedProfile(profile)).length;
   const invitePage = SHOW_DEFERRED_ADMIN_CARDS ? paginateList("admin-invites", appData.pendingInvites) : null;
   const formTitle = isInvite ? "Invitation en attente" : "Modifier un utilisateur";
 
@@ -4865,7 +4881,7 @@ function renderUserAccountSection() {
       </article>
       <article class="card table-card admin-user-list" data-guide="admin-users">
         <div class="toolbar">
-          <h3>Utilisateurs <span id="admin-user-count" class="admin-user-count">${userPage.total} / ${appData.orgProfiles.length}</span></h3>
+          <h3>Utilisateurs <span id="admin-user-count" class="admin-user-count">${userPage.total} / ${staffTotal}</span></h3>
           <label class="admin-user-search">
             Rechercher
             <input type="search" id="admin-user-search" value="${escapeHtml(adminUserQuery)}" placeholder="Nom, prénom, matricule">
@@ -4881,6 +4897,20 @@ function renderUserAccountSection() {
           </table>
         </div>
         <div data-table-pager-host="admin-users">${renderTablePager(userPage)}</div>
+      </article>
+      <article class="card table-card admin-user-list" data-guide="admin-departed">
+        <div class="toolbar">
+          <h3>Démissionnaires <span id="admin-departed-count" class="admin-user-count">${departedPage.total} / ${departedTotal}</span></h3>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nom</th><th>BU</th><th>Vacation</th><th>Rôle</th><th>Manager</th><th></th></tr></thead>
+            <tbody id="admin-departed-tbody">
+              ${renderAdminUserRows(departedPage.items, hasAdminUserFilters() ? "Aucun démissionnaire ne correspond aux filtres." : "Aucun démissionnaire.")}
+            </tbody>
+          </table>
+        </div>
+        <div data-table-pager-host="admin-departed">${renderTablePager(departedPage)}</div>
       </article>
     </div>
     ${SHOW_DEFERRED_ADMIN_CARDS ? `<article class="card table-card page-spacer">
@@ -5370,13 +5400,28 @@ function bindAdminScopeChoices() {
 
 function refreshAdminUserTable() {
   resetTablePage("admin-users");
-  const page = paginateList("admin-users", getFilteredAdminProfiles());
+  resetTablePage("admin-departed");
+  const page = paginateList("admin-users", getFilteredAdminStaffProfiles());
+  const departedPage = paginateList("admin-departed", getFilteredAdminDepartedProfiles());
+  const staffTotal = (appData.orgProfiles || []).filter((profile) => profile && !isAdminDepartedProfile(profile)).length;
+  const departedTotal = (appData.orgProfiles || []).filter((profile) => profile && isAdminDepartedProfile(profile)).length;
   const tbody = document.querySelector("#admin-user-tbody");
   const count = document.querySelector("#admin-user-count");
   const host = document.querySelector("[data-table-pager-host='admin-users']");
+  const departedBody = document.querySelector("#admin-departed-tbody");
+  const departedCount = document.querySelector("#admin-departed-count");
+  const departedHost = document.querySelector("[data-table-pager-host='admin-departed']");
   if (tbody) tbody.innerHTML = renderAdminUserRows(page.items);
-  if (count) count.textContent = `${page.total} / ${appData.orgProfiles.length}`;
+  if (count) count.textContent = `${page.total} / ${staffTotal}`;
   if (host) host.innerHTML = renderTablePager(page);
+  if (departedBody) {
+    departedBody.innerHTML = renderAdminUserRows(
+      departedPage.items,
+      hasAdminUserFilters() ? "Aucun démissionnaire ne correspond aux filtres." : "Aucun démissionnaire."
+    );
+  }
+  if (departedCount) departedCount.textContent = `${departedPage.total} / ${departedTotal}`;
+  if (departedHost) departedHost.innerHTML = renderTablePager(departedPage);
   syncAdminFilterControls();
   bindAdminProfileRowActions();
   bindTablePagers();
