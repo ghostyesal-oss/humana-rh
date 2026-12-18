@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h55";
+const PAGE_MODULE_REV = "h56";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -4872,7 +4872,7 @@ function renderUserAccountSection() {
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
         <h3>Récupération Core RH</h3>
-        <p class="hierarchy-meta">Trois familles : employés (EMP), managers (MNG), absences (VAL_ABS), en .csv ou .csv.asc déchiffré. Chaque famille est lue de la plus ancienne à la plus récente. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
+        <p class="hierarchy-meta">Trois familles : employés (EMP), managers (MNG), absences (VAL_ABS), en .csv ou .csv.asc déchiffré. Chaque famille est lue de la plus ancienne à la plus récente. Tous les fichiers VAL_ABS sont lus. Une absence déjà connue est remplacée par la dernière valeur récupérée, y compris si le type a changé. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
         <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
         <div class="admin-sftp-actions">
           <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
@@ -12504,15 +12504,22 @@ function buildPlanningModel() {
         const importedMatricule = slots.map((item) => item.matricule).find(Boolean);
         if (importedMatricule) notes.push(`Matricule ${importedMatricule}`);
       }
+      const recoveredCodes = [];
       dayLeaves.forEach((item) => {
         const code = planningLeaveCode(item.type);
         if (code) {
-          codes.push(code);
+          recoveredCodes.push(code);
           notes.push(item.type);
           logs.push({ dayKey, name: profile.full_name, kind: code, detail: item.type, source: "demande" });
           if (code === "AI") gapAgents.unjustified.add(profile.id);
         }
       });
+      if (recoveredCodes.length) {
+        for (let index = codes.length - 1; index >= 0; index -= 1) {
+          if (PLANNING_ABSENCE_CODES.has(codes[index]) && codes[index] !== "FER") codes.splice(index, 1);
+        }
+        recoveredCodes.forEach((code) => codes.push(code));
+      }
       if (dayRow) {
         const stats = analyzeWorkedDay(dayRow, profile);
         const loc = dayRow.workLocation || (dayRow.punches && dayRow.punches[0] && dayRow.punches[0].workLocation);

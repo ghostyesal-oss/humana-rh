@@ -517,7 +517,7 @@ export function fileKind(name) {
   let upper = String(name || "").trim().toUpperCase();
   if (upper.endsWith(".ASC")) upper = upper.slice(0, -4);
   if (!upper.endsWith(".CSV")) return "";
-  if (upper.includes("VAL_ABS") || upper.includes("_ABS_") || upper.includes("_ABS.")) return "absences";
+  if (upper.includes("VAL_ABS") || upper.includes("_ABS_") || upper.includes("_ABS.") || /(^|[^A-Z0-9])ABS([^A-Z0-9]|$)/.test(upper)) return "absences";
   if (upper.includes("_MNG_") || upper.includes("_MNG.")) return "managers";
   if (upper.includes("_EMP_") || upper.includes("_EMP.")) return "employees";
   return "";
@@ -649,7 +649,7 @@ export function canonicalAbsenceType(name) {
 
 function absenceKey(row) {
   if (row.incidentId) return row.incidentId;
-  return [row.matricule, row.start, row.end, foldText(row.incidentName)].join("|");
+  return [row.matricule, row.start, row.end, row.startTime || "", row.unit || ""].join("|");
 }
 
 export function absenceFromCells(cells, keys) {
@@ -680,6 +680,7 @@ export function absenceFromCells(cells, keys) {
     incidentName,
     leaveType: canonicalAbsenceType(incidentName),
     start,
+    startTime: String(raw.startTime || "").trim(),
     end: endDate,
     days,
     hours,
@@ -728,9 +729,15 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
     });
   });
   const state = new Map();
+  const byDay = new Map();
   (existingRows || []).forEach((row) => {
     if (!row.user_id || !row.core_incident_id) return;
-    state.set(`${row.user_id}|${row.core_incident_id}`, { ...row, action: "keep" });
+    const item = { ...row, action: "keep" };
+    state.set(`${row.user_id}|${row.core_incident_id}`, item);
+    const day = `${row.user_id}|${dateKey(row.start_date)}|${dateKey(row.end_date)}`;
+    const list = byDay.get(day) || [];
+    list.push(item);
+    byDay.set(day, list);
   });
   const summary = { read: incomingRows.length, insert: 0, update: 0, skip: 0, unknown: 0 };
   incomingRows.forEach((incoming) => {
@@ -740,10 +747,15 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
       return;
     }
     const id = `${person.id}|${incoming.key}`;
-    const current = state.get(id);
+    let current = state.get(id);
+    if (!current) {
+      const day = `${person.id}|${incoming.start}|${incoming.end}`;
+      const sameDay = (byDay.get(day) || []).filter((item) => item.action !== "replaced");
+      if (sameDay.length === 1) current = sameDay[0];
+    }
     if (!current) {
       summary.insert += 1;
-      state.set(id, {
+      const created = {
         action: "insert",
         id: `new:${id}`,
         user_id: person.id,
@@ -754,10 +766,21 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
         days: incoming.days,
         hours: incoming.hours,
         unit: incoming.unit
-      });
+      };
+      state.set(id, created);
+      const day = `${person.id}|${incoming.start}|${incoming.end}`;
+      const list = byDay.get(day) || [];
+      list.push(created);
+      byDay.set(day, list);
       return;
     }
-    if (!absenceChanged(current, incoming)) {
+    const previousKey = `${current.user_id}|${current.core_incident_id}`;
+    if (previousKey !== id) {
+      state.delete(previousKey);
+      current.core_incident_id = incoming.key;
+      state.set(id, current);
+    }
+    if (!absenceChanged(current, incoming) && previousKey === id) {
       if (current.action === "keep") {
         current.action = "skip";
         summary.skip += 1;
@@ -768,6 +791,8 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
       if (current.action === "skip") summary.skip -= 1;
       summary.update += 1;
       current.action = "update";
+    } else if (current.action === "insert") {
+      current.action = "insert";
     }
     current.leave_type = incoming.leaveType || canonicalAbsenceType(incoming.incidentName);
     current.start_date = incoming.start;
@@ -775,6 +800,7 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
     current.days = incoming.days;
     current.hours = incoming.hours;
     current.unit = incoming.unit;
+    current.core_incident_id = incoming.key;
   });
   return {
     planned: [...state.values()].filter((item) => item.action === "insert" || item.action === "update"),

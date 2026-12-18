@@ -507,3 +507,60 @@ test("un collaborateur déjà en poste passe démissionnaire si le fichier le di
   assert.equal(planned[0].changed.employment_status, "departed");
   assert.equal(planned[0].changed.left_at, "2026-11-30");
 });
+
+test("une absence modifiée reprend le dernier type récupéré", () => {
+  const first = absencesFromGrid([[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "10", "100", "INC-5", "Absence injustifiée", "2026-12-05", "2026-12-05", "Days", "1"
+  ]]);
+  const inserted = planAbsenceSync(first, [{ id: "p-lea", matricule: "100" }], []);
+  assert.equal(inserted.planned[0].leave_type, "ABS INJUSTIFIER");
+
+  const later = absencesFromGrid([[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "10", "100", "INC-5", "Paid Leave", "2026-12-05", "2026-12-05", "Days", "1"
+  ]]);
+  const updated = planAbsenceSync(later, [{ id: "p-lea", matricule: "100" }], [{
+    id: "leave-5",
+    user_id: "p-lea",
+    core_incident_id: "INC-5",
+    leave_type: "ABS INJUSTIFIER",
+    start_date: "2026-12-05",
+    end_date: "2026-12-05",
+    days: 1,
+    hours: 0,
+    unit: "days"
+  }]);
+  assert.equal(updated.summary.update, 1);
+  assert.equal(updated.summary.insert, 0);
+  assert.equal(updated.planned[0].leave_type, "Congés Payés");
+  assert.equal(updated.planned[0].id, "leave-5");
+});
+
+test("sans incident ID, un changement de type sur la même date remplace l'absence", () => {
+  const later = absencesFromGrid([[
+    "HR ID", "External ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "10", "100", "Paid Leave", "2026-12-05", "2026-12-05", "Days", "1"
+  ]]);
+  const updated = planAbsenceSync(later, [{ id: "p-lea", matricule: "100" }], [{
+    id: "leave-5",
+    user_id: "p-lea",
+    core_incident_id: "100|2026-12-05|2026-12-05|absence injustifiee",
+    leave_type: "ABS INJUSTIFIER",
+    start_date: "2026-12-05",
+    end_date: "2026-12-05",
+    days: 1,
+    hours: 0,
+    unit: "days"
+  }]);
+  assert.equal(updated.summary.update, 1);
+  assert.equal(updated.summary.insert, 0);
+  assert.equal(updated.planned[0].leave_type, "Congés Payés");
+});
+
+test("un fichier ABS est reconnu même sans le préfixe VAL_", () => {
+  assert.equal(fileKind("MCMA_DAYLYX_ABS_2026-12-05 08-00-00.csv"), "absences");
+});

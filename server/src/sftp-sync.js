@@ -565,7 +565,7 @@ async function doRun(trigger) {
     const namedCsv = (name, kind) => (fileKind(name) === kind ? [name] : []);
     const employeeNames = config.file ? namedCsv(config.file, "employees") : filesInOrder(listed, "employees");
     const managerNames = config.managersFile ? namedCsv(config.managersFile, "managers") : filesInOrder(listed, "managers");
-    const absenceNames = config.absencesFile ? namedCsv(config.absencesFile, "absences") : filesInOrder(listed, "absences");
+    const absenceNames = filesInOrder(listed, "absences");
     const chosen = [...employeeNames, ...managerNames, ...absenceNames];
     if (chosen.some((name) => isEncryptedName(name))) await unlockPgp();
     if (!chosen.length) {
@@ -663,7 +663,7 @@ async function doRun(trigger) {
              set leave_type = $2, type = $2,
                  start_date = NULLIF($3::text, '')::date, end_date = NULLIF($4::text, '')::date,
                  days = COALESCE(NULLIF($5::text, '')::numeric, 1), hours = COALESCE(NULLIF($6::text, '')::numeric, 0),
-                 unit = $7, motif = $2
+                 unit = $7, motif = $2, core_incident_id = NULLIF($8::text, '')
              where id = $1`,
             [
               item.id,
@@ -672,7 +672,8 @@ async function doRun(trigger) {
               item.end_date || null,
               blankNumber(item.days, 1) || 1,
               blankNumber(item.hours, 0),
-              item.unit || "days"
+              item.unit || "days",
+              item.core_incident_id || null
             ]
           );
         }
