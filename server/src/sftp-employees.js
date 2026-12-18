@@ -6,7 +6,8 @@ const WATCHED = [
   "document_type", "cin_number", "address", "city", "address_country", "personal_email",
   "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
   "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name",
-  "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"
+  "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name",
+  "hr_id"
 ];
 const DATE_FIELDS = new Set(["hired_at", "birth_date", "seniority_date", "identification_expires_at", "record_modified_at", "cin_expires_at"]);
 const MONEY_FIELDS = new Set(["fixed_gross_salary", "variable_gross_salary", "salary"]);
@@ -19,16 +20,27 @@ export function foldText(value) {
     .replace(/\p{M}/gu, "");
 }
 
+function validCivilDate(year, month, day) {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return "";
+  if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return "";
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  if (utc.getUTCFullYear() !== y || utc.getUTCMonth() !== m - 1 || utc.getUTCDate() !== d) return "";
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
 export function parseHrDate(value) {
   const text = String(value || "").trim();
   if (!text || text === "-" || text === "—") return "";
-  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
-  const slash = text.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})$/);
+  const datePart = text.split(/[T\s]/)[0];
+  const iso = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return validCivilDate(iso[1], iso[2], iso[3]);
+  const slash = datePart.match(/^(\d{1,2})[/.\\-](\d{1,2})[/.\\-](\d{2,4})$/);
   if (slash) {
     const year = slash[3].length === 2 ? `20${slash[3]}` : slash[3];
-    const y = Number(year);
-    if (y < 1990 || y > 2100) return "";
-    return `${year}-${slash[2].padStart(2, "0")}-${slash[1].padStart(2, "0")}`;
+    return validCivilDate(year, slash[2], slash[1]);
   }
   const serial = Number(text);
   if (Number.isFinite(serial) && serial >= 36526 && serial < 90000) {
@@ -40,7 +52,12 @@ export function parseHrDate(value) {
 
 export function dateKey(value) {
   if (!value) return "";
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getFullYear();
+    const month = String(value.getMonth() + 1).padStart(2, "0");
+    const day = String(value.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
   return parseHrDate(value) || String(value).slice(0, 10);
 }
 
@@ -113,9 +130,9 @@ function headerKey(raw, seen) {
   if (text === "cnss number" || text === "cnss") return "cnssNumber";
   if (text === "numero mutuelle" || text === "mutuelle") return "mutuelleNumber";
   if (text === "incident id") return "incidentId";
-  if (text === "incident name") return "incidentName";
-  if (text === "start date") return "startDate";
-  if (text === "end date") return "endDate";
+  if (text === "incident name" || text === "nom incident" || text === "type absence") return "incidentName";
+  if (text === "start date" || text === "date debut" || text === "date de debut") return "startDate";
+  if (text === "end date" || text === "date fin" || text === "date de fin") return "endDate";
   if (text === "start time") return "startTime";
   if (text === "end time") return "endTime";
   if (text === "time unit") return "timeUnit";
@@ -210,6 +227,7 @@ export function employeeFromCells(cells, keys, today) {
   const departure = departureOf(raw, today);
   return {
     matricule,
+    hr_id: cleanId(raw.coreId),
     full_name: fromParts || raw.fullName || "",
     email: usableEmail(raw.email),
     job_title: raw.jobTitle || "",
@@ -418,6 +436,7 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
       const created = {
         id: `new:${key}`,
         matricule: incoming.matricule,
+        hr_id: incoming.hr_id || "",
         full_name: incoming.full_name || incoming.matricule,
         email: incoming.email,
         job_title: incoming.job_title,
@@ -661,9 +680,10 @@ export function absenceFromCells(cells, keys) {
     raw[key] = value;
   });
   const matricule = personMatricule(raw);
+  const coreId = cleanId(raw.coreId);
   const start = parseHrDate(raw.startDate);
   const end = parseHrDate(raw.endDate) || start;
-  if (!matricule || !start) return null;
+  if ((!matricule && !coreId) || !start) return null;
   const endDate = end < start ? start : end;
   const units = parseUnits(raw.units);
   const hourly = timeUnitIsHours(raw.timeUnit, raw.unitOfTimeId);
@@ -675,7 +695,8 @@ export function absenceFromCells(cells, keys) {
     ? (hours > 0 ? Math.round((hours / 8) * 10000) / 10000 : span)
     : (units ?? span);
   return {
-    matricule,
+    matricule: matricule || coreId,
+    coreId,
     incidentId: String(raw.incidentId || "").trim(),
     incidentName,
     leaveType: canonicalAbsenceType(incidentName),
@@ -710,6 +731,13 @@ export function absencesFromGrid(grid) {
   }).filter(Boolean);
 }
 
+function absenceStatusApproved(status) {
+  const text = foldText(status);
+  if (!text || text.includes("refus") || text.includes("rejet")) return false;
+  if (text.startsWith("a valider") || text.includes("prise en charge")) return false;
+  return text.startsWith("approuv") || text.startsWith("valid");
+}
+
 function absenceChanged(current, incoming) {
   const start = dateKey(current.start_date);
   const end = dateKey(current.end_date);
@@ -718,13 +746,17 @@ function absenceChanged(current, incoming) {
     || end !== incoming.end
     || Number(current.days || 0) !== Number(incoming.days || 0)
     || Number(current.hours || 0) !== Number(incoming.hours || 0)
-    || (current.unit || "days") !== incoming.unit;
+    || (current.unit || "days") !== incoming.unit
+    || (Object.prototype.hasOwnProperty.call(current, "status") && !absenceStatusApproved(current.status));
 }
 
 export function planAbsenceSync(incomingRows, profiles, existingRows) {
   const byMatricule = new Map();
   (profiles || []).forEach((row) => {
     matriculeAliases(row.matricule).forEach((key) => {
+      if (row.id && !byMatricule.has(key)) byMatricule.set(key, row);
+    });
+    matriculeAliases(row.hr_id).forEach((key) => {
       if (row.id && !byMatricule.has(key)) byMatricule.set(key, row);
     });
   });
@@ -741,7 +773,8 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
   });
   const summary = { read: incomingRows.length, insert: 0, update: 0, skip: 0, unknown: 0 };
   incomingRows.forEach((incoming) => {
-    const person = findProfileByMatricule(byMatricule, incoming.matricule);
+    const person = findProfileByMatricule(byMatricule, incoming.matricule)
+      || findProfileByMatricule(byMatricule, incoming.coreId);
     if (!person) {
       summary.unknown += 1;
       return;
@@ -806,6 +839,30 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
     planned: [...state.values()].filter((item) => item.action === "insert" || item.action === "update"),
     summary
   };
+}
+
+export function absenceHrIdUpdates(incomingRows, profiles) {
+  const byMatricule = new Map();
+  (profiles || []).forEach((row) => {
+    matriculeAliases(row.matricule).forEach((key) => {
+      if (row.id && !byMatricule.has(key)) byMatricule.set(key, row);
+    });
+  });
+  const updates = [];
+  const seen = new Set();
+  (incomingRows || []).forEach((incoming) => {
+    const hrId = cleanId(incoming?.coreId);
+    if (!hrId) return;
+    const person = findProfileByMatricule(byMatricule, incoming.matricule);
+    if (!person?.id || seen.has(person.id)) return;
+    const current = cleanId(person.hr_id);
+    if (current === hrId) return;
+    if (current) return;
+    seen.add(person.id);
+    person.hr_id = hrId;
+    updates.push({ id: person.id, hr_id: hrId });
+  });
+  return updates;
 }
 
 export function countAbsenceRows(grid) {

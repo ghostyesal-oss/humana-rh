@@ -7,6 +7,7 @@ import {
   employeesFromGrid,
   fileKind,
   filesInOrder,
+  absenceHrIdUpdates,
   planAbsenceSync,
   planEmployeeSync,
   planManagerLinks,
@@ -362,7 +363,7 @@ async function findEmployeeFolder(client, startDir) {
 
 const IMPORTED_PROFILE_FIELDS = [
   "email", "full_name", "job_title", "department", "division_name", "subdivision_name",
-  "job_family", "job_profile", "matricule", "hired_at",
+  "job_family", "job_profile", "matricule", "hr_id", "hired_at",
   "left_at", "employment_status", "left_reason", "phone", "birth_date", "birth_country",
   "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender",
   "identification_no", "identification_expires_at", "document_type", "cin_number",
@@ -375,7 +376,7 @@ const IMPORTED_PROFILE_FIELDS = [
 async function loadProfiles() {
   const { rows } = await adminQuery(
     `select id, email, full_name, job_title, department, division_name, subdivision_name,
-            job_family, job_profile, matricule, hired_at, manager_id,
+            job_family, job_profile, matricule, hr_id, hired_at, manager_id,
             left_at, employment_status, left_reason, phone, birth_date, birth_country,
             birth_region, birth_town_id, birth_place, nationality, marital_status, gender,
             identification_no, identification_expires_at, document_type, cin_number,
@@ -591,6 +592,7 @@ async function doRun(trigger) {
       absenceUpdated: 0,
       absenceSkipped: 0,
       absenceUnknown: 0,
+      absenceFailed: 0,
       files: [...employeeNames, ...managerNames, ...absenceNames],
       ignoredFiles: (listed || [])
         .filter((entry) => entry?.type !== "d")
@@ -629,53 +631,79 @@ async function doRun(trigger) {
       const file = await readRemote(client, folder, name);
       const incoming = absencesFromGrid(gridFromFile(file.name, file.buffer));
       const profiles = await loadProfiles();
+      const hrUpdates = absenceHrIdUpdates(incoming, profiles);
+      for (const item of hrUpdates) {
+        await adminQuery(
+          `update public.profiles
+           set hr_id = $1, updated_at = now()
+           where id = $2 and (hr_id is null or btrim(hr_id) = '')`,
+          [item.hr_id, item.id]
+        );
+      }
       const existing = await adminQuery(
-        `select id, user_id, core_incident_id, leave_type, start_date, end_date, days, hours, unit
+        `select id, user_id, core_incident_id, leave_type, start_date, end_date, days, hours, unit, status
          from public.leave_requests
          where core_incident_id is not null`
       );
       const plan = planAbsenceSync(incoming, profiles, existing.rows);
       for (const item of plan.planned) {
-        if (item.action === "insert") {
-          await adminQuery(
-            `insert into public.leave_requests
-              (id, user_id, leave_type, type, start_date, end_date, days, hours, unit, motif, status, workflow_step, core_incident_id)
-             values (
-               gen_random_uuid(), $1, $2, $2,
-               NULLIF($3::text, '')::date, NULLIF($4::text, '')::date,
-               COALESCE(NULLIF($5::text, '')::numeric, 1), COALESCE(NULLIF($6::text, '')::numeric, 0),
-               $7, $2, 'Validé', 1, NULLIF($8::text, '')
-             )`,
-            [
-              item.user_id,
-              item.leave_type,
-              item.start_date || null,
-              item.end_date || null,
-              blankNumber(item.days, 1) || 1,
-              blankNumber(item.hours, 0),
-              item.unit || "days",
-              item.core_incident_id || null
-            ]
-          );
-        } else if (item.action === "update") {
-          await adminQuery(
-            `update public.leave_requests
-             set leave_type = $2, type = $2,
-                 start_date = NULLIF($3::text, '')::date, end_date = NULLIF($4::text, '')::date,
-                 days = COALESCE(NULLIF($5::text, '')::numeric, 1), hours = COALESCE(NULLIF($6::text, '')::numeric, 0),
-                 unit = $7, motif = $2, core_incident_id = NULLIF($8::text, '')
-             where id = $1`,
-            [
-              item.id,
-              item.leave_type,
-              item.start_date || null,
-              item.end_date || null,
-              blankNumber(item.days, 1) || 1,
-              blankNumber(item.hours, 0),
-              item.unit || "days",
-              item.core_incident_id || null
-            ]
-          );
+        try {
+          if (item.action === "insert") {
+            await adminQuery(
+              `insert into public.leave_requests
+                (id, user_id, leave_type, type, start_date, end_date, days, hours, unit, motif, status, workflow_step, core_incident_id)
+               values (
+                 gen_random_uuid(), $1, $2, $2,
+                 NULLIF($3::text, '')::date, NULLIF($4::text, '')::date,
+                 COALESCE(NULLIF($5::text, '')::numeric, 1), COALESCE(NULLIF($6::text, '')::numeric, 0),
+                 $7, $2, 'Validé', 1, NULLIF($8::text, '')
+               )
+               on conflict (user_id, core_incident_id)
+               where core_incident_id is not null and btrim(core_incident_id::text) <> ''
+               do update set
+                 leave_type = excluded.leave_type,
+                 type = excluded.type,
+                 start_date = excluded.start_date,
+                 end_date = excluded.end_date,
+                 days = excluded.days,
+                 hours = excluded.hours,
+                 unit = excluded.unit,
+                 motif = excluded.motif,
+                 status = 'Validé'`,
+              [
+                item.user_id,
+                item.leave_type,
+                item.start_date || null,
+                item.end_date || null,
+                blankNumber(item.days, 1) || 1,
+                blankNumber(item.hours, 0),
+                item.unit || "days",
+                item.core_incident_id || null
+              ]
+            );
+          } else if (item.action === "update") {
+            await adminQuery(
+              `update public.leave_requests
+               set leave_type = $2, type = $2,
+                   start_date = NULLIF($3::text, '')::date, end_date = NULLIF($4::text, '')::date,
+                   days = COALESCE(NULLIF($5::text, '')::numeric, 1), hours = COALESCE(NULLIF($6::text, '')::numeric, 0),
+                   unit = $7, motif = $2, core_incident_id = NULLIF($8::text, ''), status = 'Validé'
+               where id = $1`,
+              [
+                item.id,
+                item.leave_type,
+                item.start_date || null,
+                item.end_date || null,
+                blankNumber(item.days, 1) || 1,
+                blankNumber(item.hours, 0),
+                item.unit || "days",
+                item.core_incident_id || null
+              ]
+            );
+          }
+        } catch (error) {
+          summary.absenceFailed += 1;
+          console.error("sftp absence", item.core_incident_id || item.id, error.message);
         }
       }
       summary.absenceRows += plan.summary.read;
@@ -691,7 +719,7 @@ async function doRun(trigger) {
     at: new Date().toISOString(),
     trigger,
     ok: true,
-    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées, ${summary.left} départs conservés (prévu ou déjà parti). Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue.`,
+    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées, ${summary.left} départs conservés (prévu ou déjà parti). Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue${summary.absenceFailed ? `, ${summary.absenceFailed} en erreur` : ""}.`,
     summary,
     file: summary.files.join(", ")
   };

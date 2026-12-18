@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h56";
+const PAGE_MODULE_REV = "h57";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -182,7 +182,7 @@ const OWN_HR_LIMIT = 200;
 const OWN_LEAVE_LIMIT = 2000;
 const OWN_DOCS_LIMIT = 80;
 const TEAM_PUNCH_LIMIT = 8000;
-const TEAM_LEAVE_LIMIT = 4000;
+const TEAM_LEAVE_LIMIT = 20000;
 const PLANNING_ENTRY_LIMIT = 15000;
 let adminUserQuery = "";
 let adminUserFormOpen = false;
@@ -3498,8 +3498,13 @@ function toDateKey(date) {
 
 function leaveDateKey(value) {
   if (!value) return "";
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return toDateKey(value);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return companyDateKey(value);
   const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) return companyDateKey(parsed);
+  }
   const match = text.match(/^(\d{4}-\d{2}-\d{2})/);
   return match ? match[1] : "";
 }
@@ -9747,8 +9752,8 @@ function splitFullName(fullName) {
 }
 
 function edsLeaveOverlaps(item, range) {
-  const start = String(item.start || item.start_date || "");
-  const end = String(item.end || item.end_date || start);
+  const start = leaveDateKey(item.start || item.start_date);
+  const end = leaveDateKey(item.end || item.end_date || item.start || item.start_date) || start;
   if (!start) return false;
   return start <= range.end && end >= range.start;
 }
@@ -9784,8 +9789,8 @@ function edsLeaveHours(item) {
 }
 
 function leaveCoveredDayKeys(item, range) {
-  const start = String(item.start || item.start_date || "").slice(0, 10);
-  const end = String(item.end || item.end_date || start).slice(0, 10);
+  const start = leaveDateKey(item.start || item.start_date);
+  const end = leaveDateKey(item.end || item.end_date || item.start || item.start_date) || start;
   if (!start) return [];
   const from = range?.start && start < range.start ? range.start : start;
   const to = range?.end && end > range.end ? range.end : end;
@@ -11937,8 +11942,8 @@ function getPlanningLeaves() {
 }
 
 function leaveCoversPlanningDay(item, dayKey) {
-  const start = String(item.start || item.start_date || "").slice(0, 10);
-  const end = String(item.end || item.end_date || start).slice(0, 10);
+  const start = leaveDateKey(item.start || item.start_date);
+  const end = leaveDateKey(item.end || item.end_date || item.start || item.start_date) || start;
   return Boolean(start && end && dayKey >= start && dayKey <= end);
 }
 
@@ -15367,7 +15372,12 @@ async function loadCollection(key, { force = false } = {}) {
               : currentPage === "global"
                 ? globalMetricsSpan(getGlobalFilterRange())
                 : getLeaveCalendarMonth(),
-          currentPage === "planning" ? planningScopeUserIds() : undefined
+          currentPage === "planning"
+            ? (planningScopeUserIds() || (() => {
+              const ids = getPlanningProfiles("all").map((profile) => profile.id);
+              return ids.length ? ids : null;
+            })())
+            : undefined
         );
       } else appData.teamLeaveRequests = [];
       break;

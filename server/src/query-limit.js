@@ -2,7 +2,7 @@ const SELECT_UNLIMITED = new Set(["profiles", "profiles_directory", "app_setting
 const SELECT_MAX = Object.freeze({
   time_punches: 20000,
   planning_entries: 15000,
-  leave_requests: 8000,
+  leave_requests: 20000,
   attestation_requests: 400,
   salary_advance_requests: 400,
   punch_corrections: 400,

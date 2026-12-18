@@ -156,7 +156,8 @@ export async function ensureEmployeeDirectory() {
       add column if not exists product_line text,
       add column if not exists salary numeric,
       add column if not exists remuneration_base text,
-      add column if not exists remuneration_base_name text
+      add column if not exists remuneration_base_name text,
+      add column if not exists hr_id text
   `);
   await adminQuery("drop view if exists public.profiles_directory");
   await adminQuery(`

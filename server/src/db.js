@@ -1,5 +1,7 @@
 import pg from "pg";
 
+pg.types.setTypeParser(pg.types.builtins.DATE, (value) => value);
+
 const adminUrl = process.env.DATABASE_URL || "";
 if (!adminUrl) {
   throw new Error("DATABASE_URL manquant.");

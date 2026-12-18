@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  absenceHrIdUpdates,
   absencesFromGrid,
   canonicalAbsenceType,
   employeesFromGrid,
   fileKind,
   filesInOrder,
   mapCoreHeaders,
+  parseHrDate,
   planAbsenceSync,
   planEmployeeSync,
   planManagerLinks
@@ -252,7 +254,8 @@ test("une absence est reliée au matricule et une ligne identique est ignorée",
     end_date: "2026-12-02",
     days: 2,
     hours: null,
-    unit: "days"
+    unit: "days",
+    status: "Validé"
   }]);
   assert.equal(again.summary.skip, 1);
   assert.equal(again.summary.insert, 0);
@@ -563,4 +566,46 @@ test("sans incident ID, un changement de type sur la même date remplace l'absen
 
 test("un fichier ABS est reconnu même sans le préfixe VAL_", () => {
   assert.equal(fileKind("MCMA_DAYLYX_ABS_2026-12-05 08-00-00.csv"), "absences");
+});
+
+test("une absence sans External ID est reliée par le HR ID", () => {
+  const rows = absencesFromGrid([[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "15334", "", "INC-HR", "Paid Leave", "2026-12-05", "2026-12-05", "Days", "1"
+  ]]);
+  assert.equal(rows[0].coreId, "15334");
+  const plan = planAbsenceSync(rows, [{ id: "p-hr", matricule: "15334" }], []);
+  assert.equal(plan.summary.insert, 1);
+  assert.equal(plan.summary.unknown, 0);
+  assert.equal(plan.planned[0].user_id, "p-hr");
+});
+
+test("une absence sans External ID retrouve le collaborateur par le HR ID enregistré", () => {
+  const rows = absencesFromGrid([[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "15334", "213025", "INC-HR2", "Paid Leave", "2026-12-05", "2026-12-05", "Days", "1"
+  ], [
+    "15334", "", "INC-HR3", "Sick Leave", "2026-12-08", "2026-12-08", "Days", "1"
+  ]]);
+  const profiles = [{ id: "p-213", matricule: "213025", hr_id: "" }];
+  const updates = absenceHrIdUpdates(rows, profiles);
+  assert.equal(updates.length, 1);
+  assert.equal(profiles[0].hr_id, "15334");
+  const plan = planAbsenceSync(rows, profiles, []);
+  assert.equal(plan.summary.insert, 2);
+  assert.equal(plan.summary.unknown, 0);
+});
+
+test("une date ABS avec l'heure reste sur le jour du fichier", () => {
+  assert.equal(parseHrDate("05/12/2026 00:00:00"), "2026-12-05");
+  assert.equal(parseHrDate("2026-12-05T00:00:00"), "2026-12-05");
+  const rows = absencesFromGrid([[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "10", "100", "INC-TIME", "Paid Leave", "05/12/2026 00:00:00", "05/12/2026 00:00:00", "Days", "1"
+  ]]);
+  assert.equal(rows[0].start, "2026-12-05");
+  assert.equal(rows[0].end, "2026-12-05");
 });
