@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h61";
+const PAGE_MODULE_REV = "h62";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -621,7 +621,7 @@ function renderModuleAccessEditor(profile) {
   }).join("");
   return `
     <div class="module-access">
-      <p class="hierarchy-meta">Droits Daylyx. Choisir un rôle préremplit les cases. Décocher Lecture retire l'onglet. Cocher Écriture coche aussi Lecture.</p>
+      <p class="hierarchy-meta">Choisir un rôle applique automatiquement ses droits Lecture / Écriture. Les cases restent modifiables ensuite. Décocher Lecture retire l'onglet. Cocher Écriture coche aussi Lecture.</p>
       <div class="table-wrap">
         <table class="module-access-table">
           <thead><tr><th>Module</th><th>Lecture</th><th>Écriture</th></tr></thead>
@@ -637,10 +637,12 @@ function applyModuleAccessToForm(form, access) {
     const item = access[mod.id] || {};
     const read = form.querySelector(`[name="access_read_${mod.id}"]`);
     const write = form.querySelector(`[name="access_write_${mod.id}"]`);
-    if (read && !read.disabled) read.checked = Boolean(item.read);
     if (write && !write.disabled) write.checked = Boolean(item.write);
+    if (read && !read.disabled) read.checked = Boolean(item.read || item.write);
   });
 }
+
+let adminModuleAccessCustomized = false;
 
 
 const pages = {
@@ -656,7 +658,7 @@ const pages = {
   presence: ["Présence direction", "Qui est présent, et sous quel statut."],
   plateau: ["Plateau", "Plan des étages et affectation des places."],
   bank: ["Informations bancaires", ""],
-  "team-punches": ["Mon équipe", "Admin : tous les collaborateurs. Manager : son équipe directe."],
+  "team-punches": ["Mon équipe", "Admin : tous les collaborateurs. Manager : sa ligne, N-1 et N-2."],
   reports: ["Rapports EDS", "Temps, absences, retards et export paie du 21 au 20."],
   admin: ["Administration", "Gestion des comptes et des accès."],
   creator: ["Studio créateur", "Contrôlez la visibilité des onglets par profil."],
@@ -1931,6 +1933,28 @@ function getDirectReportProfiles() {
   return appData.orgProfiles.filter((profile) => profile.manager_id === session?.user?.id);
 }
 
+function getDescendantProfiles(rootId = session?.user?.id) {
+  const children = new Map();
+  (appData.orgProfiles || []).forEach((profile) => {
+    const managerId = profile?.manager_id;
+    if (!managerId || !profile?.id) return;
+    const list = children.get(managerId) || [];
+    list.push(profile);
+    children.set(managerId, list);
+  });
+  const found = [];
+  const seen = new Set(rootId ? [rootId] : []);
+  const queue = [...(children.get(rootId) || [])];
+  while (queue.length) {
+    const profile = queue.shift();
+    if (!profile?.id || seen.has(profile.id)) continue;
+    seen.add(profile.id);
+    found.push(profile);
+    (children.get(profile.id) || []).forEach((child) => queue.push(child));
+  }
+  return found;
+}
+
 function getTeamPunchScope() {
   if (!hasOrgWideAccess()) return "team";
   return teamPunchFilters.scope === "team" ? "team" : "all";
@@ -1984,7 +2008,7 @@ function globalDeptLabel(dept = getGlobalDept()) {
 function getGlobalPoolProfiles() {
   let profiles = hasOrgWideAccess()
     ? [...(appData.orgProfiles || [])]
-    : getDirectReportProfiles();
+    : getDescendantProfiles();
   const locked = trafficVacationDept();
   if (locked) profiles = profiles.filter((profile) => planningDeptOf(profile) === locked);
   const dept = getGlobalDept();
@@ -2040,7 +2064,7 @@ function globalScopeLabel() {
 
 function getTeamPunchProfiles(scope = getTeamPunchScope()) {
   let profiles = scope === "team"
-    ? getDirectReportProfiles()
+    ? getDescendantProfiles()
     : appData.orgProfiles;
   const dept = trafficVacationDept();
   if (dept && scope !== "team") {
@@ -3574,7 +3598,7 @@ async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth(), userIds
       ? userIdsOverride
       : hasOrgWideAccess()
         ? appData.orgProfiles.map((profile) => profile.id)
-        : getDirectReportProfiles().map((profile) => profile.id);
+        : getDescendantProfiles().map((profile) => profile.id);
 
   if (Array.isArray(userIds) && !userIds.length) {
     appData.teamLeaveRequests = [];
@@ -4481,8 +4505,14 @@ function parseUserAccountForm(data) {
   const role = ASSIGNABLE_ROLES.includes(requestedRole)
     ? requestedRole
     : "employee";
-  const moduleAccess = readModuleAccessForm(data);
   const profileId = String(data.get("profile_id") || "");
+  const existing = profileId
+    ? (appData.orgProfiles || []).find((profile) => profile.id === profileId)
+    : null;
+  const roleChanged = Boolean(existing && String(existing.role || "") !== role);
+  const moduleAccess = roleChanged && !adminModuleAccessCustomized
+    ? moduleTemplateForRole(role)
+    : readModuleAccessForm(data);
   if (profileId && profileId === session?.user?.id) moduleAccess.admin = { read: true, write: true };
   return {
     email: String(data.get("email") || "").trim().toLowerCase(),
@@ -5310,6 +5340,10 @@ async function persistAdminAssign(profiles, patch) {
     }
     const changed = {};
     Object.entries(next).forEach(([key, value]) => {
+      if (key === "module_access") {
+        if (JSON.stringify(profile.module_access || null) !== JSON.stringify(value || null)) changed[key] = value;
+        return;
+      }
       if (profile[key] !== value) changed[key] = value;
     });
     if (!Object.keys(changed).length) {
@@ -5625,12 +5659,23 @@ function bindUserAccountSection() {
       holidaySelect.value = defaultHolidayCalendarForShift(shiftSelect.value);
     });
   }
+  adminModuleAccessCustomized = false;
+  const applyRoleAccess = (role) => {
+    applyModuleAccessToForm(userForm, moduleTemplateForRole(role));
+    adminModuleAccessCustomized = false;
+  };
   userForm?.querySelector("[name='role']")?.addEventListener("change", (event) => {
-    applyModuleAccessToForm(userForm, moduleTemplateForRole(event.currentTarget.value));
+    applyRoleAccess(event.currentTarget.value);
+  });
+  userForm?.querySelector("[name='role']")?.addEventListener("input", (event) => {
+    applyRoleAccess(event.currentTarget.value);
   });
   userForm?.addEventListener("change", (event) => {
     const target = event.target;
     if (!target?.name) return;
+    if (target.name.startsWith("access_write_") || target.name.startsWith("access_read_")) {
+      adminModuleAccessCustomized = true;
+    }
     if (target.name.startsWith("access_write_") && target.checked) {
       const readName = "access_read_" + target.name.slice("access_write_".length);
       const read = userForm.querySelector('[name="' + readName + '"]');
@@ -6111,7 +6156,7 @@ function canValidateHrRequest(request) {
 
 function getTeamHrRequests() {
   const me = session?.user?.id;
-  const reportIds = new Set(getDirectReportProfiles().map((profile) => profile.id));
+  const reportIds = new Set(getDescendantProfiles().map((profile) => profile.id));
   return getHrRequests().filter((request) => {
     const userId = request?.userId;
     if (!userId || userId === me) return false;
@@ -8715,7 +8760,7 @@ function getJournalProfiles() {
   if (hasDirectReports()) {
     const self = profileById(session?.user?.id);
     const seen = new Set();
-    return [self, ...getDirectReportProfiles()].filter((profile) => {
+    return [self, ...getDescendantProfiles()].filter((profile) => {
       if (!profile?.id || seen.has(profile.id)) return false;
       seen.add(profile.id);
       return true;
@@ -9721,7 +9766,7 @@ function getReportProfiles() {
   if (hasOrgWideAccess()) return appData.orgProfiles.filter(Boolean);
   if (hasDirectReports()) {
     const self = profileById(session?.user?.id) || appData.profile;
-    const team = getDirectReportProfiles();
+    const team = getDescendantProfiles();
     if (!self) return team;
     return [self, ...team.filter((profile) => profile.id !== self.id)];
   }
@@ -15210,7 +15255,7 @@ async function loadOwnLeave() {
 
 async function loadOwnAttestations() {
   const userId = session.user.id;
-  const teamIds = [userId, ...getDirectReportProfiles().map((profile) => profile.id)];
+  const teamIds = [userId, ...getDescendantProfiles().map((profile) => profile.id)];
   const scopeAll = hasOrgWideAccess() || canApproveHrRequests();
   const scopeTeam = !scopeAll && hasDirectReports();
   let attestationQuery = supabaseClient.from("attestation_requests").select("*").order("created_at", { ascending: false }).limit(OWN_HR_LIMIT);

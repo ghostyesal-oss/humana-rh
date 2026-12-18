@@ -425,6 +425,23 @@ async function reportIds(userId) {
   return rows.map((row) => row.id);
 }
 
+async function descendantIds(userId) {
+  const found = [];
+  const seen = new Set(userId ? [userId] : []);
+  const queue = userId ? [userId] : [];
+  while (queue.length) {
+    const current = queue.shift();
+    const children = await reportIds(current);
+    children.forEach((id) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      found.push(id);
+      queue.push(id);
+    });
+  }
+  return found;
+}
+
 function ownerColumn(table) {
   return table === "hr_alerts" ? "recipient_id" : "user_id";
 }
@@ -559,7 +576,7 @@ async function canApproveHrTarget(user, targetUserId) {
 }
 
 async function teamScopeIds(user) {
-  return [user.sub, ...(await reportIds(user.sub))];
+  return [user.sub, ...(await descendantIds(user.sub))];
 }
 
 async function applyReadScope(table, user, filters) {
@@ -578,7 +595,7 @@ async function applyReadScope(table, user, filters) {
   }
   if (table === "company_events" || table === "hr_documents") {
     if (hr) return filters;
-    const managerish = isManager(user) || (await reportIds(user.sub)).length > 0;
+    const managerish = isManager(user) || (await descendantIds(user.sub)).length > 0;
     if (managerish) {
       return [...filters, { op: "in", column: "visibility", value: ["all", "managers"] }];
     }
