@@ -1,3 +1,0 @@
-Ancien schéma, conservé pour mémoire. Ne pas l'appliquer sur la base.
-
-La source appliquée est server/sql/migrations.
