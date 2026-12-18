@@ -20,6 +20,38 @@ test("quotas : R&D 3j, CS/CES 2j", () => {
   assert.equal(ttQuotaForDept("ces"), 2);
 });
 
+test("sans règle enregistrée, le quota suit la vacation et non 0", () => {
+  const people = [
+    { id: "a", dept: "rnd", teleworkDays: null },
+    { id: "b", dept: "rnd", teleworkDays: null },
+    { id: "c", dept: "rnd", teleworkDays: null },
+    { id: "d", dept: "rnd", teleworkDays: null },
+    { id: "e", dept: "cs", teleworkDays: null },
+    { id: "f", dept: "cs", teleworkDays: null },
+    { id: "g", dept: "cs", teleworkDays: null }
+  ];
+  const assign = assignTtRotation(people, week, { year: 2026, monthIndex: 10 });
+  people.filter((person) => person.dept === "rnd").forEach((person) => {
+    const tt = kindsFor(assign, person.id).filter((kind) => kind === "TT").length;
+    assert.equal(tt, 3, person.id);
+  });
+  people.filter((person) => person.dept === "cs").forEach((person) => {
+    const tt = kindsFor(assign, person.id).filter((kind) => kind === "TT").length;
+    assert.equal(tt, 2, person.id);
+  });
+});
+
+test("règle Aucun : la personne reste sur site toute la semaine", () => {
+  const people = [
+    { id: "a", dept: "cs", teleworkDays: 0 },
+    { id: "b", dept: "cs", teleworkDays: 2 },
+    { id: "c", dept: "cs", teleworkDays: 2 }
+  ];
+  const assign = assignTtRotation(people, week, { year: 2026, monthIndex: 10 });
+  assert.equal(kindsFor(assign, "a").filter((kind) => kind === "TT").length, 0);
+  assert.equal(kindsFor(assign, "b").filter((kind) => kind === "TT").length, 2);
+});
+
 test("la rotation du mois décale le bloc de jours", () => {
   const a = ttWeekdaysForPerson(0, 0, 3);
   const b = ttWeekdaysForPerson(0, 1, 3);

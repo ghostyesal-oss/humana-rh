@@ -8,8 +8,11 @@ export function ttQuotaForDept(dept) {
 }
 
 function personTtQuota(person) {
-  const days = Number(person?.teleworkDays);
-  if (days === 0 || days === 1 || days === 2 || days === 3) return days;
+  const raw = person?.teleworkDays;
+  if (raw != null && raw !== "") {
+    const days = Number(raw);
+    if (days === 0 || days === 1 || days === 2 || days === 3) return days;
+  }
   return ttQuotaForDept(person?.dept);
 }
 

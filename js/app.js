@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h47";
+const PAGE_MODULE_REV = "h48";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -11369,13 +11369,15 @@ function planningEntriesRange() {
   return { start, end };
 }
 
-async function loadPlanningEntries() {
+async function loadPlanningEntries(options = {}) {
   if (!usesDatabase() || !session?.user) {
     appData.planningEntries = appData.planningEntries || [];
     return appData.planningEntries;
   }
-  const range = planningEntriesRange();
-  const ids = currentPage === "planning" ? planningScopeUserIds() : null;
+  const range = options.range || planningEntriesRange();
+  const ids = options.userIds !== undefined
+    ? options.userIds
+    : (currentPage === "planning" ? planningScopeUserIds() : null);
   if (currentPage === "planning" && ids && !ids.length) {
     appData.planningEntries = [];
     return [];
@@ -11390,7 +11392,7 @@ async function loadPlanningEntries() {
         .gte("work_date", range.start)
         .lte("work_date", range.end)
         .limit(PLANNING_ENTRY_LIMIT),
-      currentPage === "planning" ? ids : null
+      ids
     );
   } catch (caught) {
     error = caught;
@@ -12759,8 +12761,11 @@ function ttQuotaForDept(dept) {
 }
 
 function personTtQuota(person) {
-  const days = Number(person?.teleworkDays);
-  if (days === 0 || days === 1 || days === 2 || days === 3) return days;
+  const raw = person?.teleworkDays;
+  if (raw != null && raw !== "") {
+    const days = Number(raw);
+    if (days === 0 || days === 1 || days === 2 || days === 3) return days;
+  }
   return ttQuotaForDept(person?.dept);
 }
 
@@ -13038,20 +13043,38 @@ function keptPlanningAbsenceEntries(profiles, start, end) {
   return kept;
 }
 
+async function preparePlanningGenerationData(dates) {
+  if (!usesDatabase()) return;
+  await loadOrgDirectory();
+  const profiles = getPlanningProfiles("all");
+  const ids = profiles.map((profile) => profile.id);
+  const weekDays = overlappingWeekWorkdays(dates);
+  const range = planningMonthRange();
+  const start = weekDays[0] && weekDays[0] < range.start ? weekDays[0] : range.start;
+  const end = weekDays.length && weekDays[weekDays.length - 1] > range.end
+    ? weekDays[weekDays.length - 1]
+    : range.end;
+  await Promise.all([
+    loadTeamLeaveRequests({ start, end }, ids),
+    loadPlanningEntries({ userIds: ids, range: { start, end } })
+  ]);
+}
+
 async function applyTtRotationMonth() {
   if (!canGeneratePlanning()) throw new Error("Seul le RH, le traffic manager ou le resource manager peut générer le planning.");
-  const profiles = getPlanningProfiles("all");
-  if (!profiles.length) throw new Error("Aucun collaborateur sur le planning.");
   const cursor = getPlanningCursor();
   const range = planningMonthRange(cursor);
   const todayKey = companyDateKey();
   const replaceFrom = range.start < todayKey ? todayKey : range.start;
   const dates = planningTtWorkDates(cursor).filter((day) => day >= replaceFrom);
   if (!dates.length) throw new Error("Aucun jour ouvré restant sur ce mois.");
+  await preparePlanningGenerationData(dates);
+  const profiles = getPlanningProfiles("all");
+  if (!profiles.length) throw new Error("Aucun collaborateur sur le planning.");
   const people = profiles.map((profile) => ({
     id: profile.id,
     dept: planningDeptOf(profile),
-    teleworkDays: profile.telework_days
+    teleworkDays: normalizeTeleworkDays(profile.telework_days)
   }));
   const skip = planningTtSkipSet(profiles, dates);
   const locked = collectLockedTtAssign(profiles, dates);
