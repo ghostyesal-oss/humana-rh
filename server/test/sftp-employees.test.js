@@ -598,6 +598,20 @@ test("une absence sans External ID retrouve le collaborateur par le HR ID enregi
   assert.equal(plan.summary.unknown, 0);
 });
 
+test("deux absences le même jour restent deux lignes", () => {
+  const rows = absencesFromGrid([[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "10", "100", "INC-TT", "Teleworking", "2026-12-05", "2026-12-05", "Days", "1"
+  ], [
+    "10", "100", "INC-AJ", "Sick Leave", "2026-12-05", "2026-12-05", "Days", "1"
+  ]]);
+  const plan = planAbsenceSync(rows, [{ id: "p-lea", matricule: "100" }], []);
+  assert.equal(plan.summary.insert, 2);
+  assert.equal(plan.planned.length, 2);
+  assert.deepEqual(plan.planned.map((item) => item.core_incident_id).sort(), ["INC-AJ", "INC-TT"]);
+});
+
 test("une date ABS avec l'heure reste sur le jour du fichier", () => {
   assert.equal(parseHrDate("05/12/2026 00:00:00"), "2026-12-05");
   assert.equal(parseHrDate("2026-12-05T00:00:00"), "2026-12-05");

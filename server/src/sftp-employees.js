@@ -130,6 +130,7 @@ function headerKey(raw, seen) {
   if (text === "cnss number" || text === "cnss") return "cnssNumber";
   if (text === "numero mutuelle" || text === "mutuelle") return "mutuelleNumber";
   if (text === "incident id") return "incidentId";
+  if (text === "incident no" || text === "incident number" || text === "incident num") return "incidentNo";
   if (text === "incident name" || text === "nom incident" || text === "type absence") return "incidentName";
   if (text === "start date" || text === "date debut" || text === "date de debut") return "startDate";
   if (text === "end date" || text === "date fin" || text === "date de fin") return "endDate";
@@ -550,10 +551,20 @@ export function fileStamp(entry) {
 }
 
 export function filesInOrder(entries, kind) {
+  return coreEntriesInOrder(entries, kind).map((entry) => entry.name);
+}
+
+export function coreEntriesInOrder(entries, kind) {
+  const seen = new Set();
   return (entries || [])
     .filter((entry) => entry?.type !== "d" && fileKind(entry?.name) === kind)
     .sort((left, right) => fileStamp(left) - fileStamp(right))
-    .map((entry) => entry.name);
+    .filter((entry) => {
+      const key = `${entry.dir || ""}|${entry.name}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 function inclusiveDays(start, end) {
@@ -668,7 +679,11 @@ export function canonicalAbsenceType(name) {
 
 function absenceKey(row) {
   if (row.incidentId) return row.incidentId;
-  return [row.matricule, row.start, row.end, row.startTime || "", row.unit || ""].join("|");
+  return [row.matricule, row.start, row.end, row.startTime || "", row.unit || "", row.leaveType || row.incidentName || ""].join("|");
+}
+
+function absenceKeyIsFallback(value) {
+  return String(value || "").includes("|");
 }
 
 export function absenceFromCells(cells, keys) {
@@ -697,7 +712,7 @@ export function absenceFromCells(cells, keys) {
   return {
     matricule: matricule || coreId,
     coreId,
-    incidentId: String(raw.incidentId || "").trim(),
+    incidentId: String(raw.incidentId || raw.incidentNo || "").trim(),
     incidentName,
     leaveType: canonicalAbsenceType(incidentName),
     start,
@@ -722,7 +737,11 @@ export function absencesFromGrid(grid) {
       break;
     }
   }
-  if (headerAt < 0) return [];
+  if (headerAt < 0) {
+    const error = new Error("Colonnes HR ID, External ID ou Start Date introuvables dans le fichier ABS.");
+    error.status = 400;
+    throw error;
+  }
   return rows.slice(headerAt + 1).map((cells) => {
     const row = absenceFromCells(cells, keys);
     if (!row) return null;
@@ -784,7 +803,15 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
     if (!current) {
       const day = `${person.id}|${incoming.start}|${incoming.end}`;
       const sameDay = (byDay.get(day) || []).filter((item) => item.action !== "replaced");
-      if (sameDay.length === 1) current = sameDay[0];
+      const reusable = sameDay.filter((item) => {
+        if (item.core_incident_id === incoming.key) return true;
+        if (incoming.incidentId && !absenceKeyIsFallback(item.core_incident_id) && item.core_incident_id !== incoming.incidentId) {
+          return false;
+        }
+        if (!incoming.incidentId && !absenceKeyIsFallback(item.core_incident_id)) return false;
+        return sameDay.length === 1;
+      });
+      if (reusable.length === 1) current = reusable[0];
     }
     if (!current) {
       summary.insert += 1;

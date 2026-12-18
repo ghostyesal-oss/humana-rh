@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h57";
+const PAGE_MODULE_REV = "h58";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -4877,7 +4877,7 @@ function renderUserAccountSection() {
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
         <h3>Récupération Core RH</h3>
-        <p class="hierarchy-meta">Trois familles : employés (EMP), managers (MNG), absences (VAL_ABS), en .csv ou .csv.asc déchiffré. Chaque famille est lue de la plus ancienne à la plus récente. Tous les fichiers VAL_ABS sont lus. Une absence déjà connue est remplacée par la dernière valeur récupérée, y compris si le type a changé. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
+        <p class="hierarchy-meta">Trois familles : employés (EMP), managers (MNG), absences (VAL_ABS), en .csv ou .csv.asc déchiffré. Chaque famille est lue de la plus ancienne à la plus récente, dans le dossier et ses sous-dossiers. Tous les fichiers de chaque famille sont lus. Deux absences le même jour restent deux lignes. Une absence déjà connue est remplacée par la dernière valeur récupérée, y compris si le type a changé. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
         <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
         <div class="admin-sftp-actions">
           <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>
@@ -5563,7 +5563,7 @@ function openAdminSftpReport(report) {
       <h4>Managers</h4>
       <p class="hierarchy-meta">${Number(s.managerUpdated) || 0} liens mis à jour · ${Number(s.managerSkipped) || 0} déjà à jour · ${Number(s.managerUnknown) || 0} sans personne connue.</p>
       <h4>Absences</h4>
-      <p class="hierarchy-meta">${Number(s.absenceInserted) || 0} ajoutées · ${Number(s.absenceUpdated) || 0} mises à jour · ${Number(s.absenceSkipped) || 0} inchangées · ${Number(s.absenceUnknown) || 0} sans personne connue.</p>
+      <p class="hierarchy-meta">${Number(s.absenceRows) || 0} lignes lues · ${Number(s.absenceInserted) || 0} ajoutées · ${Number(s.absenceUpdated) || 0} mises à jour · ${Number(s.absenceSkipped) || 0} inchangées · ${Number(s.absenceUnknown) || 0} sans personne connue · ${Number(s.absenceDropped) || 0} illisibles · ${Number(s.absenceFailed) || 0} en erreur.</p>
       <div class="punch-rectify-actions">
         <button type="button" class="outline-button" data-sftp-report-close>Fermer</button>
         <button type="button" class="primary" data-sftp-report-export>Exporter les données fusionnées</button>

@@ -4,9 +4,10 @@ import { ensureEmployeeDirectory } from "./migrate.js";
 import { logJson } from "./obs.js";
 import {
   absencesFromGrid,
+  countAbsenceRows,
   employeesFromGrid,
   fileKind,
-  filesInOrder,
+  coreEntriesInOrder,
   absenceHrIdUpdates,
   planAbsenceSync,
   planEmployeeSync,
@@ -203,6 +204,23 @@ function sheetRows(xml, shared) {
   return rows;
 }
 
+function decodeCsvBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return "";
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString("utf16le");
+  if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const swapped = Buffer.alloc(buffer.length - 1);
+    for (let index = 1; index + 1 < buffer.length; index += 2) {
+      swapped[index - 1] = buffer[index + 1];
+      swapped[index] = buffer[index];
+    }
+    return swapped.toString("utf16le");
+  }
+  if (buffer.includes(0)) return buffer.toString("utf16le");
+  const utf8 = buffer.toString("utf8");
+  if (utf8.includes("\uFFFD")) return buffer.toString("latin1");
+  return utf8;
+}
+
 function parseCsv(text) {
   const source = String(text || "").replace(/^\uFEFF/, "");
   const first = source.split(/\r?\n/, 1)[0] || "";
@@ -260,7 +278,7 @@ export function gridFromFile(name, buffer) {
     if (!sheet) throw new Error("Feuille Excel introuvable.");
     return sheetRows(sheet, shared);
   }
-  return parseCsv(buffer.toString("utf8"));
+  return parseCsv(decodeCsvBuffer(buffer));
 }
 
 function safeMessage(error) {
@@ -338,7 +356,9 @@ async function findEmployeeFolder(client, startDir) {
   push("Import");
   push("/Import");
   const seenText = [];
-  while (queue.length && seen.size <= 12) {
+  const collected = [];
+  const ignored = [];
+  while (queue.length && seen.size <= 40) {
     const dir = queue.shift();
     let listed;
     try {
@@ -349,16 +369,22 @@ async function findEmployeeFolder(client, startDir) {
     }
     const names = (listed || []).map((entry) => entry?.name).filter(Boolean);
     seenText.push(`${dir} = ${names.slice(0, 8).join(", ") || "vide"}`);
-    const hasCore = filesInOrder(listed, "employees").length
-      || filesInOrder(listed, "managers").length
-      || filesInOrder(listed, "absences").length;
-    if (hasCore) return { dir, listed, seenText };
     for (const entry of listed || []) {
-      if (entry?.type !== "d" || !/^(export|import)$/i.test(String(entry?.name || ""))) continue;
-      push(remoteJoin(dir, entry.name));
+      if (entry?.type === "d") {
+        const child = String(entry?.name || "");
+        if (!child || child === "." || child === "..") continue;
+        if ((dir === "/" || dir === ".") && !/^(export|import)$/i.test(child)) continue;
+        push(remoteJoin(dir, child));
+        continue;
+      }
+      if (!fileKind(entry?.name)) {
+        ignored.push(`${dir}/${entry.name}`);
+        continue;
+      }
+      collected.push({ ...entry, dir });
     }
   }
-  return { dir: startDir || "Export", listed: [], seenText };
+  return { dir: startDir || "Export", listed: collected, ignored, seenText };
 }
 
 const IMPORTED_PROFILE_FIELDS = [
@@ -562,13 +588,11 @@ async function doRun(trigger) {
   try {
     const located = await findEmployeeFolder(client, config.dir);
     const listed = located.listed;
-    const folder = located.dir;
-    const namedCsv = (name, kind) => (fileKind(name) === kind ? [name] : []);
-    const employeeNames = config.file ? namedCsv(config.file, "employees") : filesInOrder(listed, "employees");
-    const managerNames = config.managersFile ? namedCsv(config.managersFile, "managers") : filesInOrder(listed, "managers");
-    const absenceNames = filesInOrder(listed, "absences");
-    const chosen = [...employeeNames, ...managerNames, ...absenceNames];
-    if (chosen.some((name) => isEncryptedName(name))) await unlockPgp();
+    const employeeFiles = coreEntriesInOrder(listed, "employees");
+    const managerFiles = coreEntriesInOrder(listed, "managers");
+    const absenceFiles = coreEntriesInOrder(listed, "absences");
+    const chosen = [...employeeFiles, ...managerFiles, ...absenceFiles].map((entry) => `${entry.dir}/${entry.name}`);
+    if ([...employeeFiles, ...managerFiles, ...absenceFiles].some((entry) => isEncryptedName(entry.name))) await unlockPgp();
     if (!chosen.length) {
       const detail = located.seenText.join(" ; ") || config.dir;
       const error = new Error(`Aucun fichier EMP, MNG ou VAL_ABS. ${detail}`.slice(0, 230));
@@ -582,25 +606,23 @@ async function doRun(trigger) {
       updated: 0,
       skipped: 0,
       left: 0,
-      managerFiles: managerNames.length,
+      managerFiles: managerFiles.length,
       managerUpdated: 0,
       managerSkipped: 0,
       managerUnknown: 0,
-      absenceFiles: absenceNames.length,
+      absenceFiles: absenceFiles.length,
       absenceRows: 0,
       absenceInserted: 0,
       absenceUpdated: 0,
       absenceSkipped: 0,
       absenceUnknown: 0,
       absenceFailed: 0,
-      files: [...employeeNames, ...managerNames, ...absenceNames],
-      ignoredFiles: (listed || [])
-        .filter((entry) => entry?.type !== "d")
-        .map((entry) => String(entry?.name || "").trim())
-        .filter((name) => name && !chosen.includes(name))
+      absenceDropped: 0,
+      files: chosen,
+      ignoredFiles: located.ignored || []
     };
-    for (const name of employeeNames) {
-      const file = await readRemote(client, folder, name);
+    for (const entry of employeeFiles) {
+      const file = await readRemote(client, entry.dir, entry.name);
       const existing = await loadProfiles();
       const plan = planEmployeeSync(employeesFromGrid(gridFromFile(file.name, file.buffer)), existing);
       await applyPlan(plan, existing);
@@ -610,8 +632,8 @@ async function doRun(trigger) {
       summary.skipped += plan.summary.skip;
       summary.left += plan.summary.left;
     }
-    for (const name of managerNames) {
-      const file = await readRemote(client, folder, name);
+    for (const entry of managerFiles) {
+      const file = await readRemote(client, entry.dir, entry.name);
       const existing = await loadProfiles();
       const links = employeesFromGrid(gridFromFile(file.name, file.buffer));
       const plan = planManagerLinks(links, existing);
@@ -626,10 +648,20 @@ async function doRun(trigger) {
       summary.managerSkipped += plan.summary.skip;
       summary.managerUnknown = (summary.managerUnknown || 0) + (plan.summary.unknown || 0);
     }
-    if (absenceNames.length) await ensureEmployeeDirectory();
-    for (const name of absenceNames) {
-      const file = await readRemote(client, folder, name);
-      const incoming = absencesFromGrid(gridFromFile(file.name, file.buffer));
+    if (absenceFiles.length) await ensureEmployeeDirectory();
+    for (const entry of absenceFiles) {
+      let grid;
+      let incoming;
+      try {
+        const file = await readRemote(client, entry.dir, entry.name);
+        grid = gridFromFile(file.name, file.buffer);
+        incoming = absencesFromGrid(grid);
+      } catch (error) {
+        summary.absenceFailed += 1;
+        console.error("sftp absence file", entry.name, error.message);
+        continue;
+      }
+      summary.absenceDropped += Math.max(0, countAbsenceRows(grid) - incoming.length);
       const profiles = await loadProfiles();
       const hrUpdates = absenceHrIdUpdates(incoming, profiles);
       for (const item of hrUpdates) {
@@ -719,7 +751,7 @@ async function doRun(trigger) {
     at: new Date().toISOString(),
     trigger,
     ok: true,
-    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées, ${summary.left} départs conservés (prévu ou déjà parti). Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue${summary.absenceFailed ? `, ${summary.absenceFailed} en erreur` : ""}.`,
+    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées, ${summary.left} départs conservés (prévu ou déjà parti). Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue${summary.absenceDropped ? `, ${summary.absenceDropped} lignes illisibles` : ""}${summary.absenceFailed ? `, ${summary.absenceFailed} en erreur` : ""}.`,
     summary,
     file: summary.files.join(", ")
   };
