@@ -103,21 +103,36 @@ export async function purgeAuditLog() {
 }
 
 export async function logSensitiveAccess({ actor, action, table, targetId, targetUserId, meta }) {
+  await logSensitiveAccessMany([{ actor, action, table, targetId, targetUserId, meta }]);
+}
+
+export async function logSensitiveAccessMany(entries) {
+  const rows = (entries || []).filter((entry) => entry?.action);
+  if (!rows.length) return;
   try {
-    await adminQuery(
-      `insert into public.audit_log
-        (actor_id, actor_email, action, target_table, target_id, target_user_id, meta)
-       values ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
-      [
-        actor?.sub || null,
-        actor?.email || null,
-        action,
-        table || null,
-        targetId || null,
-        targetUserId || null,
-        JSON.stringify(meta || {})
-      ]
-    );
+    for (let index = 0; index < rows.length; index += 200) {
+      const slice = rows.slice(index, index + 200);
+      const values = [];
+      const tuples = slice.map((entry) => {
+        const start = values.length;
+        values.push(
+          entry.actor?.sub || null,
+          entry.actor?.email || null,
+          entry.action,
+          entry.table || null,
+          entry.targetId || null,
+          entry.targetUserId || null,
+          JSON.stringify(entry.meta || {})
+        );
+        return `($${start + 1}, $${start + 2}, $${start + 3}, $${start + 4}, $${start + 5}, $${start + 6}, $${start + 7}::jsonb)`;
+      });
+      await adminQuery(
+        `insert into public.audit_log
+          (actor_id, actor_email, action, target_table, target_id, target_user_id, meta)
+         values ${tuples.join(", ")}`,
+        values
+      );
+    }
   } catch (error) {
     console.error("audit_log", error.message);
   }

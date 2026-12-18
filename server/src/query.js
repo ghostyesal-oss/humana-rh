@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { adminQuery, logSensitiveAccess, rlsDenied, withUser } from "./db.js";
+import { adminQuery, logSensitiveAccess, logSensitiveAccessMany, rlsDenied, withUser } from "./db.js";
 import { resolveSelectLimit } from "./query-limit.js";
 import { assertAttestationInsert } from "./attestation.js";
 import { assertSalaryAdvanceInsert } from "./salary-advance.js";
@@ -1325,6 +1325,7 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
     return "";
   };
 
+  const entries = [];
   for (const row of list) {
     const action = actionFor(row);
     if (!action) continue;
@@ -1346,7 +1347,7 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
       meta.fields = changes;
       meta.name = clipLabel(row.full_name);
     }
-    await logSensitiveAccess({
+    entries.push({
       actor: user,
       action,
       table,
@@ -1355,6 +1356,7 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
       meta
     });
   }
+  await logSensitiveAccessMany(entries);
 }
 
 function auditRead(user, table, rows) {

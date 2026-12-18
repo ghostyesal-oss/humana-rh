@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h45";
+const PAGE_MODULE_REV = "h46";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -5244,6 +5244,13 @@ async function deleteAdminProfile(profile) {
   if (error) throw error;
 }
 
+function applyAdminAssignLocally(profiles, changed) {
+  profiles.forEach((profile) => {
+    Object.assign(profile, changed);
+    if (appData.profile?.id === profile.id) Object.assign(appData.profile, changed);
+  });
+}
+
 async function persistAdminAssign(profiles, patch) {
   const keys = Object.keys(patch);
   if (!keys.length) throw new Error("Choisissez au moins un champ à modifier.");
@@ -5251,6 +5258,7 @@ async function persistAdminAssign(profiles, patch) {
   let remainingAdmins = countAdmins();
   let updated = 0;
   let skipped = 0;
+  const groups = new Map();
   for (const profile of profiles) {
     const next = { ...patch };
     if (next.manager_id === profile.id) delete next.manager_id;
@@ -5271,18 +5279,30 @@ async function persistAdminAssign(profiles, patch) {
       skipped += 1;
       continue;
     }
-    Object.assign(profile, changed);
-    if (appData.profile?.id === profile.id) Object.assign(appData.profile, changed);
-    if (usesDatabase()) {
-      await persistWithGtaFallback(
-        (row) => supabaseClient.from("profiles").update(row).eq("id", profile.id),
-        changed
-      );
-    }
-    updated += 1;
+    const signature = JSON.stringify(changed);
+    if (!groups.has(signature)) groups.set(signature, { changed, profiles: [] });
+    groups.get(signature).profiles.push(profile);
   }
-  if (!usesDatabase() && updated) {
-    recordLocalAudit("account.update", "Affectation groupée sur les profils", `${updated} profil${updated > 1 ? "s" : ""}`);
+  if (!usesDatabase()) {
+    groups.forEach((group) => {
+      applyAdminAssignLocally(group.profiles, group.changed);
+      updated += group.profiles.length;
+    });
+    if (updated) {
+      recordLocalAudit("account.update", "Affectation groupée sur les profils", `${updated} profil${updated > 1 ? "s" : ""}`);
+    }
+    return { updated, skipped };
+  }
+  for (const group of groups.values()) {
+    for (let index = 0; index < group.profiles.length; index += 80) {
+      const slice = group.profiles.slice(index, index + 80);
+      await persistWithGtaFallback(
+        (row) => supabaseClient.from("profiles").update(row).in("id", slice.map((profile) => profile.id)),
+        group.changed
+      );
+      applyAdminAssignLocally(slice, group.changed);
+      updated += slice.length;
+    }
   }
   return { updated, skipped };
 }
@@ -5665,7 +5685,7 @@ function bindUserAccountSection() {
       const result = await persistAdminAssign(profiles, patch);
       adminAssignNotice = `${result.updated} mise${result.updated > 1 ? "s" : ""} à jour${result.skipped ? ` · ${result.skipped} inchangé${result.skipped > 1 ? "s" : ""}` : ""}.`;
       currentPage = "admin";
-    });
+    }, 60000);
   });
 
   document.querySelectorAll(".admin-edit-invite").forEach((button) => {
@@ -16932,11 +16952,11 @@ function bindCompanyEventsPage() {
   });
 }
 
-async function withAction(handler) {
+async function withAction(handler, timeoutMs = 15000) {
   try {
     appData.loading = true;
     renderApp();
-    await withTimeout(handler(), 15000, "Action");
+    await withTimeout(handler(), timeoutMs, "Action");
     if (usesDatabase()) await loadPageData(currentPage, { force: true });
     appData.error = "";
   } catch (error) {
