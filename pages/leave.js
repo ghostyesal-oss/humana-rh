@@ -51,7 +51,7 @@
                 <tr>
                   <td>${H.escapeHtml(request.name || H.profileById(request.userId || request.user_id)?.full_name || H.getUserName())}</td>
                   <td>${H.escapeHtml(request.type)}${request.motif ? `<br><small>${H.escapeHtml(request.motif)}</small>` : ""}</td>
-                  <td>${H.formatDate(request.start)} - ${H.formatDate(request.end)} · ${request.days || request.hours || 0}${H.leaveIsHoursUnit(request.type) ? " h" : " j"}</td>
+                  <td>${H.formatDate(request.start)} - ${H.formatDate(request.end)} · ${H.leaveIsHoursUnit(request) ? `${request.hours || 0} h` : `${request.days || 0} j`}</td>
                   <td>${H.badge(request.status)}</td>
                   <td>
                     <button type="button" class="primary leave-approve" data-leave-id="${request.id}">Valider</button>

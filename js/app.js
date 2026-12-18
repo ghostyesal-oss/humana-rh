@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h41";
+const PAGE_MODULE_REV = "h42";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -8963,11 +8963,11 @@ function leaveRows(requests) {
     const typeLabel = escapeHtml(request.type || "Congé");
     const motif = request.motif ? `<br><small>${escapeHtml(request.motif)}</small>` : "";
     const departure = String(request.motif || request.comment || "").match(/\b(\d{2}:\d{2})\b/);
-    const quantity = leaveIsHoursUnit(request.type)
+    const quantity = leaveIsHoursUnit(request)
       ? (departure ? escapeHtml(departure[1]) : `${escapeHtml(String(request.hours || 0))} h`)
       : `${escapeHtml(String(request.days ?? 0))} jour${Number(request.days) > 1 ? "s" : ""} ouvré${Number(request.days) > 1 ? "s" : ""}`;
     const sameDay = request.start && request.start === request.end;
-    const period = sameDay && leaveIsHoursUnit(request.type)
+    const period = sameDay && leaveIsHoursUnit(request)
       ? escapeHtml(formatDate(request.start))
       : `${escapeHtml(formatDate(request.start))} - ${escapeHtml(formatDate(request.end))}`;
     return `
@@ -9399,14 +9399,57 @@ function edsLeaveApproved(item) {
   return status.startsWith("approuv") || status.startsWith("valid");
 }
 
+function leaveUnitIsHours(item) {
+  const unit = String(item?.unit || "").toLowerCase();
+  if (unit === "hours") return true;
+  if (unit === "days" || unit === "half") return false;
+  return leaveIsHoursUnit(item?.type || item?.leave_type || item);
+}
+
 function edsLeaveDays(item) {
+  if (leaveUnitIsHours(item)) {
+    const hours = Number(item.hours);
+    if (hours > 0) return hours / 8;
+    return Number(item.days) || 0;
+  }
   if (Number(item.days)) return Number(item.days);
   return Number(item.hours || 0) / 8;
 }
 
 function edsLeaveHours(item) {
+  if (leaveUnitIsHours(item)) return Number(item.hours) || 0;
   if (Number(item.hours)) return Number(item.hours);
   return Number(item.days || 0) * 8;
+}
+
+function leaveCoveredDayKeys(item, range) {
+  const start = String(item.start || item.start_date || "").slice(0, 10);
+  const end = String(item.end || item.end_date || start).slice(0, 10);
+  if (!start) return [];
+  const from = range?.start && start < range.start ? range.start : start;
+  const to = range?.end && end > range.end ? range.end : end;
+  if (!from || !to || to < from) return [];
+  const keys = [];
+  const cursor = parseLocalDate(from);
+  const last = parseLocalDate(to);
+  if (Number.isNaN(cursor.getTime()) || Number.isNaN(last.getTime())) return [];
+  while (cursor <= last) {
+    keys.push(toDateKey(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return keys;
+}
+
+function importedLeaveHoursByDay(items, range) {
+  const map = new Map();
+  (items || []).forEach((item) => {
+    const days = leaveCoveredDayKeys(item, range);
+    if (!days.length) return;
+    const share = edsLeaveHours(item) / days.length;
+    if (!(share > 0)) return;
+    days.forEach((day) => map.set(day, (map.get(day) || 0) + share));
+  });
+  return map;
 }
 
 function edsQty(value) {
@@ -10178,22 +10221,6 @@ function buildEdsRows() {
     let workedDays = 0;
     const delayDays = [];
     const earlyDays = [];
-    days.forEach((row) => {
-      const stats = analyzeWorkedDay(row, profile);
-      planned += stats.plannedMs;
-      realized += stats.realizedMs;
-      delayMin += stats.delayMin;
-      missing += stats.missingMs;
-      otMs += stats.payableOtMs;
-      if (stats.realizedMs > 0) workedDays += 1;
-      if (stats.delayMin > 0) delayDays.push(`${formatDate(row.dayKey)} — ${stats.delayMin} min`);
-      const early = earlyLeaveMinutes(row, profile);
-      if (early > 0) {
-        earlyMin += early;
-        earlyDays.push(`${formatDate(row.dayKey)} — ${early} min`);
-      }
-    });
-
     const mine = leaves.filter((item) => (
       (item.userId || item.user_id || session?.user?.id) === profile.id
       && edsLeaveApproved(item)
@@ -10208,6 +10235,27 @@ function buildEdsRows() {
 
     const lateLeave = pack("late", "hours");
     const earlyLeave = pack("early", "hours");
+    const importedLateByDay = importedLeaveHoursByDay(byBucket("late"), range);
+    const importedEarlyByDay = importedLeaveHoursByDay(byBucket("early"), range);
+    days.forEach((row) => {
+      const stats = analyzeWorkedDay(row, profile);
+      planned += stats.plannedMs;
+      realized += stats.realizedMs;
+      missing += stats.missingMs;
+      otMs += stats.payableOtMs;
+      if (stats.realizedMs > 0) workedDays += 1;
+      if (!(importedLateByDay.get(row.dayKey) > 0) && stats.delayMin > 0) {
+        delayMin += stats.delayMin;
+        delayDays.push(`${formatDate(row.dayKey)} — ${stats.delayMin} min`);
+      }
+      if (!(importedEarlyByDay.get(row.dayKey) > 0)) {
+        const early = earlyLeaveMinutes(row, profile);
+        if (early > 0) {
+          earlyMin += early;
+          earlyDays.push(`${formatDate(row.dayKey)} — ${early} min`);
+        }
+      }
+    });
     const unjustLeave = pack("unjustified");
     const computedUnjust = countComputedUnjustifiedDays(profile, range, days, mine);
     const unjust = {
@@ -12647,7 +12695,7 @@ function planningHoursForLeaveDay(profile, item) {
   const unit = String(item?.unit || "").toLowerCase();
   const half = String(item?.halfDay || item?.half_day || "").trim();
   if (unit === "half" || half) return Math.max(1, full / 2);
-  if (unit === "hours" && Number(item?.hours) > 0) return Number(item.hours);
+  if (leaveUnitIsHours(item) && Number(item?.hours) > 0) return Number(item.hours);
   return full;
 }
 
@@ -13874,6 +13922,9 @@ function absenceRateDayContribution(profile, dayKey, dayLeaves, dayRow) {
   if (countingLeave) {
     const unit = String(countingLeave.unit || "").toLowerCase();
     const half = String(countingLeave.halfDay || countingLeave.half_day || "").trim();
+    if (leaveUnitIsHours(countingLeave) && Number(countingLeave.hours) > 0) {
+      return { plannedHours, absHours: Math.min(hours, Number(countingLeave.hours)) };
+    }
     return { plannedHours, absHours: (unit === "half" || half) ? hours / 2 : hours };
   }
   if (isUnjustifiedAbsenceDay(profile, dayKey, { dayRow, dayLeaves })) {
@@ -13883,17 +13934,22 @@ function absenceRateDayContribution(profile, dayKey, dayLeaves, dayRow) {
 }
 
 function globalDayAbsenceHours(profile, dayKey, dayLeaves, slots) {
-  const justLeave = dayLeaves.find((item) => edsBucketForLeave(item.type) === "justified");
-  const unjustLeave = dayLeaves.find((item) => edsBucketForLeave(item.type) === "unjustified");
+  const justLeaves = dayLeaves.filter((item) => edsBucketForLeave(item.type) === "justified");
+  const unjustLeaves = dayLeaves.filter((item) => edsBucketForLeave(item.type) === "unjustified");
   const ajHours = slotHoursOfKind(slots, "AJ");
   const aiHours = slotHoursOfKind(slots, "AI");
+  const planned = absenceRatePlannedHours(profile, dayKey) || 8;
   let justHours = 0;
   let unjustHours = 0;
   if (ajHours > 0) justHours = ajHours;
-  else if (justLeave) justHours = planningHoursForLeaveDay(profile, justLeave);
+  else if (justLeaves.length) {
+    justHours = Math.min(planned, justLeaves.reduce((sum, item) => sum + planningHoursForLeaveDay(profile, item), 0));
+  }
   if (justHours <= 0) {
     if (aiHours > 0) unjustHours = aiHours;
-    else if (unjustLeave) unjustHours = planningHoursForLeaveDay(profile, unjustLeave);
+    else if (unjustLeaves.length) {
+      unjustHours = Math.min(planned, unjustLeaves.reduce((sum, item) => sum + planningHoursForLeaveDay(profile, item), 0));
+    }
   }
   return { justHours, unjustHours };
 }
@@ -13974,18 +14030,37 @@ function buildGlobalAbsenceRows(profiles, range) {
       }
       if (inYtd && (dayJust > 0 || dayUnjust > 0)) row.occAbsYtd += 1;
 
-      if (dayRow) {
+      const importedDelayHours = dayLeaves
+        .filter((item) => edsBucketForLeave(item.type) === "late")
+        .reduce((sum, item) => sum + edsLeaveHours(item), 0);
+      const importedEarlyHours = dayLeaves
+        .filter((item) => edsBucketForLeave(item.type) === "early")
+        .reduce((sum, item) => sum + edsLeaveHours(item), 0);
+      if (importedDelayHours > 0) {
+        if (inPeriod) {
+          row.nbDelay += 1;
+          row.hDelay += importedDelayHours;
+        }
+        if (inYtd) row.occDelayYtd += 1;
+      } else if (dayRow) {
         const stats = analyzeWorkedDay(dayRow, profile);
-        const earlyMin = earlyLeaveMinutes(dayRow, profile);
         if (inPeriod && stats.delayMin > 0) {
           row.nbDelay += 1;
           row.hDelay += stats.delayMin / 60;
         }
+        if (inYtd && stats.delayMin > 0) row.occDelayYtd += 1;
+      }
+      if (importedEarlyHours > 0) {
+        if (inPeriod) {
+          row.nbEarly += 1;
+          row.hEarly += importedEarlyHours;
+        }
+      } else if (dayRow) {
+        const earlyMin = earlyLeaveMinutes(dayRow, profile);
         if (inPeriod && earlyMin > 0) {
           row.nbEarly += 1;
           row.hEarly += earlyMin / 60;
         }
-        if (inYtd && stats.delayMin > 0) row.occDelayYtd += 1;
       }
     }
     return row;
@@ -16141,10 +16216,16 @@ function leaveNeedsAttachment(type) {
   return !normalized.includes("paye") && !normalized.includes("recup");
 }
 
-function leaveIsHoursUnit(type) {
-  const def = getAbsenceDef(type);
+function leaveIsHoursUnit(typeOrRequest) {
+  if (typeOrRequest && typeof typeOrRequest === "object") {
+    const unit = String(typeOrRequest.unit || "").toLowerCase();
+    if (unit === "hours") return true;
+    if (unit === "days" || unit === "half") return false;
+    typeOrRequest = typeOrRequest.type || typeOrRequest.leave_type || "";
+  }
+  const def = getAbsenceDef(typeOrRequest);
   if (def?.unit === "hours") return true;
-  const normalized = foldAbsenceText(type);
+  const normalized = foldAbsenceText(typeOrRequest);
   return normalized.includes("retard") || normalized === "depart" || normalized.includes("depart anticipe");
 }
 
@@ -17082,7 +17163,7 @@ function bindPageEvents() {
       .filter((item) => edsLeaveOverlaps(item, range));
     auditReportExport("export.absences", range, requests.length);
     downloadCsv(`absences_${range.start}_${range.end}.csv`, ["Nom", "Type", "Début", "Fin", "Durée", "Statut"],
-      requests.map((item) => [item.name || getUserName(), item.type, item.start, item.end, item.days || item.hours, item.status]));
+      requests.map((item) => [item.name || getUserName(), item.type, item.start, item.end, leaveIsHoursUnit(item) ? `${item.hours || 0} h` : `${item.days || 0} j`, item.status]));
   });
   document.querySelector("#export-retards")?.addEventListener("click", () => {
     const range = getEdsRange();

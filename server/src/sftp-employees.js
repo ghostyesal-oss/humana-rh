@@ -119,6 +119,7 @@ function headerKey(raw, seen) {
   if (text === "start time") return "startTime";
   if (text === "end time") return "endTime";
   if (text === "time unit") return "timeUnit";
+  if (text === "unit of time id") return "unitOfTimeId";
   if (text === "units") return "units";
   return "";
 }
@@ -569,6 +570,33 @@ function parseUnits(value) {
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
+function parseClockHours(value) {
+  const match = String(value || "").trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3] || 0);
+  if (hours > 23 || minutes > 59 || seconds > 59) return null;
+  return hours + minutes / 60 + seconds / 3600;
+}
+
+function hoursFromClockRange(startTime, endTime) {
+  const start = parseClockHours(startTime);
+  const end = parseClockHours(endTime);
+  if (start == null || end == null) return null;
+  let delta = end - start;
+  if (delta < 0) delta += 24;
+  if (!(delta > 0)) return null;
+  return Math.round(delta * 1e6) / 1e6;
+}
+
+function timeUnitIsHours(timeUnit, unitOfTimeId) {
+  const folded = foldText(timeUnit);
+  if (/heure|hour/.test(folded)) return true;
+  if (/jour|day/.test(folded)) return false;
+  return String(unitOfTimeId || "").replace(/\s+/g, "") === "05";
+}
+
 const ABSENCE_TYPE_MAP = {
   "paid leave": "Congés Payés",
   "conges payes": "Congés Payés",
@@ -638,10 +666,14 @@ export function absenceFromCells(cells, keys) {
   if (!matricule || !start) return null;
   const endDate = end < start ? start : end;
   const units = parseUnits(raw.units);
-  const hourly = /heure|hour/.test(foldText(raw.timeUnit));
-  const amount = Number.isFinite(units) && units > 0 ? units : null;
+  const hourly = timeUnitIsHours(raw.timeUnit, raw.unitOfTimeId);
   const span = inclusiveDays(start, endDate);
   const incidentName = String(raw.incidentName || "").trim() || "Absence";
+  const timedHours = hourly ? hoursFromClockRange(raw.startTime, raw.endTime) : null;
+  const hours = hourly ? (units ?? timedHours ?? 0) : 0;
+  const days = hourly
+    ? (hours > 0 ? Math.round((hours / 8) * 10000) / 10000 : span)
+    : (units ?? span);
   return {
     matricule,
     incidentId: String(raw.incidentId || "").trim(),
@@ -649,8 +681,8 @@ export function absenceFromCells(cells, keys) {
     leaveType: canonicalAbsenceType(incidentName),
     start,
     end: endDate,
-    days: hourly ? span : (amount ?? span),
-    hours: hourly ? (amount ?? 0) : 0,
+    days,
+    hours,
     unit: hourly ? "hours" : "days",
     key: ""
   };

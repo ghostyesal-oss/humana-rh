@@ -258,6 +258,45 @@ test("une absence est reliée au matricule et une ligne identique est ignorée",
   assert.equal(again.summary.insert, 0);
 });
 
+test("Time Unit hours couvre le retard, la permission et les absences horaires", () => {
+  const grid = [[
+    "HR ID", "External ID", "Incident ID", "Incident Name",
+    "Start Date", "End Date", "Start Time", "End Time", "Unit of Time ID", "Time Unit", "Units"
+  ], [
+    "10", "100", "INC-RET", "Retard", "2026-12-03", "2026-12-03", "09:00:00", "09:35:00", "05", "hours", "0.583333"
+  ], [
+    "10", "100", "INC-RET0", "Retard", "2026-12-04", "2026-12-04", "08:00:00", "08:22:00", "05", "hours", "0.000000"
+  ], [
+    "10", "100", "INC-PERM", "Permission manager", "2026-12-05", "2026-12-05", "14:00:00", "16:00:00", "05", "hours", "2.000000"
+  ], [
+    "10", "100", "INC-AJ", "Absence justifiée", "2026-12-08", "2026-12-08", "", "", "05", "hours", "4.000000"
+  ], [
+    "10", "100", "INC-AI", "Absence injustifiée", "2026-12-09", "2026-12-09", "12:30:00", "17:00:00", "05", "hours", "4.500000"
+  ], [
+    "10", "100", "INC-DEP", "Départ anticipé", "2026-12-10", "2026-12-10", "16:00:00", "17:00:00", "05", "hours", "1.000000"
+  ], [
+    "10", "100", "INC-CP", "Paid Leave", "2026-12-11", "2026-12-11", "", "", "04", "days", "0.500000"
+  ]];
+  const rows = absencesFromGrid(grid);
+  assert.equal(rows[0].unit, "hours");
+  assert.equal(rows[0].hours, 0.583333);
+  assert.equal(rows[0].leaveType, "RETARD");
+  assert.equal(rows[1].hours, 0.366667);
+  assert.equal(rows[2].unit, "hours");
+  assert.equal(rows[2].hours, 2);
+  assert.equal(rows[2].days, 0.25);
+  assert.equal(rows[2].leaveType, "ABS JUSTTIFIER");
+  assert.equal(rows[3].hours, 4);
+  assert.equal(rows[3].days, 0.5);
+  assert.equal(rows[4].hours, 4.5);
+  assert.equal(rows[4].leaveType, "ABS INJUSTIFIER");
+  assert.equal(rows[5].hours, 1);
+  assert.equal(rows[5].leaveType, "DEPART");
+  assert.equal(rows[6].unit, "days");
+  assert.equal(rows[6].days, 0.5);
+  assert.equal(rows[6].hours, 0);
+});
+
 test("les noms VAL_ABS Core RH sont convertis vers les types Daylyx", () => {
   const expected = {
     "Paid Leave": "Congés Payés",
