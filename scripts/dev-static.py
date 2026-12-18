@@ -11,6 +11,10 @@ KEEP_FILES = {"config.js"}
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def do_GET(self):
         self._maybe_redirect() or super().do_GET()
 

@@ -137,6 +137,36 @@ function onsiteInDept(assign, people, date, dept, skip) {
   }).length;
 }
 
+function preferQuotaInsideRange(assign, people, dates, skip, preferStart, preferEnd) {
+  if (!preferStart || !preferEnd) return;
+  const inside = (date) => date >= preferStart && date <= preferEnd;
+  const canMoveToOfficeDay = (date, person) => {
+    const present = people.filter((row) => (
+      row.dept === person.dept && !skip.has(`${row.id}|${date}`) && assign[`${row.id}|${date}`]
+    ));
+    if (present.length < 2) return true;
+    return present.some((row) => row.id !== person.id && assign[`${row.id}|${date}`] === "PR");
+  };
+  datesByWeek(dates).forEach((weekDates) => {
+    people.forEach((person) => {
+      const outsideTt = weekDates.filter((date) => (
+        !inside(date) && assign[`${person.id}|${date}`] === "TT" && !skip.has(`${person.id}|${date}`)
+      ));
+      outsideTt.forEach((from) => {
+        const to = weekDates.find((date) => (
+          inside(date)
+          && assign[`${person.id}|${date}`] === "PR"
+          && !skip.has(`${person.id}|${date}`)
+          && canMoveToOfficeDay(date, person)
+        ));
+        if (!to) return;
+        assign[`${person.id}|${from}`] = "PR";
+        assign[`${person.id}|${to}`] = "TT";
+      });
+    });
+  });
+}
+
 function rebalanceWeeklyQuota(assign, people, dates, skip) {
   const editable = new Set(dates);
   const weekSource = [...dates];
@@ -179,8 +209,9 @@ function rebalanceWeeklyQuota(assign, people, dates, skip) {
 /**
  * @param {Array<{id: string, dept: string}>} people
  * @param {string[]} workDates ISO dates à générer (Mon–Fri)
- * @param {{ year: number, monthIndex: number, skip?: Set<string>, locked?: Record<string, "TT"|"PR"> }} options
+ * @param {{ year: number, monthIndex: number, skip?: Set<string>, locked?: Record<string, "TT"|"PR">, preferStart?: string, preferEnd?: string }} options
  *        locked = jours déjà planifiés d'une semaine à cheval (`${userId}|${date}`)
+ *        preferStart/preferEnd = mois affiché : le quota de la semaine y est placé quand la semaine a assez de jours
  * @returns {Record<string, "TT"|"PR">} map `${userId}|${date}`
  */
 export function assignTtRotation(people, workDates, options = {}) {
@@ -210,5 +241,7 @@ export function assignTtRotation(people, workDates, options = {}) {
   ensureOfficeOccupied(assign, sorted, dates, skip, countDates);
   rebalanceWeeklyQuota(assign, sorted, dates, skip);
   ensureOfficeOccupied(assign, sorted, dates, skip, countDates);
+  rebalanceWeeklyQuota(assign, sorted, dates, skip);
+  preferQuotaInsideRange(assign, sorted, dates, skip, options.preferStart, options.preferEnd);
   return assign;
 }

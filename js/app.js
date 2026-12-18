@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h48";
+const PAGE_MODULE_REV = "h50";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -12825,6 +12825,44 @@ function ensureTtOfficeOccupied(assign, people, dates, skip, countDates) {
   });
 }
 
+function preferTtQuotaInsideMonth(assign, people, dates, skip, preferStart, preferEnd) {
+  if (!preferStart || !preferEnd) return;
+  const inside = (date) => date >= preferStart && date <= preferEnd;
+  const canMoveToOfficeDay = (date, person) => {
+    const present = people.filter((row) => (
+      row.dept === person.dept && !skip.has(`${row.id}|${date}`) && assign[`${row.id}|${date}`]
+    ));
+    if (present.length < 2) return true;
+    return present.some((row) => row.id !== person.id && assign[`${row.id}|${date}`] === "PR");
+  };
+  const groups = new Map();
+  dates.forEach((date) => {
+    const key = planningMondayKey(date);
+    if (!key) return;
+    if (!groups.has(key)) groups.set(key, []);
+    const bucket = groups.get(key);
+    if (!bucket.includes(date)) bucket.push(date);
+  });
+  groups.forEach((weekDates) => {
+    people.forEach((person) => {
+      const outsideTt = weekDates.filter((date) => (
+        !inside(date) && assign[`${person.id}|${date}`] === "TT" && !skip.has(`${person.id}|${date}`)
+      ));
+      outsideTt.forEach((from) => {
+        const to = weekDates.find((date) => (
+          inside(date)
+          && assign[`${person.id}|${date}`] === "PR"
+          && !skip.has(`${person.id}|${date}`)
+          && canMoveToOfficeDay(date, person)
+        ));
+        if (!to) return;
+        assign[`${person.id}|${from}`] = "PR";
+        assign[`${person.id}|${to}`] = "TT";
+      });
+    });
+  });
+}
+
 function rebalanceWeeklyTtQuota(assign, people, dates, skip) {
   const editable = new Set(dates);
   const groups = new Map();
@@ -12905,6 +12943,8 @@ function assignTtRotation(people, workDates, options = {}) {
   ensureTtOfficeOccupied(assign, sorted, workDates, skip, countDates);
   rebalanceWeeklyTtQuota(assign, sorted, workDates, skip);
   ensureTtOfficeOccupied(assign, sorted, workDates, skip, countDates);
+  rebalanceWeeklyTtQuota(assign, sorted, workDates, skip);
+  preferTtQuotaInsideMonth(assign, sorted, workDates, skip, options.preferStart, options.preferEnd);
   return assign;
 }
 
@@ -13064,10 +13104,11 @@ async function applyTtRotationMonth() {
   if (!canGeneratePlanning()) throw new Error("Seul le RH, le traffic manager ou le resource manager peut générer le planning.");
   const cursor = getPlanningCursor();
   const range = planningMonthRange(cursor);
-  const todayKey = companyDateKey();
-  const replaceFrom = range.start < todayKey ? todayKey : range.start;
-  const dates = planningTtWorkDates(cursor).filter((day) => day >= replaceFrom);
-  if (!dates.length) throw new Error("Aucun jour ouvré restant sur ce mois.");
+  const monthDates = planningTtWorkDates(cursor);
+  if (!monthDates.length) throw new Error("Aucun jour ouvré sur ce mois.");
+  const dates = overlappingWeekWorkdays(monthDates);
+  const replaceFrom = dates[0];
+  const replaceTo = dates[dates.length - 1];
   await preparePlanningGenerationData(dates);
   const profiles = getPlanningProfiles("all");
   if (!profiles.length) throw new Error("Aucun collaborateur sur le planning.");
@@ -13082,7 +13123,9 @@ async function applyTtRotationMonth() {
     year: cursor.getFullYear(),
     monthIndex: cursor.getMonth(),
     skip,
-    locked
+    locked,
+    preferStart: range.start,
+    preferEnd: range.end
   });
   const generated = [];
   profiles.forEach((profile) => {
@@ -13106,10 +13149,10 @@ async function applyTtRotationMonth() {
       });
     });
   });
-  const entries = [...keptPlanningAbsenceEntries(profiles, replaceFrom, range.end), ...generated];
+  const entries = [...keptPlanningAbsenceEntries(profiles, replaceFrom, replaceTo), ...generated];
   await savePlanningEntries(entries, {
     replaceFrom,
-    replaceTo: range.end,
+    replaceTo,
     userIds: profiles.map((profile) => profile.id),
     reload: false
   });
@@ -13118,7 +13161,7 @@ async function applyTtRotationMonth() {
   const keptCount = entries.length - generated.length;
   const keptNote = keptCount ? ` · ${keptCount} jour${keptCount > 1 ? "s" : ""} d'absence conservé${keptCount > 1 ? "s" : ""}` : "";
   planningState.dept = trafficVacationDept() || "all";
-  planningState.importNotice = `Rotation TT ${range.start.slice(0, 7)} : ${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${ttCount} jour${ttCount > 1 ? "s" : ""} TT · ${prCount} sur site · règle de chaque personne, sinon R&D 3 j et CS/CES 2 j · semaines à cheval incluses · bureau non vide${keptNote}.`;
+  planningState.importNotice = `Rotation TT ${range.start.slice(0, 7)} : ${profiles.length} agent${profiles.length > 1 ? "s" : ""} · ${ttCount} jour${ttCount > 1 ? "s" : ""} TT · ${prCount} sur site · quota vérifié chaque semaine (sinon R&D 3 j, CS/CES 2 j) · semaine à cheval comptée en entier · bureau non vide${keptNote}.`;
 }
 
 async function applyMassPlanning(formOrData) {

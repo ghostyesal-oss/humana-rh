@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   assignTtRotation,
   isValidatedLeaveStatus,
+  mondayKey,
   monthRotationOffset,
   ttQuotaForDept,
   ttWeekdaysForPerson
@@ -202,6 +203,54 @@ test("semaine à cheval CS : 1 TT le lundi 31 puis 1 TT le reste de la semaine",
   });
   const ttSep = september.filter((date) => assign[`c1|${date}`] === "TT").length;
   assert.equal(ttSep, 1);
+});
+
+test("chaque semaine du mois a le quota, y compris la semaine à cheval", () => {
+  const dates = [];
+  const cursor = new Date(2026, 10, 30);
+  const end = new Date(2027, 0, 1);
+  while (cursor <= end) {
+    const weekday = cursor.getDay();
+    if (weekday >= 1 && weekday <= 5) {
+      const month = String(cursor.getMonth() + 1).padStart(2, "0");
+      const day = String(cursor.getDate()).padStart(2, "0");
+      dates.push(`${cursor.getFullYear()}-${month}-${day}`);
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  const people = [
+    { id: "c1", dept: "cs" },
+    { id: "c2", dept: "cs" },
+    { id: "c3", dept: "cs" },
+    { id: "r1", dept: "rnd" },
+    { id: "r2", dept: "rnd" },
+    { id: "r3", dept: "rnd" },
+    { id: "r4", dept: "rnd" }
+  ];
+  const assign = assignTtRotation(people, dates, {
+    year: 2026,
+    monthIndex: 11,
+    preferStart: "2026-12-01",
+    preferEnd: "2026-12-31"
+  });
+  const weeks = new Map();
+  dates.forEach((date) => {
+    const key = mondayKey(date);
+    if (!weeks.has(key)) weeks.set(key, []);
+    weeks.get(key).push(date);
+  });
+  people.forEach((person) => {
+    const quota = person.dept === "rnd" ? 3 : 2;
+    weeks.forEach((weekDates, key) => {
+      const tt = weekDates.filter((date) => assign[`${person.id}|${date}`] === "TT").length;
+      assert.equal(tt, quota, `${person.id} semaine ${key}`);
+      const inside = weekDates.filter((date) => date >= "2026-12-01" && date <= "2026-12-31");
+      if (inside.length >= quota) {
+        const insideTt = inside.filter((date) => assign[`${person.id}|${date}`] === "TT").length;
+        assert.equal(insideTt, quota, `${person.id} dans décembre ${key}`);
+      }
+    });
+  });
 });
 
 test("statut congé validé (Validé / Approuve) sans matcher À valider", () => {
