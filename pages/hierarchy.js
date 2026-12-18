@@ -3,6 +3,13 @@
  */
 (function (H) {
   "use strict";
+
+  function chainStepLabel(index, total) {
+    if (index === total - 1) return "Vous";
+    if (index === total - 2) return "Manager";
+    return `N+${total - 1 - index}`;
+  }
+
   function hierarchyPage() {
     if (!H.isNavPageVisible("hierarchy")) {
       return `<article class="card"><p class="empty-state">L'onglet Hiérarchie n'est pas disponible pour votre profil.</p></article>`;
@@ -20,33 +27,42 @@
     const searchQuery = H.hierarchySearch.trim();
     const searching = Boolean(searchQuery);
     const displayTree = searching ? H.filterOrgTree(tree, searchQuery) : tree;
+    if (searching) H.prepareOrgSearchView(displayTree, searchQuery);
     const visibleCount = H.countOrgNodes(displayTree);
 
     return `
       <section class="hierarchy-grid" data-guide="hierarchy-line">
-        <article class="card">
-          ${H.cardHeading("Ma ligne hierarchique")}
-          <div class="chain-list">
+        <article class="card hierarchy-line-card">
+          ${H.cardHeading("Ma ligne hiérarchique")}
+          <ol class="chain-list">
             ${chain.map((profile, index) => `
-              <div class="chain-item ${profile.id === H.session.user.id ? "is-me" : ""}">
+              <li class="chain-item ${profile.id === H.session.user.id ? "is-me" : ""}">
                 ${H.avatarForProfile(profile, index, "org-avatar")}
                 <div>
+                  <small>${chainStepLabel(index, chain.length)}</small>
                   <strong>${H.escapeHtml(profile.full_name)}</strong>
                   <span>${H.escapeHtml(profile.job_title || "Collaborateur")}</span>
                 </div>
-              </div>`).join("")}
-          </div>
+              </li>`).join("")}
+          </ol>
           ${manager
             ? `<p class="hierarchy-meta">Votre manager : <strong>${H.escapeHtml(manager.full_name)}</strong></p>`
-            : `<p class="hierarchy-meta">Vous n'avez pas de manager assigne.</p>`}
+            : `<p class="hierarchy-meta">Vous n'avez pas de manager assigné.</p>`}
         </article>
-        <article class="card">
-          ${H.cardHeading("Mon équipe directe")}
+        <article class="card hierarchy-team-card">
+          <div class="card-heading">
+            <h3>Mon équipe directe</h3>
+            <span class="hierarchy-result-count">${directReports.length}</span>
+          </div>
           <div class="team-grid">
             ${directReports.length
-              ? directReports.map((profile) => `
-                <div class="team-card-wrap">
-                  ${H.renderOrgVignette(profile, { isMe: profile.id === H.session.user.id })}
+              ? directReports.map((profile, index) => `
+                <div class="team-chip">
+                  ${H.avatarForProfile(profile, index, "org-avatar")}
+                  <div>
+                    <strong>${H.escapeHtml(profile.full_name)}</strong>
+                    <span>${H.escapeHtml(profile.job_title || profile.job_family || "Collaborateur")}</span>
+                  </div>
                 </div>`).join("")
               : `<p class="empty-inline">Aucun collaborateur rattaché pour le moment.</p>`}
           </div>
@@ -71,7 +87,7 @@
           <button type="button" class="outline-button" id="org-expand-level">Développer un niveau</button>
           <button type="button" class="outline-button" id="org-collapse-all">Tout réduire</button>
         </div>
-        <p class="hierarchy-meta">Le schéma est replié. Développez une vignette pour afficher uniquement son équipe.</p>
+        <p class="hierarchy-meta" id="hierarchy-tree-hint">${searching ? "La recherche montre les managers au-dessus et toute l'équipe en dessous." : "Le schéma est replié. Développez une vignette pour afficher uniquement son équipe."}</p>
         <div class="org-tree" id="org-tree">
           ${displayTree.length
             ? displayTree.map((node) => H.renderOrgNode(node)).join("")

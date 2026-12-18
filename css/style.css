@@ -2620,6 +2620,10 @@ tbody tr:hover td { background: var(--surface-2); }
   gap: var(--s3);
 }
 
+.hierarchy-grid {
+  align-items: start;
+}
+
 .hours-grid,
 .balance-grid {
   display: grid;
@@ -4453,8 +4457,110 @@ tbody tr:hover td { background: var(--surface-2); }
   margin-top: 2px;
 }
 
+.hierarchy-grid .chain-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px 4px;
+  list-style: none;
+}
+
+.hierarchy-grid .chain-item,
+.hierarchy-grid .team-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  box-shadow: none;
+}
+
+.hierarchy-grid .chain-item {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.hierarchy-grid .chain-item::before,
+.hierarchy-grid .team-chip::before {
+  display: none;
+}
+
+.hierarchy-grid .chain-item.is-me {
+  border-color: rgba(0, 70, 254, 0.35);
+  background: var(--lime-muted);
+  box-shadow: inset 3px 0 0 var(--forest-mid);
+}
+
+.hierarchy-grid .chain-item .avatar.org-avatar,
+.hierarchy-grid .team-chip .avatar.org-avatar {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  font-size: 11px;
+  box-shadow: none;
+}
+
+.hierarchy-grid .chain-item small {
+  display: block;
+  margin-bottom: 1px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--forest-mid);
+}
+
+.hierarchy-grid .chain-item strong,
+.hierarchy-grid .team-chip strong {
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.hierarchy-grid .chain-item span,
+.hierarchy-grid .team-chip span {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
 .hierarchy-grid .team-grid {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 8px;
+  padding: 12px 16px 14px;
+}
+
+.hierarchy-grid .team-chip > div,
+.hierarchy-grid .chain-item > div {
+  min-width: 0;
+}
+
+.hierarchy-grid .team-chip strong,
+.hierarchy-grid .team-chip span,
+.hierarchy-grid .chain-item strong,
+.hierarchy-grid .chain-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hierarchy-grid .hierarchy-meta {
+  padding-top: 4px;
+  padding-bottom: 12px;
+}
+
+[data-theme="dark"] .hierarchy-grid .chain-item,
+[data-theme="dark"] .hierarchy-grid .team-chip {
+  background: rgba(26, 39, 64, 0.92);
+  border-color: rgba(59, 123, 255, 0.22);
+}
+
+[data-theme="dark"] .hierarchy-grid .chain-item.is-me {
+  background: rgba(0, 70, 254, 0.18);
 }
 
 .hierarchy-org-card .org-children > .org-branch:last-child::before {
@@ -9844,6 +9950,7 @@ button.presence-cell { cursor: pointer; }
   height: 44px;
 }
 
+.hierarchy-org-card .org-tree .org-vignette.is-search-match .org-vignette-badge,
 .hierarchy-org-card .org-tree .org-vignette.is-me .org-vignette-badge {
   box-shadow:
     0 0 0 3px rgba(0, 70, 254, 0.55),

@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h51";
+const PAGE_MODULE_REV = "h53";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -8238,11 +8238,10 @@ function filterOrgTree(nodes, query) {
   if (!query) return nodes;
 
   const visit = (node) => {
+    if (profileMatchesSearch(node, query)) return node;
     const children = node.children.map(visit).filter(Boolean);
-    if (profileMatchesSearch(node, query) || children.length) {
-      return { ...node, children };
-    }
-    return null;
+    if (!children.length) return null;
+    return { ...node, children };
   };
 
   return nodes.map(visit).filter(Boolean);
@@ -9517,6 +9516,7 @@ function getManagerChain(profiles, userId) {
 function renderOrgVignette(profile, options = {}) {
   const {
     isMe = false,
+    isMatch = false,
     hasTeam = false,
     teamCount = 0,
     collapsed = false
@@ -9533,7 +9533,7 @@ function renderOrgVignette(profile, options = {}) {
     : "";
 
   return `
-    <article class="org-vignette ${isMe ? "is-me" : ""} ${hasTeam ? "has-team" : ""}" title="${escapeHtml(`${profile.full_name} · ${job} · ${matricule} · ${bu}`)}">
+    <article class="org-vignette ${isMe ? "is-me" : ""} ${isMatch ? "is-search-match" : ""} ${hasTeam ? "has-team" : ""}" title="${escapeHtml(`${profile.full_name} · ${job} · ${matricule} · ${bu}`)}">
       <span class="org-vignette-badge" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="8" r="4.2"/><path d="M3.8 21.5c0-4.6 3.7-7.6 8.2-7.6s8.2 3 8.2 7.6z"/></svg></span>
       <div class="org-vignette-name">
         <strong>${escapeHtml(name.nom)}</strong>
@@ -9551,6 +9551,8 @@ function renderOrgVignette(profile, options = {}) {
 function renderOrgNode(node, options = {}) {
   const { depth = 0 } = options;
   const isMe = node.id === session?.user?.id;
+  const query = String(hierarchySearch || "").trim();
+  const isMatch = Boolean(query) && profileMatchesSearch(node, query);
   const hasChildren = node.children.length > 0;
   const isCollapsed = hasChildren && !expandedOrgNodes.has(node.id);
 
@@ -9559,6 +9561,7 @@ function renderOrgNode(node, options = {}) {
       <div class="org-node">
         ${renderOrgVignette(node, {
           isMe,
+          isMatch,
           hasTeam: hasChildren,
           teamCount: node.children.length,
           collapsed: isCollapsed
@@ -9578,13 +9581,43 @@ function expandVisibleOrgLevel(nodes) {
   });
 }
 
-function openOrgSearchPath(nodes, query) {
+function expandOrgBranch(nodes) {
   (nodes || []).forEach((node) => {
     if (!node.children?.length) return;
-    if (profileMatchesSearch(node, query)) return;
+    expandedOrgNodes.add(node.id);
+    expandOrgBranch(node.children);
+  });
+}
+
+function openOrgSearchPath(nodes, query) {
+  (nodes || []).forEach((node) => {
+    if (profileMatchesSearch(node, query)) {
+      expandOrgBranch([node]);
+      return;
+    }
+    if (!node.children?.length) return;
     expandedOrgNodes.add(node.id);
     openOrgSearchPath(node.children, query);
   });
+}
+
+function prepareOrgSearchView(nodes, query) {
+  expandedOrgNodes.clear();
+  if (String(query || "").trim()) openOrgSearchPath(nodes, query);
+}
+
+function revealOrgSearchMatch() {
+  const match = document.querySelector("#org-tree .org-vignette.is-search-match");
+  const branch = match?.closest(".org-branch");
+  (branch || match)?.scrollIntoView({ block: "center", inline: "center" });
+}
+
+function syncHierarchyTreeHint(query) {
+  const hint = document.querySelector("#hierarchy-tree-hint");
+  if (!hint) return;
+  hint.textContent = query
+    ? "La recherche montre les managers au-dessus et toute l'équipe en dessous."
+    : "Le schéma est replié. Développez une vignette pour afficher uniquement son équipe.";
 }
 
 function refreshOrgTree() {
@@ -9602,6 +9635,7 @@ function refreshOrgTree() {
   tree.innerHTML = displayTree.length
     ? displayTree.map((node) => renderOrgNode(node)).join("")
     : `<p class="empty-state">Aucun collaborateur ne correspond à votre recherche.</p>`;
+  syncHierarchyTreeHint(query);
   bindHierarchyOrgEvents();
 }
 
@@ -17564,6 +17598,8 @@ function bindPageEvents() {
       tree.innerHTML = displayTree.length
         ? displayTree.map((node) => renderOrgNode(node)).join("")
         : `<p class="empty-state">Aucun collaborateur ne correspond à votre recherche.</p>`;
+      syncHierarchyTreeHint(query);
+      if (query) revealOrgSearchMatch();
       bindHierarchyOrgEvents();
     });
   }
@@ -19429,6 +19465,7 @@ window.humanaStartDemo = function (persona) {
     profileSearchText,
     filterPlanningModel,
     filterOrgTree,
+    prepareOrgSearchView,
     pendingLeaveForValidator,
     privateFileLinkAttributes,
     profileById,
