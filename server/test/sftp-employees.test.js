@@ -598,6 +598,53 @@ test("une absence sans External ID retrouve le collaborateur par le HR ID enregi
   assert.equal(plan.summary.unknown, 0);
 });
 
+test("un numéro d'incident répété garde chaque période, pas seulement la dernière", () => {
+  const rows = absencesFromGrid([[
+    "HR ID", "External ID", "Incident No.", "Incident Name", "Units", "Start Date", "End Date"
+  ], [
+    "20473", "52 001_MA", "1", "Paid Leave", "1", "10/08/2026", "11/08/2026"
+  ], [
+    "20473", "52 001_MA", "1", "Paid Leave", "1", "17/12/2026", "18/12/2026"
+  ], [
+    "20473", "52 001_MA", "1", "Paid Leave", "1", "29/12/2026", "29/12/2026"
+  ], [
+    "20473", "52 001_MA", "1", "Paid Leave", "1", "30/12/2026", "30/12/2026"
+  ], [
+    "20473", "52 001_MA", "1", "Paid Leave", "1", "31/12/2026", "31/12/2026"
+  ], [
+    "20473", "52 001_MA", "1", "Paid Leave", "1", "13/07/2026", "17/07/2026"
+  ], [
+    "20473", "52 003_MA", "1", "Recovery France", "1", "03/12/2026", "04/12/2026"
+  ], [
+    "20473", "52 003_MA", "1", "Recovery France", "1", "24/12/2026", "24/12/2026"
+  ]]);
+  assert.equal(rows.length, 8);
+  assert.equal(rows[0].incidentId, "");
+  assert.equal(rows[0].start, "2026-08-10");
+  assert.equal(rows[7].start, "2026-12-24");
+  assert.equal(rows[7].leaveType, "Récupération");
+  const plan = planAbsenceSync(rows, [{ id: "p-20473", matricule: "20473" }], [{
+    id: "leave-last",
+    user_id: "p-20473",
+    core_incident_id: "1",
+    leave_type: "Récupération",
+    start_date: "2026-12-24",
+    end_date: "2026-12-24",
+    days: 1,
+    hours: 0,
+    unit: "days",
+    status: "Validé"
+  }]);
+  assert.equal(plan.summary.unknown, 0);
+  assert.equal(plan.summary.insert, 7);
+  assert.equal(plan.summary.update, 1);
+  const kept = plan.planned.map((item) => `${item.start_date}|${item.leave_type}`);
+  assert.equal(kept.filter((item) => item.startsWith("2026-12-24")).length, 1);
+  assert.ok(kept.some((item) => item.startsWith("2026-12-03")));
+  assert.ok(kept.some((item) => item.startsWith("2026-08-10")));
+  assert.ok(kept.some((item) => item.startsWith("2026-07-13")));
+});
+
 test("deux absences le même jour restent deux lignes", () => {
   const rows = absencesFromGrid([[
     "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"

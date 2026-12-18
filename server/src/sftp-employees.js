@@ -677,13 +677,16 @@ export function canonicalAbsenceType(name) {
   return raw;
 }
 
-function absenceKey(row) {
-  if (row.incidentId) return row.incidentId;
-  return [row.matricule, row.start, row.end, row.startTime || "", row.unit || "", row.leaveType || row.incidentName || ""].join("|");
+function stableIncidentId(value) {
+  const text = String(value || "").trim();
+  if (!text || /^\d+$/.test(text)) return "";
+  return text;
 }
 
-function absenceKeyIsFallback(value) {
-  return String(value || "").includes("|");
+function absenceKey(row) {
+  const identity = stableIncidentId(row.incidentId);
+  if (identity) return identity;
+  return [row.matricule, row.start, row.end, row.startTime || "", row.unit || "", row.leaveType || row.incidentName || ""].join("|");
 }
 
 export function absenceFromCells(cells, keys) {
@@ -712,7 +715,7 @@ export function absenceFromCells(cells, keys) {
   return {
     matricule: matricule || coreId,
     coreId,
-    incidentId: String(raw.incidentId || raw.incidentNo || "").trim(),
+    incidentId: stableIncidentId(raw.incidentId),
     incidentName,
     leaveType: canonicalAbsenceType(incidentName),
     start,
@@ -805,11 +808,11 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
       const sameDay = (byDay.get(day) || []).filter((item) => item.action !== "replaced");
       const reusable = sameDay.filter((item) => {
         if (item.core_incident_id === incoming.key) return true;
-        if (incoming.incidentId && !absenceKeyIsFallback(item.core_incident_id) && item.core_incident_id !== incoming.incidentId) {
-          return false;
-        }
-        if (!incoming.incidentId && !absenceKeyIsFallback(item.core_incident_id)) return false;
-        return sameDay.length === 1;
+        if (sameDay.length !== 1) return false;
+        const existingIdentity = stableIncidentId(item.core_incident_id);
+        const incomingIdentity = stableIncidentId(incoming.incidentId);
+        if (existingIdentity && incomingIdentity && existingIdentity !== incomingIdentity) return false;
+        return true;
       });
       if (reusable.length === 1) current = reusable[0];
     }
