@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h36";
+const PAGE_MODULE_REV = "h37";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -12167,17 +12167,42 @@ function planningAssignScopeLists() {
   return { departments, managers, people };
 }
 
+function planningProfileBu(profile) {
+  return String(profile?.division_name || "").trim();
+}
+
+function planningBuKey(value) {
+  return String(value || "").trim().toLocaleLowerCase("fr");
+}
+
+function planningRndBuOptions() {
+  const names = [...new Set(
+    getPlanningProfiles("rnd").map(planningProfileBu).filter(Boolean)
+  )].sort((left, right) => left.localeCompare(right, "fr"));
+  return names.length ? names : ["Retail", "Entreprise"];
+}
+
+function planningAssignShowsRndBu(scope, scopeValue) {
+  return (scope === "department" || scope === "shift") && String(scopeValue || "") === "rnd";
+}
+
 function resolvePlanningAssignProfiles(data) {
   const all = getPlanningProfiles("all");
   const scope = String(data.get("scope") || "shift");
   const value = String(data.get("scope_value") || "");
+  const bu = String(data.get("bu") || "");
+  const inRndBu = (profile) => {
+    if (!planningAssignShowsRndBu(scope, value) || !bu || bu === "all") return true;
+    if (bu === "__none__") return !planningProfileBu(profile);
+    return planningBuKey(planningProfileBu(profile)) === planningBuKey(bu);
+  };
   if (scope === "shift") {
     if (!value || value === "all") return all;
-    return all.filter((profile) => planningDeptOf(profile) === value);
+    return all.filter((profile) => planningDeptOf(profile) === value && inRndBu(profile));
   }
   if (scope === "department") {
     if (!value || value === "all") return all;
-    return all.filter((profile) => planningDeptOf(profile) === value);
+    return all.filter((profile) => planningDeptOf(profile) === value && inRndBu(profile));
   }
   if (scope === "manager") {
     return all.filter((profile) => profile.manager_id === value);
@@ -12871,11 +12896,12 @@ function renderPlanningAssignPanel() {
   const cibles = planningAssignCibleOptions();
   const scopeValue = assign.scopeValue || ((scope === "shift" || scope === "department") ? (trafficVacationDept() || cibles[0]?.id || "cs") : "");
   let valueOptions = "";
+  let selectedCible = scopeValue;
   if (scope === "shift" || scope === "department") {
-    const selected = cibles.some((item) => item.id === scopeValue)
+    selectedCible = cibles.some((item) => item.id === scopeValue)
       ? scopeValue
       : (trafficVacationDept() || cibles[0]?.id || "cs");
-    valueOptions = cibles.map((item) => `<option value="${item.id}"${item.id === selected ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("");
+    valueOptions = cibles.map((item) => `<option value="${item.id}"${item.id === selectedCible ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("");
   } else if (scope === "collaborator") {
     const selectedPerson = lists.people.some((item) => item.id === scopeValue)
       ? scopeValue
@@ -12888,6 +12914,18 @@ function renderPlanningAssignPanel() {
       ? lists.managers.map((item) => `<option value="${item.id}"${item.id === scopeValue ? " selected" : ""}>${escapeHtml(item.full_name)}</option>`).join("")
       : `<option value="">Aucun manager</option>`;
   }
+  const showRndBu = planningAssignShowsRndBu(scope, selectedCible);
+  const rndBus = showRndBu ? planningRndBuOptions() : [];
+  const rndHasEmptyBu = showRndBu && getPlanningProfiles("rnd").some((profile) => !planningProfileBu(profile));
+  const selectedBu = rndBus.some((name) => planningBuKey(name) === planningBuKey(assign.bu))
+    ? rndBus.find((name) => planningBuKey(name) === planningBuKey(assign.bu))
+    : (assign.bu === "__none__" && rndHasEmptyBu ? "__none__" : "all");
+  const buOptions = showRndBu
+    ? [`<option value="all"${selectedBu === "all" ? " selected" : ""}>Toutes les BU</option>`]
+      .concat(rndBus.map((name) => `<option value="${escapeHtml(name)}"${selectedBu === name ? " selected" : ""}>${escapeHtml(name)}</option>`))
+      .concat(rndHasEmptyBu ? [`<option value="__none__"${selectedBu === "__none__" ? " selected" : ""}>Sans BU</option>`] : [])
+      .join("")
+    : "";
   return `
     <details class="planning-assign"${planningState.assignOpen ? " open" : ""}>
       <summary>Affecter un planning (masse / équipe)</summary>
@@ -12906,6 +12944,13 @@ function renderPlanningAssignPanel() {
             <select name="scope_value" id="planning-assign-value">${valueOptions}</select>
           </label>
         </div>
+        ${showRndBu ? `
+        <div class="form-row">
+          <label>
+            BU
+            <select name="bu" id="planning-assign-bu">${buOptions}</select>
+          </label>
+        </div>` : ""}
         <div class="form-row">
           <label>
             Du
@@ -17264,6 +17309,7 @@ function bindPageEvents() {
     planningState._assignDraft = {
       scope: String(data.get("scope") || "shift"),
       scopeValue: String(data.get("scope_value") || ""),
+      bu: String(data.get("bu") || "all"),
       start: String(data.get("start") || ""),
       end: String(data.get("end") || ""),
       kind: String(data.get("kind") || "PR"),
@@ -17294,6 +17340,15 @@ function bindPageEvents() {
   document.querySelector("#planning-assign-scope")?.addEventListener("change", () => {
     snapshotAssign();
     planningState._assignDraft.scopeValue = "";
+    planningState._assignDraft.bu = "all";
+    planningState.assignOpen = true;
+    renderApp();
+  });
+  document.querySelector("#planning-assign-value")?.addEventListener("change", () => {
+    snapshotAssign();
+    if (!planningAssignShowsRndBu(planningState._assignDraft.scope, planningState._assignDraft.scopeValue)) {
+      planningState._assignDraft.bu = "all";
+    }
     planningState.assignOpen = true;
     renderApp();
   });
@@ -18454,13 +18509,13 @@ function hydrateDemoWorkspace() {
     { id: "u-thomas", email: "thomas.bernard@humaine.fr", full_name: "Thomas Bernard", job_title: "Responsable opérations", department: "Opérations", role: "manager", manager_id: "u-camille", matricule: "HUM-1042", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2020-01-15", leave_balance_cp: 24, leave_balance_rtt: 6 },
     { id: "u-sarah", email: "sarah.nguyen@humaine.fr", full_name: "Sarah Nguyen", job_title: "Responsable commercial", department: "Commercial", role: "manager", manager_id: "u-camille", matricule: "HUM-1088", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2019-09-01", leave_balance_cp: 24, leave_balance_rtt: 8 },
     { id: "u-lea", email: "lea.martin@humaine.fr", full_name: "Léa Martin", job_title: "Chargée de paie", department: "Ressources humaines", role: "rh", manager_id: "u-thomas", matricule: "HUM-1214", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-01-08", leave_balance_cp: 18, leave_balance_rtt: 5 },
-    { id: "u-hugo", email: "hugo.petit@humaine.fr", full_name: "Hugo Petit", job_title: "Ingénieur R&D", department: "R&D", role: "employee", manager_id: "u-thomas", matricule: "HUM-1307", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2023-06-12", leave_balance_cp: 18, leave_balance_rtt: 8 },
+    { id: "u-hugo", email: "hugo.petit@humaine.fr", full_name: "Hugo Petit", job_title: "Ingénieur R&D", department: "R&D", division_name: "Entreprise", role: "employee", manager_id: "u-thomas", matricule: "HUM-1307", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2023-06-12", leave_balance_cp: 18, leave_balance_rtt: 8 },
     { id: "u-nina", email: "nina.rossi@humaine.fr", full_name: "Nina Rossi", job_title: "Commerciale", department: "CES", role: "employee", manager_id: "u-sarah", matricule: "HUM-1420", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-11-02", leave_balance_cp: 4, leave_balance_rtt: 2 },
     { id: "u-karim", email: "karim.haddad@humaine.fr", full_name: "Karim Haddad", job_title: "Chef d'équipe commercial", department: "Commercial", role: "manager", manager_id: "u-sarah", matricule: "HUM-1190", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2021-04-05", leave_balance_cp: 22, leave_balance_rtt: 6 },
     { id: "u-julie", email: "julie.lambert@humaine.fr", full_name: "Julie Lambert", job_title: "Gestionnaire de paie", department: "Ressources humaines", role: "employee", manager_id: "u-lea", matricule: "HUM-1501", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2022-02-14", leave_balance_cp: 16, leave_balance_rtt: 5 },
     { id: "u-mehdi", email: "mehdi.benali@humaine.fr", full_name: "Mehdi Benali", job_title: "Assistant paie", department: "Ressources humaines", role: "employee", manager_id: "u-lea", matricule: "HUM-1502", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-09-02", leave_balance_cp: 12, leave_balance_rtt: 3 },
-    { id: "u-chloe", email: "chloe.dubois@humaine.fr", full_name: "Chloé Dubois", job_title: "Développeuse", department: "R&D", role: "employee", manager_id: "u-hugo", matricule: "HUM-1503", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2023-03-20", leave_balance_cp: 15, leave_balance_rtt: 6 },
-    { id: "u-lucas", email: "lucas.garcia@humaine.fr", full_name: "Lucas Garcia", job_title: "Testeur QA", department: "R&D", role: "employee", manager_id: "u-hugo", matricule: "HUM-1504", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2024-05-13", leave_balance_cp: 11, leave_balance_rtt: 4 },
+    { id: "u-chloe", email: "chloe.dubois@humaine.fr", full_name: "Chloé Dubois", job_title: "Développeuse", department: "R&D", division_name: "Retail", role: "employee", manager_id: "u-hugo", matricule: "HUM-1503", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2023-03-20", leave_balance_cp: 15, leave_balance_rtt: 6 },
+    { id: "u-lucas", email: "lucas.garcia@humaine.fr", full_name: "Lucas Garcia", job_title: "Testeur QA", department: "R&D", division_name: "Entreprise", role: "employee", manager_id: "u-hugo", matricule: "HUM-1504", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2024-05-13", leave_balance_cp: 11, leave_balance_rtt: 4 },
     { id: "u-ines", email: "ines.lefevre@humaine.fr", full_name: "Inès Lefèvre", job_title: "Conseillère clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1505", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-01-06", leave_balance_cp: 8, leave_balance_rtt: 2 },
     { id: "u-paul", email: "paul.roux@humaine.fr", full_name: "Paul Roux", job_title: "Conseiller clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1506", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-03-17", leave_balance_cp: 7, leave_balance_rtt: 2 },
     { id: "u-emma", email: "emma.fontaine@humaine.fr", full_name: "Emma Fontaine", job_title: "Commerciale", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1507", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2023-10-09", leave_balance_cp: 14, leave_balance_rtt: 4 },
