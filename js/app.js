@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h37";
+const PAGE_MODULE_REV = "h38";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -7238,14 +7238,17 @@ function leaveTypeKey(type) {
   if (def?.key) return def.key;
   const normalized = foldAbsenceText(type);
   if (normalized.includes("rtt")) return "rtt";
-  if (normalized.includes("recup")) return "recup";
-  if (normalized.includes("special") || normalized.includes("deces") || normalized.includes("mariage") || normalized.includes("circoncision")) return "special";
-  if (normalized.includes("maladie") || normalized.includes("justifi")) return "justified";
+  if (normalized.includes("recup") || normalized.includes("recovery")) return "recup";
+  if (normalized.includes("special") || normalized.includes("deces") || normalized.includes("death") || normalized.includes("mariage") || normalized.includes("circoncision") || normalized.includes("operation conjoint")) return "special";
+  if (normalized.includes("maladie") || normalized.includes("sick") || normalized.includes("justifi") || normalized.includes("permission")) return "justified";
+  if (normalized.includes("injustifi")) return "unjustified";
   if (normalized.includes("retard") || normalized.includes("depart")) return "hours";
   if (normalized.includes("sans solde")) return "unpaid";
   if (normalized.includes("matern")) return "maternity";
   if (normalized.includes("patern")) return "paternity";
-  if (normalized.includes("paye") || normalized.includes("conges payes")) return "cp";
+  if (normalized.includes("paye") || normalized.includes("conges payes") || normalized.includes("paid leave")) return "cp";
+  if (normalized.includes("deplacement") || normalized.includes("travel")) return "travel";
+  if (normalized.includes("mise a pied") || normalized.includes("suspension")) return "suspension";
   return null;
 }
 
@@ -11474,6 +11477,9 @@ function planningLeaveCode(type) {
   const text = foldAbsenceText(type);
   if (text.includes("telework") || text.includes("teletravail")) return "TT";
   if (text.includes("paid leave") || text.includes("paidleave")) return "CP";
+  if (text.includes("recovery") || text.includes("recup")) return "RC";
+  if (text.includes("sick leave") || text.includes("permission")) return "AJ";
+  if (text.includes("death")) return "SP";
   if (text.includes("retard")) return "RE";
   if (text.includes("depart")) return "DP";
   const key = leaveTypeKey(type);
@@ -11484,7 +11490,7 @@ function planningLeaveCode(type) {
   if (key === "cp") return "CP";
   if (key === "unpaid") return "SS";
   if (key === "recup" || key === "rtt") return "RC";
-  if (key === "travel") return "DE";
+  if (key === "travel") return text.includes("tele") ? "TT" : "DE";
   if (key === "suspension") return "MP";
   if (key === "special") return "SP";
   if (text) return "AJ";

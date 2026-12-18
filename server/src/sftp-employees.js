@@ -569,6 +569,56 @@ function parseUnits(value) {
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
+const ABSENCE_TYPE_MAP = {
+  "paid leave": "Congés Payés",
+  "conges payes": "Congés Payés",
+  retard: "RETARD",
+  "absence justifiee": "ABS JUSTTIFIER",
+  "abs justtifier": "ABS JUSTTIFIER",
+  "permission manager": "ABS JUSTTIFIER",
+  "sick leave": "ABS JUSTTIFIER",
+  "recovery france": "Récupération",
+  "recovery morocco": "Récupération",
+  recuperation: "Récupération",
+  teleworking: "Télétravail",
+  teletravail: "Télétravail",
+  "absence injustifiee": "ABS INJUSTIFIER",
+  "abs injustifier": "ABS INJUSTIFIER",
+  "depart anticipe": "DEPART",
+  depart: "DEPART",
+  deplacement: "Déplacement",
+  "conge sans solde j": "Congé Sans Solde",
+  "conge sans solde": "Congé Sans Solde",
+  "mariage salarie": "Mariage salarié",
+  "paternity leave": "Conges Paternite",
+  "conges paternite": "Conges Paternite",
+  "maternity leave": "Conge Maternite",
+  "conge maternite": "Conge Maternite",
+  "death in the family (2 days)": "Décès 2 Jours",
+  "death in the family (3 days)": "Décès 3 Jours",
+  "deces 2 jours": "Décès 2 Jours",
+  "deces 3 jours": "Décès 3 Jours",
+  "operation conjoint / enfant": "Opération conjoint / Enfant",
+  "accident du travail": "Accident du travail",
+  circoncision: "Circoncision",
+  "mise a pied": "MISE A PIED"
+};
+
+export function canonicalAbsenceType(name) {
+  const raw = String(name || "").trim();
+  const key = foldText(raw).replace(/\s+/g, " ");
+  if (!key) return "Absence";
+  if (ABSENCE_TYPE_MAP[key]) return ABSENCE_TYPE_MAP[key];
+  if (key.startsWith("recovery ") || key.startsWith("recuperation")) return "Récupération";
+  if (key.includes("death in the family") && key.includes("3")) return "Décès 3 Jours";
+  if (key.includes("death in the family") && key.includes("2")) return "Décès 2 Jours";
+  if (key.includes("paid leave")) return "Congés Payés";
+  if (key.includes("sick leave")) return "ABS JUSTTIFIER";
+  if (key.includes("paternity")) return "Conges Paternite";
+  if (key.includes("maternity")) return "Conge Maternite";
+  return raw;
+}
+
 function absenceKey(row) {
   if (row.incidentId) return row.incidentId;
   return [row.matricule, row.start, row.end, foldText(row.incidentName)].join("|");
@@ -591,10 +641,12 @@ export function absenceFromCells(cells, keys) {
   const hourly = /heure|hour/.test(foldText(raw.timeUnit));
   const amount = Number.isFinite(units) && units > 0 ? units : null;
   const span = inclusiveDays(start, endDate);
+  const incidentName = String(raw.incidentName || "").trim() || "Absence";
   return {
     matricule,
     incidentId: String(raw.incidentId || "").trim(),
-    incidentName: String(raw.incidentName || "").trim() || "Absence",
+    incidentName,
+    leaveType: canonicalAbsenceType(incidentName),
     start,
     end: endDate,
     days: hourly ? span : (amount ?? span),
@@ -628,7 +680,7 @@ export function absencesFromGrid(grid) {
 function absenceChanged(current, incoming) {
   const start = dateKey(current.start_date);
   const end = dateKey(current.end_date);
-  return current.leave_type !== incoming.incidentName
+  return current.leave_type !== (incoming.leaveType || incoming.incidentName)
     || start !== incoming.start
     || end !== incoming.end
     || Number(current.days || 0) !== Number(incoming.days || 0)
@@ -664,7 +716,7 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
         id: `new:${id}`,
         user_id: person.id,
         core_incident_id: incoming.key,
-        leave_type: incoming.incidentName,
+        leave_type: incoming.leaveType || canonicalAbsenceType(incoming.incidentName),
         start_date: incoming.start,
         end_date: incoming.end,
         days: incoming.days,
@@ -685,7 +737,7 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
       summary.update += 1;
       current.action = "update";
     }
-    current.leave_type = incoming.incidentName;
+    current.leave_type = incoming.leaveType || canonicalAbsenceType(incoming.incidentName);
     current.start_date = incoming.start;
     current.end_date = incoming.end;
     current.days = incoming.days;

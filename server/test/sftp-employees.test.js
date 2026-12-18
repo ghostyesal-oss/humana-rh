@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   absencesFromGrid,
+  canonicalAbsenceType,
   employeesFromGrid,
   fileKind,
   filesInOrder,
@@ -255,6 +256,48 @@ test("une absence est reliée au matricule et une ligne identique est ignorée",
   }]);
   assert.equal(again.summary.skip, 1);
   assert.equal(again.summary.insert, 0);
+});
+
+test("les noms VAL_ABS Core RH sont convertis vers les types Daylyx", () => {
+  const expected = {
+    "Paid Leave": "Congés Payés",
+    Retard: "RETARD",
+    "Absence justifiée": "ABS JUSTTIFIER",
+    "Recovery France": "Récupération",
+    Teleworking: "Télétravail",
+    "Absence injustifiée": "ABS INJUSTIFIER",
+    "Départ anticipé": "DEPART",
+    Déplacement: "Déplacement",
+    "Recovery Morocco": "Récupération",
+    "Congé sans solde J": "Congé Sans Solde",
+    "Mariage salarié": "Mariage salarié",
+    "Permission manager": "ABS JUSTTIFIER",
+    "Paternity Leave": "Conges Paternite",
+    "Death in the Family (3 days)": "Décès 3 Jours",
+    "Sick Leave": "ABS JUSTTIFIER",
+    "Death in the Family (2 days)": "Décès 2 Jours",
+    "Maternity Leave": "Conge Maternite",
+    "Opération Conjoint / Enfant": "Opération conjoint / Enfant",
+    "Accident du travail": "Accident du travail",
+    Circoncision: "Circoncision",
+    "Mise à pied": "MISE A PIED"
+  };
+  Object.entries(expected).forEach(([source, mapped]) => {
+    assert.equal(canonicalAbsenceType(source), mapped, source);
+  });
+  const grid = [[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "10", "100", "INC-PAID", "Paid Leave", "2026-12-01", "2026-12-01", "Days", "1"
+  ], [
+    "10", "100", "INC-REC", "Recovery France", "2026-12-02", "2026-12-02", "Days", "1"
+  ]];
+  const rows = absencesFromGrid(grid);
+  assert.equal(rows[0].incidentName, "Paid Leave");
+  assert.equal(rows[0].leaveType, "Congés Payés");
+  const plan = planAbsenceSync(rows, [{ id: "p-lea", matricule: "100" }], []);
+  assert.equal(plan.planned[0].leave_type, "Congés Payés");
+  assert.equal(plan.planned[1].leave_type, "Récupération");
 });
 
 test("les fichiers FileZilla sont classés EMP, MNG et VAL_ABS, du plus ancien au plus récent", () => {
