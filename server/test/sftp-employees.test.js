@@ -248,7 +248,7 @@ test("une absence est reliée au matricule et une ligne identique est ignorée",
   const again = planAbsenceSync(rows, [{ id: "p-lea", matricule: "100" }], [{
     id: "leave-1",
     user_id: "p-lea",
-    core_incident_id: "INC-1",
+    core_incident_id: first.planned[0].core_incident_id,
     leave_type: "Congés Payés",
     start_date: "2026-12-01",
     end_date: "2026-12-02",
@@ -656,7 +656,50 @@ test("deux absences le même jour restent deux lignes", () => {
   const plan = planAbsenceSync(rows, [{ id: "p-lea", matricule: "100" }], []);
   assert.equal(plan.summary.insert, 2);
   assert.equal(plan.planned.length, 2);
-  assert.deepEqual(plan.planned.map((item) => item.core_incident_id).sort(), ["INC-AJ", "INC-TT"]);
+  assert.equal(new Set(plan.planned.map((item) => item.core_incident_id)).size, 2);
+  assert.ok(plan.planned.every((item) => item.core_incident_id.includes("INC-AJ") || item.core_incident_id.includes("INC-TT")));
+});
+
+test("Cutoff Date, Start Date et End Date gardent chaque période", () => {
+  assert.deepEqual(
+    mapCoreHeaders(["CutoffDate", "StartDate", "EndDate", "HR ID"]),
+    ["cutoffDate", "startDate", "endDate", "coreId"]
+  );
+  const rows = absencesFromGrid([[
+    "HR ID", "External ID", "Incident ID", "Incident Name", "Cutoff Date", "Start Date", "End Date", "Time Unit", "Units"
+  ], [
+    "20473", "52 001_MA", "INC-20473", "Paid Leave", "05/12/2026", "10/08/2026", "11/08/2026", "Days", "2"
+  ], [
+    "20473", "52 001_MA", "INC-20473", "Paid Leave", "05/12/2026", "17/12/2026", "18/12/2026", "Days", "2"
+  ], [
+    "20473", "52 003_MA", "INC-20473", "Recovery France", "05/12/2026", "03/12/2026", "04/12/2026", "Days", "2"
+  ], [
+    "20473", "52 003_MA", "INC-20473", "Recovery France", "24/12/2026", "", "", "Days", "1"
+  ]]);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].cutoff, "2026-12-05");
+  assert.equal(rows[0].start, "2026-08-10");
+  assert.equal(rows[0].end, "2026-08-11");
+  assert.equal(rows[3].start, "2026-12-24");
+  assert.equal(rows[3].end, "2026-12-24");
+  assert.equal(new Set(rows.map((row) => row.key)).size, 4);
+  const plan = planAbsenceSync(rows, [{ id: "p-20473", matricule: "20473" }], [{
+    id: "leave-one",
+    user_id: "p-20473",
+    core_incident_id: "INC-20473",
+    leave_type: "Congés Payés",
+    start_date: "2026-08-10",
+    end_date: "2026-08-11",
+    days: 2,
+    hours: 0,
+    unit: "days",
+    status: "Validé"
+  }]);
+  assert.equal(plan.summary.unknown, 0);
+  assert.equal(plan.summary.insert, 3);
+  assert.equal(plan.summary.update, 1);
+  const starts = plan.planned.map((item) => item.start_date).sort();
+  assert.deepEqual(starts, ["2026-08-10", "2026-12-03", "2026-12-17", "2026-12-24"]);
 });
 
 test("une date ABS avec l'heure reste sur le jour du fichier", () => {

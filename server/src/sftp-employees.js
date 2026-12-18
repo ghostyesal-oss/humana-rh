@@ -64,7 +64,11 @@ export function dateKey(value) {
 function headerKey(raw, seen) {
   const text = foldText(raw).replace(/[_/]+/g, " ").replace(/\s+/g, " ").replace(/\.+$/g, "");
   if (!text || text === "changes" || text === "cambios" || text === "tipo de registro") return "";
-  if (text === "fecha de corte" || text === "cut-off date" || text === "cutoff date" || text === "cut off date") return "recordModifiedAt";
+  const compact = text.replace(/\s+/g, "");
+  if (
+    text === "fecha de corte" || text === "cut-off date" || text === "cutoff date" || text === "cut off date"
+    || compact === "cutoffdate" || compact === "fechadecorte"
+  ) return "cutoffDate";
   if (text === "manager hr id" || text === "manager person id" || text === "id persona manager") return "managerCoreId";
   if (text === "hr id" || text === "person id" || text === "id persona") return "coreId";
   if (text === "identificador" || text === "identifier") return "identifier";
@@ -132,8 +136,18 @@ function headerKey(raw, seen) {
   if (text === "incident id") return "incidentId";
   if (text === "incident no" || text === "incident number" || text === "incident num") return "incidentNo";
   if (text === "incident name" || text === "nom incident" || text === "type absence") return "incidentName";
-  if (text === "start date" || text === "date debut" || text === "date de debut") return "startDate";
-  if (text === "end date" || text === "date fin" || text === "date de fin") return "endDate";
+  if (
+    text === "start date" || text.endsWith(" start date") || text === "date debut" || text === "date de debut"
+    || text === "fecha inicio" || text === "fecha de inicio"
+    || compact === "startdate" || compact === "absencestartdate" || compact === "incidentstartdate"
+    || compact === "datedebut" || compact === "datededebut" || compact === "fechainicio"
+  ) return "startDate";
+  if (
+    text === "end date" || text.endsWith(" end date") || text === "date fin" || text === "date de fin"
+    || text === "fecha fin" || text === "fecha de fin"
+    || compact === "enddate" || compact === "absenceenddate" || compact === "incidentenddate"
+    || compact === "datefin" || compact === "datedefin" || compact === "fechafin"
+  ) return "endDate";
   if (text === "start time") return "startTime";
   if (text === "end time") return "endTime";
   if (text === "time unit") return "timeUnit";
@@ -262,7 +276,7 @@ export function employeeFromCells(cells, keys, today) {
     variable_gross_salary: parseMoney(raw.variableGross),
     cnss_number: raw.cnssNumber || "",
     mutuelle_number: raw.mutuelleNumber || "",
-    record_modified_at: parseHrDate(raw.recordModifiedAt),
+    record_modified_at: parseHrDate(raw.recordModifiedAt) || parseHrDate(raw.cutoffDate),
     treatment_name: raw.treatmentName || "",
     org_unit_name: raw.orgUnitName || "",
     employee_age: parseAge(raw.employeeAge),
@@ -684,9 +698,16 @@ function stableIncidentId(value) {
 }
 
 function absenceKey(row) {
-  const identity = stableIncidentId(row.incidentId);
-  if (identity) return identity;
-  return [row.matricule, row.start, row.end, row.startTime || "", row.unit || "", row.leaveType || row.incidentName || ""].join("|");
+  return [
+    stableIncidentId(row.incidentId),
+    row.matricule || "",
+    row.cutoff || "",
+    row.start || "",
+    row.end || "",
+    row.startTime || "",
+    row.unit || "",
+    row.leaveType || row.incidentName || ""
+  ].join("|");
 }
 
 export function absenceFromCells(cells, keys) {
@@ -699,9 +720,12 @@ export function absenceFromCells(cells, keys) {
   });
   const matricule = personMatricule(raw);
   const coreId = cleanId(raw.coreId);
-  const start = parseHrDate(raw.startDate);
-  const end = parseHrDate(raw.endDate) || start;
+  const cutoff = parseHrDate(raw.cutoffDate) || parseHrDate(raw.recordModifiedAt);
+  const startRaw = parseHrDate(raw.startDate);
+  const endRaw = parseHrDate(raw.endDate);
+  const start = startRaw || cutoff;
   if ((!matricule && !coreId) || !start) return null;
+  const end = endRaw || startRaw || cutoff;
   const endDate = end < start ? start : end;
   const units = parseUnits(raw.units);
   const hourly = timeUnitIsHours(raw.timeUnit, raw.unitOfTimeId);
@@ -718,6 +742,7 @@ export function absenceFromCells(cells, keys) {
     incidentId: stableIncidentId(raw.incidentId),
     incidentName,
     leaveType: canonicalAbsenceType(incidentName),
+    cutoff,
     start,
     startTime: String(raw.startTime || "").trim(),
     end: endDate,
@@ -734,7 +759,7 @@ export function absencesFromGrid(grid) {
   let keys = [];
   for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
     const mapped = mapCoreHeaders(rows[index]);
-    if ((mapped.includes("matricule") || mapped.includes("coreId")) && (mapped.includes("startDate") || mapped.includes("incidentName"))) {
+    if ((mapped.includes("matricule") || mapped.includes("coreId")) && (mapped.includes("startDate") || mapped.includes("cutoffDate") || mapped.includes("incidentName"))) {
       headerAt = index;
       keys = mapped;
       break;
@@ -805,7 +830,7 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
     let current = state.get(id);
     if (!current) {
       const day = `${person.id}|${incoming.start}|${incoming.end}`;
-      const sameDay = (byDay.get(day) || []).filter((item) => item.action !== "replaced");
+      const sameDay = (byDay.get(day) || []).filter((item) => item.action === "keep");
       const reusable = sameDay.filter((item) => {
         if (item.core_incident_id === incoming.key) return true;
         if (sameDay.length !== 1) return false;
