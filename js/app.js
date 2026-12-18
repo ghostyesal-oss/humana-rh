@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h38";
+const PAGE_MODULE_REV = "h40";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -179,9 +179,10 @@ const PRIVACY_PUNCH_DAYS = 1100;
 const PRIVACY_PUNCH_LIMIT = 5000;
 const OWN_LEAVE_MONTHS = 18;
 const OWN_HR_LIMIT = 200;
+const OWN_LEAVE_LIMIT = 2000;
 const OWN_DOCS_LIMIT = 80;
 const TEAM_PUNCH_LIMIT = 8000;
-const TEAM_LEAVE_LIMIT = 500;
+const TEAM_LEAVE_LIMIT = 4000;
 const PLANNING_ENTRY_LIMIT = 15000;
 let adminUserQuery = "";
 let adminUserFormOpen = false;
@@ -3491,8 +3492,21 @@ function toDateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
+function leaveDateKey(value) {
+  if (!value) return "";
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return toDateKey(value);
+  const text = String(value).trim();
+  const match = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : "";
+}
+
 function parseLocalDate(dateStr) {
-  const [year, month, day] = String(dateStr).split("-").map(Number);
+  const key = leaveDateKey(dateStr);
+  if (key) {
+    const [year, month, day] = key.split("-").map(Number);
+    return new Date(year, month - 1, day);
+  }
+  const [year, month, day] = String(dateStr || "").split("-").map(Number);
   return new Date(year, month - 1, day);
 }
 
@@ -3506,8 +3520,8 @@ function normalizeTeamLeaveRequest(row) {
     id: row.id,
     userId: row.user_id || row.userId,
     type: row.leave_type || row.type,
-    start: row.start_date || row.start,
-    end: row.end_date || row.end,
+    start: leaveDateKey(row.start_date || row.start),
+    end: leaveDateKey(row.end_date || row.end || row.start_date || row.start),
     days: row.days,
     hours: row.hours,
     unit: row.unit,
@@ -3599,11 +3613,16 @@ function getCalendarLeaveRequests() {
     : stored.filter((request) => (request.userId || request.user_id) === session?.user?.id);
   const own = visibleToMe
     .filter((request) => isLeaveStatusVisible(request.status))
-    .map((request) => ({
-      ...request,
-      userId: session?.user?.id,
-      name: getUserName()
-    }));
+    .map((request) => {
+      const userId = request.userId || request.user_id || session?.user?.id;
+      return {
+        ...request,
+        userId,
+        start: leaveDateKey(request.start || request.start_date),
+        end: leaveDateKey(request.end || request.end_date || request.start || request.start_date),
+        name: request.name || profileById(userId)?.full_name || (userId === session?.user?.id ? getUserName() : "Collaborateur")
+      };
+    });
 
   if (!canViewTeamLeaveCalendar()) return own;
 
@@ -3619,8 +3638,10 @@ function getCalendarLeaveRequests() {
 }
 
 function isDateInLeaveRange(dayKey, start, end) {
-  const dayTime = parseLocalDate(dayKey).getTime();
-  return dayTime >= parseLocalDate(start).getTime() && dayTime <= parseLocalDate(end).getTime();
+  const day = leaveDateKey(dayKey);
+  const from = leaveDateKey(start);
+  const to = leaveDateKey(end) || from;
+  return Boolean(day && from && to && day >= from && day <= to);
 }
 
 function getLeaveEventsForDay(dayKey, requests) {
@@ -4725,7 +4746,7 @@ function renderUserAccountSection() {
         <form id="admin-user-form" class="feature-form admin-user-assign-form">
           <input type="hidden" name="profile_id" value="${editingProfile?.id || ""}">
           <input type="hidden" name="invite_id" value="${editingInvite?.id || ""}">
-          <p class="hierarchy-meta">L'adresse, le nom, le poste, l'équipe, le solde de congés, la date d'entrée et le grade viennent de Core RH. Ils ne se modifient pas ici.</p>
+          <p class="hierarchy-meta">L'adresse, le nom, le poste, la BU, le solde de congés, la date d'entrée et le grade viennent de Core RH. Ils ne se modifient pas ici.</p>
           <label>
             Adresse e-mail
             <input type="email" name="email" required value="${escapeHtml(editing?.email || "")}" ${editingProfile ? "readonly" : ""}>
@@ -4740,8 +4761,8 @@ function renderUserAccountSection() {
               <input type="text" value="${escapeHtml(editing?.job_title || "—")}" readonly>
             </label>
             <label>
-              Équipe
-              <input type="text" value="${escapeHtml(editing?.department || "—")}" readonly>
+              BU
+              <input type="text" value="${escapeHtml(editing?.division_name || "—")}" readonly>
             </label>
           </div>
           <div class="form-row">
@@ -5531,8 +5552,8 @@ function getLeaveRequests() {
       id: request.id,
       userId: request.user_id,
       type: request.leave_type,
-      start: request.start_date,
-      end: request.end_date,
+      start: leaveDateKey(request.start_date),
+      end: leaveDateKey(request.end_date || request.start_date),
       days: request.days,
       hours: request.hours,
       unit: request.unit,
@@ -14552,7 +14573,7 @@ async function fetchOrgDirectoryRows() {
 const PAGE_COLLECTIONS = {
   home: ["punches", "events", "hrAlerts", "planningEntries"],
   pointeuse: ["punches", "gta", "planningEntries"],
-  leave: ["leave", "teamLeave"],
+  leave: ["org", "leave", "teamLeave"],
   attestations: ["attestations", "documents"],
   events: ["events", "birthdays"],
   hierarchy: ["org"],
@@ -14665,7 +14686,7 @@ async function loadOwnLeave() {
     .eq("user_id", userId)
     .gte("end_date", from)
     .order("created_at", { ascending: false })
-    .limit(OWN_HR_LIMIT);
+    .limit(OWN_LEAVE_LIMIT);
   if (leaveRes.error) throw leaveRes.error;
   appData.leaveRequests = leaveRes.data || [];
 }
