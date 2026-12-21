@@ -127,9 +127,20 @@ app.use("/api", csrf({
   }
 }));
 
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, name: "auth" });
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 1500, name: "auth", keyBy: "ip" });
+const csrfLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 1500, name: "csrf", keyBy: "ip" });
 const writeLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, name: "write" });
-const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 600, name: "api" });
+const apiUserLimiter = rateLimit({ windowMs: 60 * 1000, max: 600, name: "api-user" });
+const apiAnonLimiter = rateLimit({ windowMs: 60 * 1000, max: 400, name: "api-anon", keyBy: "ip" });
+const apiOfficeLimiter = rateLimit({ windowMs: 60 * 1000, max: 12000, name: "api-office", keyBy: "ip" });
+
+function attachSessionUser(req, _res, next) {
+  if (!req.user?.sub) {
+    const payload = readToken(req);
+    if (payload?.sub && sessionRemainingMs(payload) > 0) req.user = payload;
+  }
+  next();
+}
 
 function limitMutations(req, res, next) {
   if (String(req.body?.op || "select") === "select") return next();
@@ -137,10 +148,16 @@ function limitMutations(req, res, next) {
 }
 app.use("/api", (req, res, next) => {
   if (req.path === "/health") return next();
-  return apiLimiter(req, res, next);
+  return apiOfficeLimiter(req, res, next);
+});
+app.use("/api", attachSessionUser);
+app.use("/api", (req, res, next) => {
+  if (req.path === "/health") return next();
+  if (req.user?.sub) return apiUserLimiter(req, res, next);
+  return apiAnonLimiter(req, res, next);
 });
 
-app.get("/api/auth/csrf", authLimiter, (req, res) => {
+app.get("/api/auth/csrf", csrfLimiter, (req, res) => {
   res.json({ csrfToken: req.csrfToken() });
 });
 

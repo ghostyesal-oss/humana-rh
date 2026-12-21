@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h74";
+const PAGE_MODULE_REV = "h75";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -1991,7 +1991,7 @@ function getFirstAccessiblePage() {
 }
 
 function canViewTeamLeaveCalendar() {
-  return usesDatabase() && (hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead());
+  return canAccessPage("leave") && usesDatabase() && (hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead());
 }
 
 function getDirectReportProfiles() {
@@ -4184,7 +4184,7 @@ async function setDirectorPresence(input) {
 }
 
 async function loadCompanyEvents() {
-  if (!usesDatabase()) {
+  if (!usesDatabase() || !canAccessPage("events")) {
     appData.companyEvents = [];
     return;
   }
@@ -15481,6 +15481,10 @@ async function loadOwnPunches() {
 }
 
 async function loadOwnLeave() {
+  if (!canAccessPage("leave")) {
+    appData.leaveRequests = [];
+    return;
+  }
   const userId = session.user.id;
   const from = ownListWindow() ? dateKeyMonthsAgo(60) : dateKeyMonthsAgo(OWN_LEAVE_MONTHS);
   const leaveRes = await supabaseClient
@@ -15495,6 +15499,11 @@ async function loadOwnLeave() {
 }
 
 async function loadOwnAttestations() {
+  if (!canAccessPage("attestations")) {
+    appData.attestationRequests = [];
+    appData.salaryAdvanceRequests = [];
+    return;
+  }
   const userId = session.user.id;
   const teamIds = [userId, ...getDescendantProfiles().map((profile) => profile.id)];
   const scopeAll = hasOrgWideAccess() || canApproveHrRequests();
@@ -15579,15 +15588,19 @@ async function loadPendingInvites() {
 
 async function loadDocumentsAndPayslips() {
   const userId = session.user.id;
-    const [docsRes, payslipsRes] = await Promise.all([
-      supabaseClient.from("hr_documents").select("*").order("published_at", { ascending: false }).limit(OWN_DOCS_LIMIT),
-      supabaseClient.from("payslips").select("*").eq("user_id", userId)
-        .order("period_year", { ascending: false })
-        .order("period_month", { ascending: false })
-        .limit(OWN_DOCS_LIMIT)
-    ]);
-    if (!docsRes.error) appData.hrDocuments = docsRes.data || [];
-    if (!payslipsRes.error) appData.payslips = payslipsRes.data || [];
+  const docsPromise = canAccessPage("documents")
+    ? supabaseClient.from("hr_documents").select("*").order("published_at", { ascending: false }).limit(OWN_DOCS_LIMIT)
+    : Promise.resolve({ data: [], error: null });
+  const [docsRes, payslipsRes] = await Promise.all([
+    docsPromise,
+    supabaseClient.from("payslips").select("*").eq("user_id", userId)
+      .order("period_year", { ascending: false })
+      .order("period_month", { ascending: false })
+      .limit(OWN_DOCS_LIMIT)
+  ]);
+  if (!docsRes.error) appData.hrDocuments = docsRes.data || [];
+  else appData.hrDocuments = [];
+  if (!payslipsRes.error) appData.payslips = payslipsRes.data || [];
 }
 
 async function loadCollection(key, { force = false } = {}) {
@@ -15707,7 +15720,11 @@ async function loadCollection(key, { force = false } = {}) {
       }
       break;
     case "planningEntries":
-      await loadPlanningEntries();
+      if (canAccessPage("planning") || canViewGlobal() || canViewReports() || canViewTeamPunches()) {
+        await loadPlanningEntries();
+      } else {
+        await loadPlanningEntries({ userIds: [session.user.id] });
+      }
       break;
     case "edsPayroll":
       if (canEditEdsPayroll() || canViewEdsPayrollColumns()) await loadEdsPayroll();

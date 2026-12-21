@@ -630,6 +630,29 @@ test("authz: salarié, manager, admin", async (t) => {
     );
   });
 
+  await t.test("API: Visibilité/Lecture documents bloquent la lecture", async () => {
+    await adminQuery(
+      `update public.profiles
+       set module_access = $2::jsonb, tabs_unlocked = true
+       where id = $1`,
+      [A, JSON.stringify({
+        documents: { visible: false, read: false, write: false },
+        leave: { visible: true, read: true, write: true }
+      })]
+    );
+    await assert.rejects(
+      () => runQuery(empA, { table: "hr_documents", op: "select" }),
+      (error) => error.status === 403
+    );
+    const leave = await runQuery(empA, {
+      table: "leave_requests",
+      op: "select",
+      filters: [{ op: "eq", column: "id", value: LEAVE_A }]
+    });
+    assert.equal(leave.data?.[0]?.id, LEAVE_A);
+    await adminQuery("update public.profiles set module_access = null where id = $1", [A]);
+  });
+
   await t.test("logout: bumpSessionEpoch incrémente pour un salarié", async () => {
     const { rows: before } = await adminQuery(
       "select session_epoch from public.profiles where id = $1",

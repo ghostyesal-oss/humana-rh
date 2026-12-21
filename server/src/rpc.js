@@ -1,6 +1,7 @@
 import { adminQuery, logSensitiveAccess, withAdmin, withUser } from "./db.js";
 import { salaryAdvanceQuotaFor } from "./salary-advance.js";
 import { processForgottenClockOuts } from "./auto-clock-out.js";
+import { actorCanRead } from "./module-access.js";
 
 function rpcMissing(name) {
   return { data: null, error: { message: `Could not find the function public.${name}` } };
@@ -168,10 +169,31 @@ function sanitizePlanningEntry(row) {
   };
 }
 
+async function loadRpcActor(user) {
+  if (user?.role === "creator") return { role: "creator", bypass: true, module_access: null, tabs_unlocked: true };
+  const result = await adminQuery(
+    "select role, module_access, tabs_unlocked from public.profiles where id = $1",
+    [user.sub]
+  );
+  const row = result.rows[0] || {};
+  return {
+    role: row.role || user.role,
+    module_access: row.module_access && typeof row.module_access === "object" ? row.module_access : null,
+    tabs_unlocked: row.tabs_unlocked
+  };
+}
+
 async function importPlanningEntries(user, args) {
   const role = String(user?.role || "").toLowerCase();
   if (!["admin", "creator", "manager", "traffic"].includes(role)) {
     denied("Seul un manager, un traffic manager ou un administrateur peut importer le planning.");
+  }
+  const actor = await loadRpcActor(user);
+  if (!actorCanRead(actor, "planning")) {
+    denied("Droit d'écriture manquant sur Planning.");
+  }
+  if (actor.module_access && !actor.bypass && !actor.module_access.planning?.write) {
+    denied("Droit d'écriture manquant sur Planning.");
   }
   const raw = Array.isArray(args.entries) ? args.entries : [];
   if (raw.length > MAX_PLANNING_BATCH) {
@@ -512,7 +534,11 @@ async function ibiAccess(user) {
   return { data: { allowed }, error: null };
 }
 
-async function upcomingBirthdays() {
+async function upcomingBirthdays(user) {
+  const actor = await loadRpcActor(user);
+  if (!actorCanRead(actor, "events") && !actorCanRead(actor, "home")) {
+    return { data: [], error: null };
+  }
   const sql = `
     with bounds as (
       select (now() at time zone 'Africa/Casablanca')::date as today
@@ -546,7 +572,7 @@ async function upcomingBirthdays() {
 }
 
 export async function runRpc(user, name, args) {
-  if (name === "upcoming_birthdays") return upcomingBirthdays();
+  if (name === "upcoming_birthdays") return upcomingBirthdays(user);
   if (name === "apply_pending_invite") return applyPendingInvite(user, args || {});
   if (name === "notify_auto_clock_out") return notifyAutoClockOut(user, args || {});
   if (name === "process_auto_clock_outs") {
@@ -558,6 +584,10 @@ export async function runRpc(user, name, args) {
   if (name === "audit_personal_export") return auditPersonalExport(user, args || {});
   if (name === "ibi_access") return ibiAccess(user);
   if (name === "salary_advance_quota") {
+    const actor = await loadRpcActor(user);
+    if (!actorCanRead(actor, "attestations")) {
+      return { data: null, error: { message: "Droit de lecture manquant." } };
+    }
     const result = await salaryAdvanceQuotaFor(user.sub, null);
     return {
       data: { ...result.quota, ok: result.ok, reason: result.reason },

@@ -6,6 +6,14 @@ import { assertSalaryAdvanceInsert } from "./salary-advance.js";
 import { edsClockMonth, edsCycleIsClosed, edsPayrollChangesClosedMonths } from "./eds-period.js";
 import { ensureEmployeeDirectory } from "./migrate.js";
 import { assertTextLimits } from "./text-limits.js";
+import {
+  TABLE_READ_MODULES,
+  TEAM_PLANNING_MODULES,
+  TEAM_PUNCH_MODULES,
+  actorCanRead,
+  actorCanReadAny,
+  actorCanWriteStored
+} from "./module-access.js";
 
 const tx = new AsyncLocalStorage();
 
@@ -605,11 +613,18 @@ async function applyReadScope(table, user, filters) {
     if (!(await callerPresenceAccess(user)).read) throw denied("Droit de lecture manquant sur Présence direction.");
     return filters;
   }
+  filters = await applyModuleReadScope(table, user, filters);
   const admin = isAdmin(user);
   const hr = isHr(user);
   if (table === "app_settings") {
-    if (admin) return filters;
-    if (canManageEdsPayroll(user)) {
+    if (admin) {
+      const actor = await loadActorAccess(user);
+      if (!actor.module_access || actorCanRead(actor, "admin")) return filters;
+      const keys = [...PUBLIC_APP_SETTING_KEYS];
+      if (actorCanRead(actor, "reports")) keys.push(EDS_PAYROLL_SETTING_KEY);
+      return [...filters, { op: "in", column: "key", value: keys }];
+    }
+    if (canManageEdsPayroll(user) && actorCanRead(await loadActorAccess(user), "reports")) {
       return [...filters, { op: "in", column: "key", value: [...PUBLIC_APP_SETTING_KEYS, EDS_PAYROLL_SETTING_KEY] }];
     }
     return [...filters, { op: "in", column: "key", value: PUBLIC_APP_SETTING_KEYS }];
@@ -778,35 +793,77 @@ async function prepareWriteRows(table, user, rows) {
 }
 
 async function loadActorAccess(user) {
-  if (user?.role === "creator") return { role: "creator", bypass: true, module_access: null };
+  if (user?.role === "creator") return { role: "creator", bypass: true, module_access: null, tabs_unlocked: true };
   try {
     const { rows } = await dbQuery(
-      "select role, module_access from public.profiles where id = $1",
+      "select role, module_access, tabs_unlocked from public.profiles where id = $1",
       [user.sub]
     );
     const row = rows[0] || {};
     const stored = row.module_access;
     return {
       role: row.role || user.role,
-      module_access: stored && typeof stored === "object" && !Array.isArray(stored) ? stored : null
+      module_access: stored && typeof stored === "object" && !Array.isArray(stored) ? stored : null,
+      tabs_unlocked: row.tabs_unlocked
     };
   } catch (error) {
-    if (!/module_access/i.test(String(error?.message || ""))) throw error;
-    return { role: user.role, module_access: null };
+    if (!/module_access|tabs_unlocked/i.test(String(error?.message || ""))) throw error;
+    return { role: user.role, module_access: null, tabs_unlocked: true };
   }
+}
+
+function filtersTargetSelf(filters, user, column) {
+  const list = Array.isArray(filters) ? filters : [];
+  const hits = list.filter((filter) => filter?.column === column);
+  if (!hits.length) return false;
+  return hits.every((filter) => filter.op === "eq" && String(filter.value || "") === String(user.sub || ""));
+}
+
+async function applyModuleReadScope(table, user, filters) {
+  const actor = await loadActorAccess(user);
+  if (table === "time_punches") {
+    if (filtersTargetSelf(filters, user, "user_id") || actorCanReadAny(actor, TEAM_PUNCH_MODULES)) return filters;
+    return [...filters, { op: "eq", column: "user_id", value: user.sub }];
+  }
+  if (table === "planning_entries") {
+    if (filtersTargetSelf(filters, user, "user_id") || actorCanReadAny(actor, TEAM_PLANNING_MODULES)) return filters;
+    return [...filters, { op: "eq", column: "user_id", value: user.sub }];
+  }
+  if (table === "punch_corrections" || table === "overtime_requests" || table === "activity_entries") {
+    if (actorCanRead(actor, "team-punches")) return filters;
+    return [...filters, { op: "eq", column: "user_id", value: user.sub }];
+  }
+  const modules = TABLE_READ_MODULES[table];
+  if (modules && !actorCanReadAny(actor, modules)) {
+    throw denied("Droit de lecture manquant.");
+  }
+  if (table === "app_settings") {
+    const wantsPayroll = (filters || []).some((filter) => {
+      if (filter?.column !== "key") return false;
+      if (filter.value === EDS_PAYROLL_SETTING_KEY) return true;
+      return Array.isArray(filter.value) && filter.value.includes(EDS_PAYROLL_SETTING_KEY);
+    });
+    if (wantsPayroll && !actorCanRead(actor, "reports") && !canManageEdsPayroll(user)) {
+      throw denied("Droit de lecture manquant sur Rapports EDS.");
+    }
+  }
+  return filters;
 }
 
 function actorCanWrite(actor, moduleId) {
   if (moduleId === "documents") {
     if (!["rh", "assistant_rh", "admin", "admin_auto"].includes(actor?.role)) return false;
-    if (actor.module_access) return Boolean(actor.module_access.documents?.write);
+    if (actor.module_access) return actorCanRead(actor, "documents") && Boolean(actor.module_access.documents?.write);
     return true;
   }
   if (!actor || actor.bypass || actor.role === "creator") return true;
   if (moduleId === "events") {
     return ["charge_com", "admin", "admin_auto", "rh", "assistant_rh"].includes(actor.role);
   }
-  if (actor.module_access) return Boolean(actor.module_access[moduleId]?.write);
+  if (actor.module_access) {
+    const storedWrite = actorCanWriteStored(actor, moduleId);
+    if (storedWrite !== null) return storedWrite;
+  }
   if (actor.role === "admin" || actor.role === "admin_auto") return true;
   if (moduleId === "pointeuse" || moduleId === "leave" || moduleId === "attestations") return true;
   if (moduleId === "planning" || moduleId === "team-punches") {
@@ -1448,6 +1505,8 @@ const QUERY_OPS = new Set(["select", "insert", "update", "delete", "upsert"]);
 
 async function selectAuditLog(user, body) {
   if (!isAdmin(user)) return { data: null, error: { message: "Accès refusé." } };
+  const actor = await loadActorAccess(user);
+  if (!actorCanRead(actor, "journal")) return { data: null, error: { message: "Droit de lecture manquant." } };
   const filters = Array.isArray(body?.filters) ? body.filters : [];
   const params = [];
   const parts = ["a.action not like '%.read'"];

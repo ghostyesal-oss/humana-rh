@@ -1,8 +1,13 @@
 const memory = new Map();
 
-function clientKey(req) {
+function clientIp(req) {
   const raw = req.ip || req.socket?.remoteAddress || "unknown";
-  const ip = String(raw).replace(/^::ffff:/, "");
+  return String(raw).replace(/^::ffff:/, "");
+}
+
+function clientKey(req, keyBy) {
+  const ip = clientIp(req);
+  if (keyBy === "ip") return ip;
   const user = String(req.user?.sub || "").trim();
   return user ? `${user}|${ip}` : ip;
 }
@@ -25,13 +30,14 @@ function hitMemory(key, now, windowSize) {
   return item;
 }
 
-export function rateLimit({ windowMs, max, name }) {
+export function rateLimit({ windowMs, max, name, keyBy }) {
   const windowSize = Math.max(1000, Number(windowMs) || 60000);
   const limit = Math.max(1, Number(max) || 60);
   const prefix = String(name || "api");
+  const mode = keyBy === "ip" ? "ip" : "user";
   return (req, res, next) => {
     const now = Date.now();
-    const key = `${prefix}:${clientKey(req)}`;
+    const key = `${prefix}:${clientKey(req, mode)}`;
     const item = hitMemory(key, now, windowSize);
     const remaining = Math.max(0, limit - item.count);
     res.setHeader("X-RateLimit-Limit", String(limit));

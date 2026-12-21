@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { withUser } from "./db.js";
+import { actorCanRead } from "./module-access.js";
 
 const ROOT = process.env.STORAGE_ROOT || "/data/storage";
 const BUCKETS = new Set(["hr-documents", "event-posters"]);
@@ -54,7 +55,19 @@ export async function assertCanReadStorage(user, bucket, filePath) {
     return cleaned;
   }
   const allowed = await withUser(user, async (client) => {
+    const actorRes = await client.query(
+      "select role, module_access, tabs_unlocked from public.profiles where id = $1",
+      [user.sub]
+    );
+    const row = actorRes.rows[0] || {};
+    const actor = {
+      role: row.role || user.role,
+      module_access: row.module_access && typeof row.module_access === "object" ? row.module_access : null,
+      tabs_unlocked: row.tabs_unlocked,
+      bypass: user?.role === "creator" || row.role === "creator"
+    };
     if (bucket === "event-posters") {
+      if (!actorCanRead(actor, "events")) return false;
       const { rows } = await client.query(
         "select 1 from public.company_events where poster_path = $1 limit 1",
         [cleaned]
@@ -66,6 +79,7 @@ export async function assertCanReadStorage(user, bucket, filePath) {
       [cleaned]
     );
     if (pay.rows.length) return true;
+    if (!actorCanRead(actor, "documents")) return false;
     const docs = await client.query(
       "select 1 from public.hr_documents where storage_path = $1 limit 1",
       [cleaned]

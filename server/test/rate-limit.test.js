@@ -43,3 +43,14 @@ test("rate-limit : deux comptes sur la même adresse ne partagent pas le quota",
   assert.equal(nextCount, 2);
   assert.equal(other.statusCode, 200);
 });
+
+test("rate-limit bureau : le plafond IP reste commun même avec des comptes distincts", () => {
+  const mw = rateLimit({ windowMs: 60_000, max: 1, name: "test-rl-office", keyBy: "ip" });
+  let nextCount = 0;
+  const next = () => { nextCount += 1; };
+  mw({ ip: "10.0.0.9", user: { sub: "user-a" } }, mockRes(), next);
+  const blocked = mockRes();
+  mw({ ip: "10.0.0.9", user: { sub: "user-b" } }, blocked, next);
+  assert.equal(nextCount, 1);
+  assert.equal(blocked.statusCode, 429);
+});

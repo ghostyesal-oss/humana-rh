@@ -32,16 +32,17 @@ function appPoolConfig() {
         : (process.env.APP_DATABASE_USER || "humana_app"),
       password,
       database,
-      max: 20
+      max: 40,
+      connectionTimeoutMillis: 10000
     };
   }
   if (parsed) {
-    return { connectionString: process.env.APP_DATABASE_URL, max: 20 };
+    return { connectionString: process.env.APP_DATABASE_URL, max: 40, connectionTimeoutMillis: 10000 };
   }
   if (process.env.NODE_ENV === "production") {
     throw new Error("APP_DATABASE_PASSWORD manquant: l'API ne doit pas parler en superuser.");
   }
-  return { connectionString: adminUrl, max: 20 };
+  return { connectionString: adminUrl, max: 40, connectionTimeoutMillis: 10000 };
 }
 
 export const adminPool = new pg.Pool({
