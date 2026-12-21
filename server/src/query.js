@@ -550,8 +550,11 @@ async function callerPresenceAccess(user) {
   const directionJob = privileged ? false : await callerHasDirectionJob(user);
   if (stored && Object.prototype.hasOwnProperty.call(stored, "presence")) {
     const item = stored.presence || {};
-    const write = Boolean(item.write);
-    return { read: write || Boolean(item.read), write };
+    const visible = Object.prototype.hasOwnProperty.call(item, "visible")
+      ? Boolean(item.visible)
+      : Boolean(item.read) || Boolean(item.write);
+    const write = visible && Boolean(item.write);
+    return { read: visible && (write || Boolean(item.read)), write };
   }
   if (stored) return privileged || directionJob ? { read: true, write: true } : { read: false, write: false };
   let audience = presenceAudience(role);

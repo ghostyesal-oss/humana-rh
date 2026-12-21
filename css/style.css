@@ -8435,7 +8435,7 @@ button.rnd-bu-hit:focus-visible {
 }
 .module-access-table th:nth-child(n + 2),
 .module-access-table td:nth-child(n + 2) {
-  width: 88px;
+  width: 92px;
   text-align: center;
 }
 .module-access-table small {

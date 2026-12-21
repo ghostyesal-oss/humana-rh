@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h73";
+const PAGE_MODULE_REV = "h74";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -508,7 +508,7 @@ function hasDirectionJob(profile) {
 
 function applyDirectionPresenceAccess(access, profile) {
   if (!access || !hasDirectionJob(profile)) return access;
-  access.presence = { read: true, write: true };
+  access.presence = { visible: true, read: true, write: true };
   return access;
 }
 
@@ -536,7 +536,7 @@ function moduleTemplateForRole(role, profile) {
   MODULE_ACCESS.forEach((mod) => {
     const write = Boolean(mod.write) && allowed.has(mod.id);
     const read = mod.read === "always" || write || nav[mod.id]?.[audience] !== false;
-    access[mod.id] = { read, write };
+    access[mod.id] = { visible: read, read, write };
   });
   return applyDirectionPresenceAccess(access, profile);
 }
@@ -544,8 +544,10 @@ function moduleTemplateForRole(role, profile) {
 function firstLoginModuleAccess() {
   const access = {};
   MODULE_ACCESS.forEach((mod) => {
+    const open = mod.id === "home" || mod.id === "pointeuse";
     access[mod.id] = {
-      read: mod.id === "home" || mod.id === "pointeuse",
+      visible: open,
+      read: open,
       write: mod.id === "pointeuse"
     };
   });
@@ -562,7 +564,9 @@ function explicitModuleAccess(profile) {
     const item = hasOwn ? (raw[mod.id] || {}) : (mod.id === "presence" ? presenceFallback : {});
     const write = Boolean(mod.write) && Boolean(item.write);
     const read = mod.read === "always" || write || Boolean(item.read);
-    access[mod.id] = { read, write };
+    const visible = mod.read === "always"
+      || (Object.prototype.hasOwnProperty.call(item, "visible") ? Boolean(item.visible) : read);
+    access[mod.id] = { visible, read, write };
   });
   return access;
 }
@@ -577,7 +581,7 @@ function moduleAccessForForm(profile) {
 }
 
 function moduleAccessOpensTabs(access) {
-  return MODULE_ACCESS.some((mod) => mod.id !== "home" && mod.id !== "pointeuse" && (access?.[mod.id]?.read || access?.[mod.id]?.write));
+  return MODULE_ACCESS.some((mod) => mod.id !== "home" && mod.id !== "pointeuse" && (access?.[mod.id]?.visible || access?.[mod.id]?.read || access?.[mod.id]?.write));
 }
 
 function readModuleAccessForm(data) {
@@ -585,7 +589,8 @@ function readModuleAccessForm(data) {
   MODULE_ACCESS.forEach((mod) => {
     const write = Boolean(mod.write) && data.get(`access_write_${mod.id}`) === "on";
     const read = mod.read === "always" || write || data.get(`access_read_${mod.id}`) === "on";
-    access[mod.id] = { read, write };
+    const visible = mod.read === "always" || read || data.get(`access_visible_${mod.id}`) === "on";
+    access[mod.id] = { visible, read: visible && read, write: visible && write };
   });
   return access;
 }
@@ -643,7 +648,7 @@ function canWriteModule(pageId, profile = appData.profile) {
 function canOpenAdmin() {
   if (isCreator() || isAdmin()) return true;
   const explicit = explicitModuleAccess(appData.profile);
-  if (explicit) return Boolean(explicit.admin?.read);
+  if (explicit) return Boolean(explicit.admin?.visible && explicit.admin?.read);
   return isHr();
 }
 
@@ -652,23 +657,25 @@ function renderModuleAccessEditor(profile) {
   const self = Boolean(profile?.id && profile.id === session?.user?.id);
   const rows = MODULE_ACCESS.map((mod) => {
     const item = access[mod.id] || {};
+    const lockVisible = mod.read === "always" || (self && mod.id === "admin");
     const lockRead = mod.read === "always" || (self && mod.id === "admin");
     const lockWrite = (self && mod.id === "admin")
       || (mod.id === "documents" && !canHoldDocumentShare(profile));
+    const visibleBox = `<input type="checkbox" name="access_visible_${mod.id}" ${item.visible || item.read ? "checked" : ""} ${lockVisible ? "disabled" : ""}>`;
     const readBox = `<input type="checkbox" name="access_read_${mod.id}" ${item.read ? "checked" : ""} ${lockRead ? "disabled" : ""}>`;
     const writeChecked = mod.id === "admin" && lockWrite ? true : Boolean(item.write);
     const writeBox = mod.write
       ? `<input type="checkbox" name="access_write_${mod.id}" ${writeChecked ? "checked" : ""} ${lockWrite ? "disabled" : ""}>`
       : "—";
     const hint = mod.write ? `<br><small>${escapeHtml(mod.write)}</small>` : "";
-    return `<tr><td>${escapeHtml(mod.label)}${hint}</td><td>${readBox}</td><td>${writeBox}</td></tr>`;
+    return `<tr><td>${escapeHtml(mod.label)}${hint}</td><td>${visibleBox}</td><td>${readBox}</td><td>${writeBox}</td></tr>`;
   }).join("");
   return `
     <div class="module-access">
-      <p class="hierarchy-meta">Choisir un rôle applique automatiquement ses droits Lecture / Écriture. Les cases restent modifiables ensuite. Décocher Lecture retire l'onglet. Cocher Écriture coche aussi Lecture.</p>
+      <p class="hierarchy-meta">Choisir un rôle applique automatiquement ses droits Visibilité / Lecture / Écriture. Les cases restent modifiables ensuite. Décocher Visibilité retire l'onglet. Cocher Lecture ou Écriture affiche aussi l'onglet. Cocher Écriture coche aussi Lecture.</p>
       <div class="table-wrap">
         <table class="module-access-table">
-          <thead><tr><th>Module</th><th>Lecture</th><th>Écriture</th></tr></thead>
+          <thead><tr><th>Module</th><th>Visibilité</th><th>Lecture</th><th>Écriture</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -679,10 +686,12 @@ function applyModuleAccessToForm(form, access) {
   if (!form || !access) return;
   MODULE_ACCESS.forEach((mod) => {
     const item = access[mod.id] || {};
+    const visible = form.querySelector(`[name="access_visible_${mod.id}"]`);
     const read = form.querySelector(`[name="access_read_${mod.id}"]`);
     const write = form.querySelector(`[name="access_write_${mod.id}"]`);
     if (write && !write.disabled) write.checked = Boolean(item.write);
     if (read && !read.disabled) read.checked = Boolean(item.read || item.write);
+    if (visible && !visible.disabled) visible.checked = Boolean(item.visible || item.read || item.write);
   });
 }
 
@@ -1556,6 +1565,8 @@ function isNavPageVisible(pageId) {
   if (hasFirstLoginTabs()) return pageId === "home" || pageId === "pointeuse";
   if (!NAV_VISIBILITY_PAGES.some((page) => page.id === pageId)) return true;
   if (isCreator()) return true;
+  const explicit = explicitModuleAccess(appData.profile);
+  if (explicit && explicit[pageId]) return Boolean(explicit[pageId].visible);
   if (!usesDatabase() && !demoMode) return true;
   const audience = getNavAudienceRole();
   return getNavVisibility()[pageId]?.[audience] !== false;
@@ -1794,7 +1805,7 @@ function hasDirectReports() {
 
 function canViewJournal() {
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
-  if (explicit) return Boolean(explicit.journal?.read);
+  if (explicit) return Boolean(explicit.journal?.visible && explicit.journal?.read);
   return Boolean(session?.user) && isNavPageVisible("journal");
 }
 
@@ -1890,14 +1901,14 @@ function canViewBank() {
 function canViewTeamPunches() {
   if (!isNavPageVisible("team-punches")) return false;
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
-  if (explicit) return Boolean(explicit["team-punches"]?.read);
+  if (explicit) return Boolean(explicit["team-punches"]?.visible && explicit["team-punches"]?.read);
   return (demoMode || usesDatabase())
     && (hasOrgWideAccess() || hasDirectReports());
 }
 
 function canViewGlobal() {
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
-  if (explicit) return Boolean(explicit.global?.read);
+  if (explicit) return Boolean(explicit.global?.visible && explicit.global?.read);
   return isNavPageVisible("global")
     && (demoMode || usesDatabase())
     && (hasOrgWideAccess() || hasDirectReports());
@@ -1905,7 +1916,7 @@ function canViewGlobal() {
 
 function canViewReports() {
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
-  if (explicit) return Boolean(explicit.reports?.read);
+  if (explicit) return Boolean(explicit.reports?.visible && explicit.reports?.read);
   const role = String(appData.profile?.role || "employee").toLowerCase();
   if (role === "employee" || role === "support") return false;
   return Boolean(session?.user) && isNavPageVisible("reports");
@@ -1913,7 +1924,7 @@ function canViewReports() {
 
 function canViewPlanning() {
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
-  if (explicit) return Boolean(explicit.planning?.read);
+  if (explicit) return Boolean(explicit.planning?.visible && explicit.planning?.read);
   return Boolean(session?.user) && isNavPageVisible("planning");
 }
 
@@ -1937,7 +1948,7 @@ function canAccessPage(pageId) {
   if (pageId === "creator") return isCreator() || (Boolean(session?.user || demoMode) && isNavPageVisible("creator"));
   if (pageId === "admin") {
     const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
-    if (explicit) return Boolean(explicit.admin?.read);
+    if (explicit) return Boolean(explicit.admin?.visible && explicit.admin?.read);
     return (isAdmin() || isHr()) && isNavPageVisible("admin");
   }
   if (pageId === "global") return canViewGlobal();
@@ -1949,12 +1960,12 @@ function canAccessPage(pageId) {
   if (pageId === "presence") {
     if (isCreator()) return true;
     const presenceAccess = explicitModuleAccess(appData.profile);
-    if (presenceAccess) return Boolean(presenceAccess.presence?.read);
+    if (presenceAccess) return Boolean(presenceAccess.presence?.visible && presenceAccess.presence?.read);
     if (isAdmin() || hasDirectionJob(appData.profile)) return true;
     return isNavPageVisible("presence");
   }
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
-  if (explicit) return Boolean(pages[pageId]) && Boolean(explicit[pageId]?.read);
+  if (explicit) return Boolean(pages[pageId]) && Boolean(explicit[pageId]?.visible && explicit[pageId]?.read);
   return Boolean(pages[pageId]) && isNavPageVisible(pageId);
 }
 
@@ -4626,9 +4637,13 @@ function parseUserAccountForm(data) {
   const moduleAccess = roleChanged && !adminModuleAccessCustomized
     ? moduleTemplateForRole(role, existing)
     : readModuleAccessForm(data);
-  if (profileId && profileId === session?.user?.id) moduleAccess.admin = { read: true, write: true };
+  if (profileId && profileId === session?.user?.id) moduleAccess.admin = { visible: true, read: true, write: true };
   if (!["rh", "assistant_rh", "admin", "admin_auto"].includes(role) && moduleAccess.documents) {
-    moduleAccess.documents = { read: Boolean(moduleAccess.documents.read), write: false };
+    moduleAccess.documents = {
+      visible: Boolean(moduleAccess.documents.visible || moduleAccess.documents.read),
+      read: Boolean(moduleAccess.documents.read),
+      write: false
+    };
   }
   return {
     email: String(data.get("email") || "").trim().toLowerCase(),
@@ -5792,17 +5807,29 @@ function bindUserAccountSection() {
   userForm?.addEventListener("change", (event) => {
     const target = event.target;
     if (!target?.name) return;
-    if (target.name.startsWith("access_write_") || target.name.startsWith("access_read_")) {
+    if (target.name.startsWith("access_write_") || target.name.startsWith("access_read_") || target.name.startsWith("access_visible_")) {
       adminModuleAccessCustomized = true;
     }
     if (target.name.startsWith("access_write_") && target.checked) {
-      const readName = "access_read_" + target.name.slice("access_write_".length);
-      const read = userForm.querySelector('[name="' + readName + '"]');
+      const moduleId = target.name.slice("access_write_".length);
+      const read = userForm.querySelector('[name="access_read_' + moduleId + '"]');
+      const visible = userForm.querySelector('[name="access_visible_' + moduleId + '"]');
       if (read && !read.disabled) read.checked = true;
+      if (visible && !visible.disabled) visible.checked = true;
+    }
+    if (target.name.startsWith("access_read_") && target.checked) {
+      const visible = userForm.querySelector('[name="access_visible_' + target.name.slice("access_read_".length) + '"]');
+      if (visible && !visible.disabled) visible.checked = true;
     }
     if (target.name.startsWith("access_read_") && !target.checked) {
-      const writeName = "access_write_" + target.name.slice("access_read_".length);
-      const write = userForm.querySelector('[name="' + writeName + '"]');
+      const write = userForm.querySelector('[name="access_write_' + target.name.slice("access_read_".length) + '"]');
+      if (write && !write.disabled) write.checked = false;
+    }
+    if (target.name.startsWith("access_visible_") && !target.checked) {
+      const moduleId = target.name.slice("access_visible_".length);
+      const read = userForm.querySelector('[name="access_read_' + moduleId + '"]');
+      const write = userForm.querySelector('[name="access_write_' + moduleId + '"]');
+      if (read && !read.disabled) read.checked = false;
       if (write && !write.disabled) write.checked = false;
     }
   });
@@ -16556,7 +16583,7 @@ const GUIDE_INNER = {
     { page: "journal", selector: "[data-guide='journal-table']", title: "Tableau", body: "Consultez l'entrée, la sortie, la durée et le statut de chaque session. Cliquez sur le titre d'une colonne pour la trier ou la filtrer. Le bouton « Plein écran » agrandit le tableau." }
   ],
   admin: [
-    { page: "admin", selector: "[data-guide='admin-users']", title: "Comptes", body: "Recherchez un compte par nom, rôle ou manager. Le bouton « Gérer » ouvre la fiche, où vous modifiez le rôle et l'équipe, et cochez les cases Lecture et Écriture pour chaque module." },
+    { page: "admin", selector: "[data-guide='admin-users']", title: "Comptes", body: "Recherchez un compte par nom, rôle ou manager. Le bouton « Gérer » ouvre la fiche, où vous modifiez le rôle et l'équipe, et cochez les cases Visibilité, Lecture et Écriture pour chaque module." },
     { page: "admin", selector: "[data-guide='admin-hours']", title: "Horaires", body: "Définissez le fuseau horaire de l'entreprise, ainsi que les heures d'entrée et de sortie de chaque département." }
   ],
   creator: [
