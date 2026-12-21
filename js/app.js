@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h64";
+const PAGE_MODULE_REV = "h65";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -4821,9 +4821,6 @@ function coreDossierLines(profile) {
     ["Contrat", profile.contract_type],
     ["Date d'ancienneté", profile.seniority_date ? formatDate(String(profile.seniority_date).slice(0, 10)) : ""],
     ["Catégorie d'emploi", profile.job_category],
-    ["Salaire brut fixe", profile.fixed_gross_salary == null || profile.fixed_gross_salary === "" ? "" : formatMad(profile.fixed_gross_salary)],
-    ["Salaire brut variable", profile.variable_gross_salary == null || profile.variable_gross_salary === "" ? "" : formatMad(profile.variable_gross_salary)],
-    ["Salaire", profile.salary == null || profile.salary === "" ? "" : formatMad(profile.salary)],
     ["Base de rémunération", profile.remuneration_base],
     ["Nom de la base", profile.remuneration_base_name],
     ["CNSS", profile.cnss_number],

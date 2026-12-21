@@ -82,7 +82,6 @@ export async function readBankAccount(user, req, rawProfileId) {
 
 export async function saveBankAccount(user, req, rawProfileId, input) {
   await assertAccess(user, req);
-  const profileId = profileIdOf(rawProfileId);
   const found = await adminQuery("select id from public.profiles where id = $1", [profileId]);
   if (!found.rows[0]) throw fail("Collaborateur inconnu.", 404);
   const record = parseRib(input);
