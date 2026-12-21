@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h65";
+const PAGE_MODULE_REV = "h70";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -430,6 +430,7 @@ const NAV_VISIBILITY_PAGES = [
   { id: "reports", label: "Rapports EDS" },
   { id: "leave", label: "Congés" },
   { id: "attestations", label: "Demande RH" },
+  { id: "documents", label: "Documents partagés" },
   { id: "planning", label: "Planning" },
   { id: "events", label: "Événements" },
   { id: "hierarchy", label: "Hiérarchie" },
@@ -467,6 +468,7 @@ function getDefaultNavVisibility() {
     reports: { admin: true, manager: true, employee: false },
     leave: { admin: true, manager: true, employee: true },
     attestations: { admin: true, manager: true, employee: true },
+    documents: { admin: true, manager: true, employee: true },
     planning: { admin: true, manager: true, employee: true },
     events: { admin: true, manager: true, employee: true },
     hierarchy: { admin: true, manager: true, employee: true },
@@ -482,6 +484,7 @@ const MODULE_ACCESS = [
   { id: "pointeuse", label: "Mon Quotidien Atlas", read: "always", write: "Enregistrer sa présence et demander une correction" },
   { id: "leave", label: "Congés", write: "Créer une demande" },
   { id: "attestations", label: "Demande RH", write: "Envoyer une demande" },
+  { id: "documents", label: "Documents partagés", write: "Partager un document" },
   { id: "hierarchy", label: "Hiérarchie" },
   { id: "presence", label: "Présence direction", write: "Indiquer sa présence" },
   { id: "events", label: "Événements", write: "Publier" },
@@ -493,11 +496,26 @@ const MODULE_ACCESS = [
   { id: "admin", label: "Administration", write: "Modifier les comptes et les droits" }
 ];
 
-function moduleTemplateForRole(role) {
+function hasDirectionJob(profile) {
+  const title = String(profile?.job_title || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return title.includes("directeur") || title.includes("directrice") || title.includes("director");
+}
+
+function applyDirectionPresenceAccess(access, profile) {
+  if (!access || !hasDirectionJob(profile)) return access;
+  access.presence = { read: true, write: true };
+  return access;
+}
+
+function moduleTemplateForRole(role, profile) {
   const value = String(role || "employee").toLowerCase();
   const audience = navKeyForRole(value);
   const nav = normalizeNavVisibility(null);
   const allWrites = MODULE_ACCESS.filter((mod) => mod.write).map((mod) => mod.id);
+  const creatorWrites = allWrites.filter((id) => id !== "documents");
   const writes = {
     employee: ["pointeuse", "leave", "attestations"],
     talent_acquisition: ["pointeuse", "leave", "attestations"],
@@ -505,11 +523,11 @@ function moduleTemplateForRole(role) {
     support: ["pointeuse", "leave", "attestations"],
     manager: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
     traffic: ["pointeuse", "leave", "attestations", "planning", "team-punches"],
-    rh: ["pointeuse", "leave", "attestations", "planning", "team-punches", "reports", "events", "admin"],
-    assistant_rh: ["pointeuse", "leave", "attestations", "planning", "team-punches", "reports", "events", "admin"],
+    rh: ["pointeuse", "leave", "attestations", "documents", "planning", "team-punches", "reports", "events", "admin"],
+    assistant_rh: ["pointeuse", "leave", "attestations", "documents", "planning", "team-punches", "reports", "events", "admin"],
     admin: allWrites,
     admin_auto: allWrites,
-    creator: allWrites
+    creator: creatorWrites
   };
   const allowed = new Set(writes[value] || writes.employee);
   const access = {};
@@ -518,7 +536,7 @@ function moduleTemplateForRole(role) {
     const read = mod.read === "always" || write || nav[mod.id]?.[audience] !== false;
     access[mod.id] = { read, write };
   });
-  return access;
+  return applyDirectionPresenceAccess(access, profile);
 }
 
 function firstLoginModuleAccess() {
@@ -535,7 +553,7 @@ function firstLoginModuleAccess() {
 function explicitModuleAccess(profile) {
   const raw = profile?.module_access;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const presenceFallback = moduleTemplateForRole(profile?.role || "employee").presence || {};
+  const presenceFallback = moduleTemplateForRole(profile?.role || "employee", profile).presence || {};
   const access = {};
   MODULE_ACCESS.forEach((mod) => {
     const hasOwn = Object.prototype.hasOwnProperty.call(raw, mod.id);
@@ -553,7 +571,7 @@ function moduleAccessForForm(profile) {
   if (profile && profile.tabs_unlocked === false && !isAdministratorRole(profile.role)) {
     return firstLoginModuleAccess();
   }
-  return moduleTemplateForRole(profile?.role || "employee");
+  return moduleTemplateForRole(profile?.role || "employee", profile);
 }
 
 function moduleAccessOpensTabs(access) {
@@ -580,7 +598,16 @@ function legacyModuleWrite(role, pageId) {
   if (pageId === "events") return ["charge_com", "rh", "assistant_rh"].includes(value);
   if (pageId === "reports") return value === "rh" || value === "assistant_rh" || payrollEmails().includes(currentUserEmail());
   if (pageId === "admin") return value === "rh" || value === "assistant_rh";
+  if (pageId === "documents") return ["rh", "assistant_rh", "admin", "admin_auto"].includes(value);
   return false;
+}
+
+function canHoldDocumentShare(profile) {
+  return ["rh", "assistant_rh", "admin", "admin_auto"].includes(String(profile?.role || "").toLowerCase());
+}
+
+function canShareHrDocuments(profile = appData.profile) {
+  return canWriteModule("documents", profile);
 }
 
 function canManageEvents(profile = appData.profile) {
@@ -592,6 +619,19 @@ function canManageEvents(profile = appData.profile) {
 
 function canWriteModule(pageId, profile = appData.profile) {
   if (pageId === "events") return canManageEvents(profile);
+  if (pageId === "documents") {
+    if (!canHoldDocumentShare(profile)) return false;
+    const explicit = explicitModuleAccess(profile);
+    if (explicit) return Boolean(explicit.documents?.write);
+    return true;
+  }
+  if (pageId === "presence") {
+    if (isCreator() && (!profile?.id || profile.id === appData.profile?.id)) return true;
+    const explicit = explicitModuleAccess(profile);
+    if (explicit) return Boolean(explicit.presence?.write);
+    if (isAdministratorRole(profile?.role)) return true;
+    return hasDirectionJob(profile);
+  }
   if (isCreator()) return true;
   const explicit = explicitModuleAccess(profile);
   if (explicit) return Boolean(explicit[pageId]?.write);
@@ -611,10 +651,12 @@ function renderModuleAccessEditor(profile) {
   const rows = MODULE_ACCESS.map((mod) => {
     const item = access[mod.id] || {};
     const lockRead = mod.read === "always" || (self && mod.id === "admin");
-    const lockWrite = self && mod.id === "admin";
+    const lockWrite = (self && mod.id === "admin")
+      || (mod.id === "documents" && !canHoldDocumentShare(profile));
     const readBox = `<input type="checkbox" name="access_read_${mod.id}" ${item.read ? "checked" : ""} ${lockRead ? "disabled" : ""}>`;
+    const writeChecked = mod.id === "admin" && lockWrite ? true : Boolean(item.write);
     const writeBox = mod.write
-      ? `<input type="checkbox" name="access_write_${mod.id}" ${(item.write || lockWrite) ? "checked" : ""} ${lockWrite ? "disabled" : ""}>`
+      ? `<input type="checkbox" name="access_write_${mod.id}" ${writeChecked ? "checked" : ""} ${lockWrite ? "disabled" : ""}>`
       : "—";
     const hint = mod.write ? `<br><small>${escapeHtml(mod.write)}</small>` : "";
     return `<tr><td>${escapeHtml(mod.label)}${hint}</td><td>${readBox}</td><td>${writeBox}</td></tr>`;
@@ -652,6 +694,7 @@ const pages = {
   journal: ["Journal", "Connexions et modifications des profils, du planning, des rôles, des onglets et de Canva."],
   leave: ["Congés", "Demandes, soldes, validations et justificatifs."],
   attestations: ["Demande RH", "Attestations et avance sur salaire."],
+  documents: ["Documents partagés", "Documents mis à disposition par la RH."],
   planning: ["Planning", "Grille d'équipe, journal et écarts par département."],
   events: ["Événements", "Annonces, réunions et temps forts partagés par les administrateurs."],
   hierarchy: ["Hiérarchie", "Votre manager, votre équipe et l'organigramme."],
@@ -841,6 +884,7 @@ const navigation = [
   ["pointeuse", "Mon Quotidien Atlas"],
   ["leave", "Congés"],
   ["attestations", "Demande RH"],
+  ["documents", "Documents partagés"],
   ["planning", "Planning"],
   ["events", "Événements"],
   ["hierarchy", "Hiérarchie"]
@@ -1900,6 +1944,13 @@ function canAccessPage(pageId) {
   if (pageId === "journal") return canViewJournal();
   if (pageId === "bank") return canViewBank();
   if (pageId === "planning") return canViewPlanning();
+  if (pageId === "presence") {
+    if (isCreator()) return true;
+    const presenceAccess = explicitModuleAccess(appData.profile);
+    if (presenceAccess) return Boolean(presenceAccess.presence?.read);
+    if (isAdmin() || hasDirectionJob(appData.profile)) return true;
+    return isNavPageVisible("presence");
+  }
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
   if (explicit) return Boolean(pages[pageId]) && Boolean(explicit[pageId]?.read);
   return Boolean(pages[pageId]) && isNavPageVisible(pageId);
@@ -1912,6 +1963,7 @@ function getFirstAccessiblePage() {
     "events",
     "leave",
     "attestations",
+    "documents",
     "planning",
     "hierarchy",
     "global",
@@ -3963,14 +4015,14 @@ function isCurrentCollaborator(profile) {
 
 function directorRosterFromProfiles(profiles) {
   return (profiles || [])
-    .filter((profile) => isAdministratorRole(profile.role) && isCurrentCollaborator(profile))
+    .filter((profile) => hasDirectionJob(profile) && isCurrentCollaborator(profile))
     .sort((left, right) => String(left.full_name || "").localeCompare(String(right.full_name || ""), "fr"));
 }
 
 function placeSelfOnPresenceRoster(roster) {
   const self = appData.profile;
   const next = (roster || []).slice();
-  if (canWriteModule("presence") && self?.id && isCurrentCollaborator(self) && !next.some((profile) => profile.id === self.id)) next.unshift(self);
+  if (hasDirectionJob(self) && canWriteModule("presence") && self?.id && isCurrentCollaborator(self) && !next.some((profile) => profile.id === self.id)) next.unshift(self);
   return next;
 }
 
@@ -4570,9 +4622,12 @@ function parseUserAccountForm(data) {
     : null;
   const roleChanged = Boolean(existing && String(existing.role || "") !== role);
   const moduleAccess = roleChanged && !adminModuleAccessCustomized
-    ? moduleTemplateForRole(role)
+    ? moduleTemplateForRole(role, existing)
     : readModuleAccessForm(data);
   if (profileId && profileId === session?.user?.id) moduleAccess.admin = { read: true, write: true };
+  if (!["rh", "assistant_rh", "admin", "admin_auto"].includes(role) && moduleAccess.documents) {
+    moduleAccess.documents = { read: Boolean(moduleAccess.documents.read), write: false };
+  }
   return {
     email: String(data.get("email") || "").trim().toLowerCase(),
     profileId,
@@ -5394,6 +5449,10 @@ async function persistAdminAssign(profiles, patch) {
         remainingAdmins -= 1;
       }
     }
+    if (next.role && next.module_access) {
+      next.module_access = moduleTemplateForRole(next.role, profile);
+      next.tabs_unlocked = moduleAccessOpensTabs(next.module_access);
+    }
     const changed = {};
     Object.entries(next).forEach(([key, value]) => {
       if (key === "module_access") {
@@ -5717,7 +5776,9 @@ function bindUserAccountSection() {
   }
   adminModuleAccessCustomized = false;
   const applyRoleAccess = (role) => {
-    applyModuleAccessToForm(userForm, moduleTemplateForRole(role));
+    const profileId = String(userForm?.querySelector("[name='profile_id']")?.value || "");
+    const profile = (appData.orgProfiles || []).find((item) => item.id === profileId);
+    applyModuleAccessToForm(userForm, moduleTemplateForRole(role, profile));
     adminModuleAccessCustomized = false;
   };
   userForm?.querySelector("[name='role']")?.addEventListener("change", (event) => {
@@ -8369,6 +8430,7 @@ function canSeeVisibility(visibility) {
 }
 
 function canSeeHrDocument(doc) {
+  if (isAdmin() || canShareHrDocuments()) return true;
   return canSeeVisibility(doc?.visibility);
 }
 
@@ -9034,7 +9096,7 @@ function auditProfileDetail(before, payload) {
     return String(value);
   };
   const previous = (key) => {
-    if (key === "module_access" && !before?.module_access) return moduleTemplateForRole(before?.role);
+    if (key === "module_access" && !before?.module_access) return moduleTemplateForRole(before?.role, before);
     if (key === "telework_days" && blank(before?.telework_days) === null) return effectiveTeleworkDays(before);
     return blank(before?.[key]);
   };
@@ -9563,6 +9625,13 @@ function renderHrTeamFollowup() {
 
 function isDepartedProfile(profile) {
   return (profile?.employment_status || "active") === "departed";
+}
+
+function profileAccessClosed(profile) {
+  if (!profile) return false;
+  if (isDepartedProfile(profile)) return true;
+  const left = String(profile.left_at || "").slice(0, 10);
+  return Boolean(left && left < companyDateKey());
 }
 
 function hierarchyOrgProfiles(source) {
@@ -15118,6 +15187,11 @@ async function ensureProfile() {
     if (error) throw error;
     appData.profile = data;
     }
+    if (profileAccessClosed(appData.profile)) {
+      await supabaseClient.auth.signOut().catch(() => {});
+      window.location.href = loginHref();
+      return;
+    }
     if (window.__humanaInviteApplied) return;
     const { error: inviteError } = await supabaseClient.rpc("apply_pending_invite", {
       user_id: user.id,
@@ -15172,6 +15246,7 @@ const PAGE_COLLECTIONS = {
   pointeuse: ["punches", "gta", "planningEntries"],
   leave: ["org", "leave", "teamLeave"],
   attestations: ["attestations", "documents"],
+  documents: ["documents"],
   events: ["events", "birthdays"],
   hierarchy: ["org"],
   presence: ["org", "directorBoard"],
@@ -15829,6 +15904,7 @@ async function bootstrapUser(options = {}) {
     try {
       await syncSessionAfterLogin();
       await ensureProfile();
+      if (profileAccessClosed(appData.profile)) return;
       await loadCoreData();
       deferPlanning = currentPage === "home" || currentPage === "pointeuse";
       await loadPageData(currentPage, { skip: deferPlanning ? ["planningEntries"] : [] });
@@ -18675,6 +18751,10 @@ function bindPageEvents() {
     const data = new FormData(form);
     const file = data.get("file");
     const fileEntry = file instanceof File && file.size > 0 ? file : null;
+    if (!canShareHrDocuments()) {
+      alert("Le partage est réservé aux comptes désignés en écriture.");
+      return;
+    }
 
     withAction(async () => {
       const payload = {
@@ -18717,13 +18797,14 @@ function bindPageEvents() {
       }
 
       form.reset();
-      currentPage = "admin";
+      currentPage = "documents";
     });
   });
 
   document.querySelectorAll(".admin-delete-hr-doc").forEach((button) => {
     button.addEventListener("click", () => {
-      if (!confirm("Supprimer ce document RH ?")) return;
+      if (!canShareHrDocuments()) return;
+      if (!confirm("Retirer ce document partagé ?")) return;
       withAction(async () => {
         const docId = button.dataset.docId;
         const storagePath = button.dataset.storagePath;
@@ -18740,7 +18821,7 @@ function bindPageEvents() {
           const docs = loadStore("hrDocuments", demoHrDocuments).filter((doc) => doc.id !== docId);
           saveStore("hrDocuments", docs);
         }
-        currentPage = "admin";
+        currentPage = "documents";
       });
     });
   });
@@ -19145,6 +19226,7 @@ function hydrateDemoWorkspace() {
     { id: "u-camille", email: "camille.moreau@humaine.fr", full_name: "Camille Moreau", job_title: "Directrice RH", department: "Ressources humaines", role: "admin", manager_id: "", matricule: "HUM-1001", leave_grade: "codir", shift_code: "cs", holiday_calendar: "fr", hired_at: "2018-03-01", leave_balance_cp: 30, leave_balance_rtt: 8 },
     { id: "u-thomas", email: "thomas.bernard@humaine.fr", full_name: "Thomas Bernard", job_title: "Responsable opérations", department: "Opérations", role: "manager", manager_id: "u-camille", matricule: "HUM-1042", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2020-01-15", leave_balance_cp: 24, leave_balance_rtt: 6 },
     { id: "u-sarah", email: "sarah.nguyen@humaine.fr", full_name: "Sarah Nguyen", job_title: "Responsable commercial", department: "Commercial", role: "manager", manager_id: "u-camille", matricule: "HUM-1088", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2019-09-01", leave_balance_cp: 24, leave_balance_rtt: 8 },
+    { id: "u-nadia", email: "nadia.elfassi@humaine.fr", full_name: "Nadia El Fassi", job_title: "Directrice commerciale", department: "Commercial", role: "manager", manager_id: "u-camille", matricule: "HUM-1094", leave_grade: "codir", shift_code: "cs", holiday_calendar: "fr", hired_at: "2017-05-02", leave_balance_cp: 28, leave_balance_rtt: 8 },
     { id: "u-lea", email: "lea.martin@humaine.fr", full_name: "Léa Martin", job_title: "Chargée de paie", department: "Ressources humaines", role: "rh", manager_id: "u-thomas", matricule: "HUM-1214", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-01-08", leave_balance_cp: 18, leave_balance_rtt: 5 },
     { id: "u-hugo", email: "hugo.petit@humaine.fr", full_name: "Hugo Petit", job_title: "Ingénieur R&D", department: "R&D", division_name: "Entreprise", role: "employee", manager_id: "u-thomas", matricule: "HUM-1307", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2023-06-12", leave_balance_cp: 18, leave_balance_rtt: 8 },
     { id: "u-nina", email: "nina.rossi@humaine.fr", full_name: "Nina Rossi", job_title: "Commerciale", department: "CES", role: "employee", manager_id: "u-sarah", matricule: "HUM-1420", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-11-02", leave_balance_cp: 4, leave_balance_rtt: 2 },
@@ -19576,6 +19658,7 @@ window.humanaStartDemo = function (persona) {
     isAdmin,
     canOpenAdmin,
     canWriteModule,
+    canShareHrDocuments,
     isCreator,
     isFilterPanelOpen,
     isNavPageVisible,

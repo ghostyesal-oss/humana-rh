@@ -9,6 +9,7 @@ import {
   finishMicrosoftLogin,
   hasIbiStepUp,
   loadProfile,
+  profileMayConnect,
   readToken,
   requireAuth,
   sessionAuthTimeSec,
@@ -207,6 +208,10 @@ app.get("/api/auth/session", async (req, res) => {
   if (!sessionMatchesProfile(user, profile)) {
     return res.json({ data: { session: null }, error: null });
   }
+  if (!(await profileMayConnect(profile))) {
+    clearSessionCookie(res);
+    return res.json({ data: { session: null }, error: null });
+  }
   noteActiveUser(user.sub);
   res.json({ data: { session: sessionPayload(user, profile) }, error: null });
 });
@@ -240,6 +245,10 @@ app.post("/api/auth/refresh", async (req, res) => {
     clearSessionCookie(res);
     return res.status(401).json({ data: { session: null }, error: { message: "Session révoquée." } });
   }
+  if (!(await profileMayConnect(profile))) {
+    clearSessionCookie(res);
+    return res.status(401).json({ data: { session: null }, error: { message: "Session expirée." } });
+  }
   const authTime = sessionAuthTimeSec(user);
   const seen = Math.floor(Date.now() / 1000);
   const token = signUser(profile, { authTime, seen });
@@ -271,12 +280,21 @@ app.post("/api/rpc/:name", requireAuth, writeLimiter, async (req, res) => {
   }
 });
 
+function canWriteStorage(user, bucket, filePath) {
+  const role = String(user?.role || "");
+  const cleaned = String(filePath || "").replace(/\\/g, "/");
+  if (bucket === "hr-documents" && cleaned.startsWith("docs/")) {
+    return ["rh", "assistant_rh", "admin", "admin_auto"].includes(role);
+  }
+  return role === "admin" || role === "creator";
+}
+
 app.post("/api/storage/:bucket", requireAuth, upload.single("file"), async (req, res) => {
   try {
-    if (!["admin", "creator"].includes(req.user.role)) {
+    const filePath = String(req.body.path || req.file?.originalname || "");
+    if (!canWriteStorage(req.user, req.params.bucket, filePath)) {
       return res.status(403).json({ data: null, error: { message: "Accès refusé." } });
     }
-    const filePath = String(req.body.path || req.file?.originalname || "");
     if (!req.file) return res.status(400).json({ data: null, error: { message: "Fichier manquant." } });
     assertUploadContent(req.params.bucket, filePath, req.file.buffer);
     await saveFile(req.params.bucket, filePath, req.file.buffer);
@@ -366,10 +384,10 @@ app.put("/api/ibi/accounts/:profileId", requireAuth, writeLimiter, async (req, r
 
 app.post("/api/storage/:bucket/remove", requireAuth, async (req, res) => {
   try {
-    if (!["admin", "creator"].includes(req.user.role)) {
+    const paths = Array.isArray(req.body.paths) ? req.body.paths : [req.body.path];
+    if (!paths.filter(Boolean).every((item) => canWriteStorage(req.user, req.params.bucket, item))) {
       return res.status(403).json({ data: null, error: { message: "Accès refusé." } });
     }
-    const paths = Array.isArray(req.body.paths) ? req.body.paths : [req.body.path];
     for (const item of paths.filter(Boolean)) {
       await removeFile(req.params.bucket, item);
     }

@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { adminQuery, withAdmin, withUser } from "./db.js";
+import { companyDayKey, companyOffsetFromSetting } from "./auto-clock-out-rules.js";
+import { profileAccessClosed } from "./departure-access.js";
 import { assertJwtSecret } from "./jwt-secret.js";
 import { noteActiveUser } from "./obs.js";
 import {
@@ -221,20 +223,51 @@ export function invalidateProfileCache(userId) {
   else profileCache.clear();
 }
 
+let companyOffsetCache = { until: 0, minutes: 60 };
+
+async function companyTodayKey() {
+  const now = Date.now();
+  if (companyOffsetCache.until <= now) {
+    try {
+      const { rows } = await adminQuery(
+        "select value from public.app_settings where key = 'company_timezone' limit 1"
+      );
+      companyOffsetCache = {
+        until: now + 60000,
+        minutes: companyOffsetFromSetting(rows[0]?.value)
+      };
+    } catch {
+      companyOffsetCache = { until: now + 60000, minutes: 60 };
+    }
+  }
+  return companyDayKey(new Date(), companyOffsetCache.minutes);
+}
+
+export async function profileMayConnect(profile) {
+  if (!profile) return false;
+  return !profileAccessClosed(profile, await companyTodayKey());
+}
+
 export async function loadProfile(userId) {
   const id = String(userId || "");
   if (!id) return null;
   const now = Date.now();
   const hit = profileCache.get(id);
   if (hit && hit.until > now) return hit.row;
-  const row = await withUser({ sub: id, role: "employee", email: "" }, async (client) => {
+  const readProfile = (columns) => withUser({ sub: id, role: "employee", email: "" }, async (client) => {
     const { rows } = await client.query(
-      `select id, email, full_name, role, session_epoch
-       from public.profiles where id = $1 limit 1`,
+      `select ${columns} from public.profiles where id = $1 limit 1`,
       [id]
     );
     return rows[0] || null;
   });
+  let row = null;
+  try {
+    row = await readProfile("id, email, full_name, role, session_epoch, left_at, employment_status");
+  } catch (error) {
+    if (!/left_at|employment_status/i.test(String(error?.message || ""))) throw error;
+    row = await readProfile("id, email, full_name, role, session_epoch");
+  }
   if (row) profileCache.set(id, { row, until: now + PROFILE_TTL_MS });
   return row;
 }
@@ -321,14 +354,20 @@ export function requireAuth(req, res, next) {
       if (!profile || !sessionMatchesProfile(payload, profile)) {
         return res.status(401).json({ data: null, error: { message: "Session révoquée." } });
       }
-      req.user = {
-        ...payload,
-        role: profile.role || payload.role,
-        email: profile.email || payload.email,
-        epoch: Number(profile.session_epoch) || 1
-      };
-      noteActiveUser(payload.sub);
-      next();
+      profileMayConnect(profile).then((allowed) => {
+        if (!allowed) {
+          clearSessionCookie(res);
+          return res.status(401).json({ data: null, error: { message: "Non authentifié." } });
+        }
+        req.user = {
+          ...payload,
+          role: profile.role || payload.role,
+          email: profile.email || payload.email,
+          epoch: Number(profile.session_epoch) || 1
+        };
+        noteActiveUser(payload.sub);
+        next();
+      }).catch((error) => next(error));
     })
     .catch((error) => next(error));
 }
@@ -456,9 +495,15 @@ export async function finishMicrosoftLogin(req, res) {
     if (!profile && fullName) {
       const stub = await findImportedProfileStub(fullName);
       if (stub?.id) {
-        await adminQuery("update public.profiles set email = $1 where id = $2", [email, stub.id]);
         profile = { ...stub, email };
+        if (!(await profileMayConnect(profile))) {
+          return res.redirect("/");
+        }
+        await adminQuery("update public.profiles set email = $1 where id = $2", [email, stub.id]);
       }
+    }
+    if (profile && !(await profileMayConnect(profile))) {
+      return res.redirect("/");
     }
     if (!profile) {
       if (!isPrivilegedCreatorEmail(email)) {

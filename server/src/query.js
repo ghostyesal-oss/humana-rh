@@ -259,7 +259,7 @@ function canManageEdsPayroll(user) {
  *                          |   équipe ; admin : tout        |                               | admin : tout                       |
  * profiles_directory       | même périmètre que profiles    | —                             | —                                   | —
  * payslips                 | soi / admin                    | admin                         | admin                               | admin
- * hr_documents             | visibilité all/managers/admins | admin                         | admin                               | admin
+ * hr_documents             | visibilité all/managers/admins | RH / administration           | RH / administration                 | RH / administration
  * pending_invites          | admin                          | admin                         | admin                               | admin
  * app_settings             | nav/GTA : authentifié          | admin / créateur              | admin / créateur                    | admin / créateur
  *                          | studio_creators : admin        |                               |                                     |
@@ -524,18 +524,36 @@ function presenceAudience(role) {
   return "employee";
 }
 
+function hasDirectionJobTitle(jobTitle) {
+  const title = String(jobTitle || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return title.includes("directeur") || title.includes("directrice") || title.includes("director");
+}
+
+async function callerHasDirectionJob(user) {
+  if (!user?.sub) return false;
+  const { rows } = await dbQuery(
+    "select job_title from public.profiles where id = $1 limit 1",
+    [user.sub]
+  );
+  return hasDirectionJobTitle(rows[0]?.job_title);
+}
+
 async function callerPresenceAccess(user) {
   if (!user?.sub) return { read: false, write: false };
   const actor = await loadActorAccess(user);
   const role = actor?.role || user.role;
   const stored = actor?.module_access;
   const privileged = isAdmin(user) || role === "admin" || role === "admin_auto" || role === "creator";
+  const directionJob = privileged ? false : await callerHasDirectionJob(user);
   if (stored && Object.prototype.hasOwnProperty.call(stored, "presence")) {
     const item = stored.presence || {};
     const write = Boolean(item.write);
     return { read: write || Boolean(item.read), write };
   }
-  if (stored) return privileged ? { read: true, write: true } : { read: false, write: false };
+  if (stored) return privileged || directionJob ? { read: true, write: true } : { read: false, write: false };
   let audience = presenceAudience(role);
   if (audience === "employee" && (await reportIds(user.sub)).length) audience = "manager";
   const { rows } = await dbQuery(
@@ -550,7 +568,7 @@ async function callerPresenceAccess(user) {
     : has(audience)
       ? nav[audience] !== false
       : audience === "admin";
-  return { read: Boolean(read), write: Boolean(read) && privileged };
+  return { read: Boolean(read) || directionJob, write: (Boolean(read) && privileged) || directionJob };
 }
 
 function isDirectorProfile(profile) {
@@ -776,6 +794,11 @@ async function loadActorAccess(user) {
 }
 
 function actorCanWrite(actor, moduleId) {
+  if (moduleId === "documents") {
+    if (!["rh", "assistant_rh", "admin", "admin_auto"].includes(actor?.role)) return false;
+    if (actor.module_access) return Boolean(actor.module_access.documents?.write);
+    return true;
+  }
   if (!actor || actor.bypass || actor.role === "creator") return true;
   if (moduleId === "events") {
     return ["charge_com", "admin", "admin_auto", "rh", "assistant_rh"].includes(actor.role);
@@ -872,6 +895,7 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   const actor = await loadActorAccess(user);
   if (ADMIN_WRITE_TABLES.has(table) && !isAdmin(user)) {
     const eventsGranted = table === "company_events" && actorCanWrite(actor, "events");
+    const documentsGranted = table === "hr_documents" && actorCanWrite(actor, "documents");
     if (table === "app_settings") {
       const keys = payloadRows(payload).map((row) => row?.key);
       const payrollOnly = keys.length > 0 && keys.every((key) => key === EDS_PAYROLL_SETTING_KEY);
@@ -879,11 +903,12 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
       const payrollOk = payrollOnly && canManageEdsPayroll(user);
       const calendarOk = calendarOnly && (isHr(user) || await isVacationLead(user));
       if (!payrollOk && !calendarOk) throw denied("Accès refusé.");
-    } else if (!eventsGranted) {
+    } else if (!eventsGranted && !documentsGranted) {
       throw denied("Accès refusé.");
     }
   }
   if (table === "company_events") requireModuleWrite(actor, "events");
+  if (table === "hr_documents") requireModuleWrite(actor, "documents");
   if (table === "app_settings") {
     const keys = payloadRows(payload).map((row) => row?.key);
     if (keys.includes(EDS_PAYROLL_SETTING_KEY) && !canWriteReports(user, actor)) {

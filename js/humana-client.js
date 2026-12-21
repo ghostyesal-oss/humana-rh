@@ -193,7 +193,6 @@
           authListeners.push(cb);
           request("/api/auth/session").then(function (json) {
             var session = json.data && json.data.session;
-            cb(session ? "INITIAL_SESSION" : "SIGNED_OUT", session || null);
           });
           return { data: { subscription: { unsubscribe: function () {
             authListeners = authListeners.filter(function (item) { return item !== cb; });
