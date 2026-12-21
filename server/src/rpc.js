@@ -1,5 +1,6 @@
 import { adminQuery, logSensitiveAccess, withAdmin, withUser } from "./db.js";
 import { salaryAdvanceQuotaFor } from "./salary-advance.js";
+import { processForgottenClockOuts } from "./auto-clock-out.js";
 
 function rpcMissing(name) {
   return { data: null, error: { message: `Could not find the function public.${name}` } };
@@ -548,7 +549,10 @@ export async function runRpc(user, name, args) {
   if (name === "upcoming_birthdays") return upcomingBirthdays();
   if (name === "apply_pending_invite") return applyPendingInvite(user, args || {});
   if (name === "notify_auto_clock_out") return notifyAutoClockOut(user, args || {});
-  if (name === "process_auto_clock_outs") return rpcMissing(name);
+  if (name === "process_auto_clock_outs") {
+    const result = await processForgottenClockOuts();
+    return { data: result, error: null };
+  }
   if (name === "import_planning_entries") return importPlanningEntries(user, args || {});
   if (name === "import_employees") return importEmployees(user, args || {});
   if (name === "audit_personal_export") return auditPersonalExport(user, args || {});

@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h62";
+const PAGE_MODULE_REV = "h64";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -866,7 +866,7 @@ const EVENT_POSTER_MAX_BYTES = 5 * 1024 * 1024;
 const EVENT_POSTER_ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const HR_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 const PRIVATE_FILE_URL_TTL_SECONDS = 120;
-const AUTO_CLOCK_OUT_MS = 10 * 60 * 60 * 1000;
+const AUTO_CLOCK_OUT_REASON = "Déconnexion automatique";
 const JOURNAL_META_FIELDS = [
   "connection_method",
   "operating_system",
@@ -2383,7 +2383,8 @@ function normalizeTeamPunchRow(row) {
     userId: row.user_id,
     type: row.punch_type || row.type,
     time,
-    punchDate: row.punch_date ? String(row.punch_date).slice(0, 10) : (time ? companyDateKey(time) : ""),
+    punchDate: punchWorkDayKey({ ...row, time, punch_date: row.punch_date }),
+    disconnectReason: row.disconnect_reason || row.disconnectReason || null,
     workLocation: row.work_location || row.workLocation || null,
     workStatus: row.work_status || row.workStatus || null,
     name: profile?.full_name || "Collaborateur",
@@ -2408,8 +2409,55 @@ function companyDayUtcRange(dayKey) {
   if (![year, month, day].every((value) => Number.isFinite(value))) return null;
   return {
     start: fromCompanyCivil(year, month - 1, day, 0, 0, 0).toISOString(),
-    end: fromCompanyCivil(year, month - 1, day, 23, 59, 59).toISOString()
+    end: fromCompanyCivil(year, month - 1, day + 1, 0, 0, 0).toISOString()
   };
+}
+
+function isAutoClockOutPunch(punch) {
+  const type = punch?.type || punch?.punch_type;
+  if (type && type !== "out") return false;
+  const reason = String(punch?.disconnect_reason || punch?.disconnectReason || "").toLowerCase();
+  return reason.includes("automat");
+}
+
+function isMidnightAutoOut(punch) {
+  if (!isAutoClockOutPunch(punch)) return false;
+  const civil = toCompanyCivil(punch.time || punch.punched_at);
+  return civil.hours === 0 && civil.minutes === 0;
+}
+
+function previousCompanyDayKey(dayKey) {
+  const [year, month, day] = String(dayKey || "").split("-").map(Number);
+  if (![year, month, day].every((value) => Number.isFinite(value))) return dayKey;
+  const shifted = new Date(Date.UTC(year, month - 1, day - 1));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
+}
+
+function punchWorkDayKey(punch) {
+  const time = punch?.time || punch?.punched_at;
+  const timeKey = time ? companyDateKey(time) : "";
+  if (isMidnightAutoOut(punch) && timeKey) return previousCompanyDayKey(timeKey);
+  const stored = punch?.punchDate || punch?.punch_date;
+  if (stored) return String(stored).slice(0, 10);
+  return timeKey;
+}
+
+function shiftEndMsForDay(profile, dayKey) {
+  const shift = getActiveShift(profile || appData.profile, dayKey);
+  const iso = companyDateTimeIso(dayKey, shift.end);
+  const ms = iso ? new Date(iso).getTime() : NaN;
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+function forgottenSessionEndMs(startMs, rawEndMs, profile) {
+  const dayKey = companyDateKey(startMs);
+  const shiftEnd = shiftEndMsForDay(profile, dayKey);
+  if (!Number.isFinite(shiftEnd)) return rawEndMs;
+  return Math.min(rawEndMs, Math.max(startMs, shiftEnd));
+}
+
+function sessionNeedsVacationCap() {
+  return true;
 }
 
 function parseHhmm(value) {
@@ -2848,9 +2896,10 @@ async function dayStatsFromPunches(userId, dayKey) {
   const punches = refreshed.map((row) => ({
     type: row.punch_type || row.type,
     time: row.punched_at || row.time,
-    workLocation: row.work_location || row.workLocation || null
+    workLocation: row.work_location || row.workLocation || null,
+    disconnect_reason: row.disconnect_reason || null
   }));
-  const summary = getDayShiftSummaryFromPunches(punches);
+  const summary = getDayShiftSummaryFromPunches(punches, profileById(userId));
   return analyzeWorkedDay({ ...summary, userId, dayKey, punches }, profileById(userId));
 }
 
@@ -3082,7 +3131,7 @@ function openPunchRectifyDialog(userId, dayKey) {
   document.addEventListener("keydown", onPunchRectifyKeydown);
 }
 
-function computeWorkedMsInRange(punches, startStr, endStr) {
+function computeWorkedMsInRange(punches, startStr, endStr, profile = appData.profile) {
   const rangeStart = new Date(`${startStr}T00:00:00`).getTime();
   const rangeEnd = new Date(`${endStr}T23:59:59`).getTime();
   const sorted = [...punches].sort((a, b) => new Date(a.time) - new Date(b.time));
@@ -3090,6 +3139,17 @@ function computeWorkedMsInRange(punches, startStr, endStr) {
   let workStart = null;
 
   const now = Date.now();
+  const closeSegment = (rawEnd, punch) => {
+    if (workStart === null) return;
+    let sessionEnd = Math.min(rawEnd, rangeEnd, now);
+    if (sessionNeedsVacationCap(workStart, punch, now)) {
+      sessionEnd = forgottenSessionEndMs(workStart, sessionEnd, profile);
+    }
+    const sessionStart = Math.max(workStart, rangeStart);
+    if (sessionEnd > sessionStart) total += sessionEnd - sessionStart;
+    workStart = null;
+  };
+
   sorted.forEach((punch) => {
     const time = punchTimeMs(punch);
     if (!Number.isFinite(time) || time > now + PUNCH_FUTURE_SLACK_MS) return;
@@ -3098,24 +3158,16 @@ function computeWorkedMsInRange(punches, startStr, endStr) {
       return;
     }
     if (punch.type === "break_start" && workStart !== null) {
-      const sessionStart = Math.max(workStart, rangeStart);
-      const sessionEnd = Math.min(time, rangeEnd, now);
-      if (sessionEnd > sessionStart) total += sessionEnd - sessionStart;
-      workStart = null;
+      closeSegment(time, null);
       return;
     }
     if (punch.type === "out" && workStart !== null) {
-      const sessionStart = Math.max(workStart, rangeStart);
-      const sessionEnd = Math.min(time, rangeEnd, now);
-      if (sessionEnd > sessionStart) total += sessionEnd - sessionStart;
-      workStart = null;
+      closeSegment(time, punch);
     }
   });
 
   if (workStart !== null) {
-    const sessionStart = Math.max(workStart, rangeStart);
-    const sessionEnd = Math.min(Date.now(), rangeEnd);
-    if (sessionEnd > sessionStart) total += sessionEnd - sessionStart;
+    closeSegment(now, null);
   }
 
   return total;
@@ -3202,7 +3254,11 @@ function summarizeTeamPunchesByUser(punches, profiles, startStr, endStr) {
   const byUser = new Map();
   punches.forEach((row) => {
     if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
-    byUser.get(row.user_id).push({ type: row.punch_type, time: row.punched_at });
+    byUser.get(row.user_id).push({
+      type: row.punch_type,
+      time: row.punched_at,
+      disconnect_reason: row.disconnect_reason || row.disconnectReason || null
+    });
   });
 
   return profiles.map((profile) => {
@@ -3210,25 +3266,25 @@ function summarizeTeamPunchesByUser(punches, profiles, startStr, endStr) {
     return {
       profile,
       punchCount: userPunches.length,
-      workedMs: computeWorkedMsInRange(userPunches, startStr, endStr)
+      workedMs: computeWorkedMsInRange(userPunches, startStr, endStr, profile)
     };
   });
 }
 
-function getDayShiftSummaryFromPunches(punches) {
+function getDayShiftSummaryFromPunches(punches, profile = appData.profile) {
   const sorted = [...punches].sort((a, b) => new Date(a.time) - new Date(b.time));
   const startPunch = sorted.find((punch) => punch.type === "in");
   const endPunch = [...sorted].reverse().find((punch) => punch.type === "out");
   const lastPunch = sorted[sorted.length - 1];
-  const dayKey = sorted.length ? toDateKey(new Date(sorted[0].time)) : "";
-  const isToday = sorted.length
-    && new Date(sorted[0].time).toDateString() === new Date().toDateString();
+  const dayKey = sorted.length ? punchWorkDayKey(sorted[0]) || companyDateKey(sorted[0].time) : "";
+  const isToday = Boolean(dayKey) && dayKey === companyDateKey();
 
   return {
     startTime: startPunch?.time || null,
     endTime: endPunch?.time || null,
-    breakDurationMs: computeBreakDuration(sorted),
-    workedMs: dayKey ? computeWorkedMsInRange(sorted, dayKey, dayKey) : 0,
+    autoOut: isAutoClockOutPunch(endPunch),
+    breakDurationMs: computeBreakDuration(sorted, null, profile),
+    workedMs: dayKey ? computeWorkedMsInRange(sorted, dayKey, dayKey, profile) : 0,
     workLocation: getDayWorkLocation(sorted),
     isDayClosed: lastPunch?.type === "out",
     hasStarted: Boolean(startPunch),
@@ -3237,6 +3293,7 @@ function getDayShiftSummaryFromPunches(punches) {
 }
 
 function formatDayEndTime(summary) {
+  if (summary.autoOut && isMidnightAutoOut({ type: "out", time: summary.endTime, disconnect_reason: AUTO_CLOCK_OUT_REASON })) return "00:00";
   if (summary.endTime) return formatTime(summary.endTime);
   if (summary.hasStarted && !summary.isDayClosed) return "En cours";
   return "—";
@@ -3265,13 +3322,14 @@ function summarizeTeamPunchesByDay(teamPunchesRows, startStr, endStr) {
       type: normalized.type,
       time: normalized.time,
       workLocation: normalized.workLocation,
-      workStatus: normalized.workStatus
+      workStatus: normalized.workStatus,
+      disconnect_reason: normalized.disconnectReason || null
     });
   });
 
   return [...byUserDay.values()]
     .map((entry) => {
-      const summary = getDayShiftSummaryFromPunches(entry.punches);
+      const summary = getDayShiftSummaryFromPunches(entry.punches, profileById(entry.userId));
       const workLocation = summary.workLocation
         || getDayWorkLocation(entry.punches)
         || getTeamDayWorkLocation(entry.userId, entry.dayKey);
@@ -3430,13 +3488,13 @@ async function loadPlanningPunches() {
     return [];
   }
   if (!usesDatabase() || !supabaseClient) return appData.teamPunches || [];
-  const columns = "id, user_id, punch_type, punched_at, punch_date, work_location, work_status, profiles(full_name, email)";
+  const columns = "id, user_id, punch_type, punched_at, punch_date, work_location, work_status, disconnect_reason, profiles(full_name, email)";
   const rows = await fetchRowsInUserChunks(
     () => supabaseClient
       .from("time_punches")
       .select(columns)
       .gte("punched_at", `${range.start}T00:00:00`)
-      .lte("punched_at", `${range.end}T23:59:59`)
+      .lte("punched_at", `${shiftDateKey(range.end, 1)}T00:01:00`)
       .order("punched_at", { ascending: false })
       .limit(TEAM_PUNCH_LIMIT),
     ids
@@ -3486,7 +3544,7 @@ async function loadTeamPunches(filters) {
     .from("time_punches")
     .select("*, profiles(full_name, email)")
     .gte("punched_at", `${range.start}T00:00:00`)
-    .lte("punched_at", `${range.end}T23:59:59`)
+    .lte("punched_at", `${shiftDateKey(range.end, 1)}T00:01:00`)
     .order("punched_at", { ascending: false })
     .limit(TEAM_PUNCH_LIMIT);
 
@@ -3825,71 +3883,72 @@ function getFirstInOfOpenSession(punches) {
   return firstIn;
 }
 
-async function processAutoClockOutForUser(userId, punches) {
+function companyMidnightAfterDay(dayKey) {
+  const [year, month, day] = String(dayKey || "").split("-").map(Number);
+  if (![year, month, day].every((value) => Number.isFinite(value))) return null;
+  return fromCompanyCivil(year, month - 1, day + 1, 0, 0, 0);
+}
+
+function closeForgottenDemoSessions() {
+  const punches = loadStore("punches", []);
+  const today = companyDateKey();
   const sorted = [...punches].sort((a, b) => new Date(a.time) - new Date(b.time));
-  const last = sorted[sorted.length - 1];
-  if (!last || last.type === "out") return false;
+  let open = null;
+  let changed = false;
 
-  const firstIn = getFirstInOfOpenSession(sorted);
-  if (!firstIn) return false;
-
-  const autoOutTime = new Date(new Date(firstIn.time).getTime() + AUTO_CLOCK_OUT_MS);
-  if (Date.now() < autoOutTime.getTime()) return false;
-
-  if (sorted.some((punch) => punch.type === "out" && new Date(punch.time) >= new Date(firstIn.time))) {
-    return false;
-  }
-
-  if (last.type === "break_start") {
-    const { error: breakError } = await supabaseClient.from("time_punches").insert({
-      user_id: userId,
-      punch_type: "break_end",
-      punched_at: new Date(autoOutTime.getTime() - 1000).toISOString()
+  const closeOpen = () => {
+    if (!open) return;
+    const dayKey = companyDateKey(open.time);
+    const midnight = companyMidnightAfterDay(dayKey);
+    if (!midnight || dayKey >= today || midnight.getTime() > Date.now()) {
+      open = null;
+      return;
+    }
+    if (open.lastType === "break_start") {
+      punches.push({
+        type: "break_end",
+        time: new Date(midnight.getTime() - 1000).toISOString()
+      });
+    }
+    punches.push({
+      type: "out",
+      time: midnight.toISOString(),
+      disconnect_reason: AUTO_CLOCK_OUT_REASON
     });
-    if (breakError) throw breakError;
-  }
+    changed = true;
+    open = null;
+  };
 
-  const { error } = await supabaseClient.from("time_punches").insert({
-    user_id: userId,
-    punch_type: "out",
-    punched_at: autoOutTime.toISOString()
+  sorted.forEach((punch) => {
+    if (punch.type === "in") {
+      closeOpen();
+      open = { time: punch.time, lastType: "in" };
+      return;
+    }
+    if (!open) return;
+    if (punch.type === "out") {
+      open = null;
+      return;
+    }
+    if (punch.type === "break_start" || punch.type === "break_end") open.lastType = punch.type;
   });
-  if (error) throw error;
-
-  const collaborator = profileById(userId);
-  const { error: notifyError } = await supabaseClient.rpc("notify_auto_clock_out", {
-    p_subject_user_id: userId,
-    p_collaborator_name: collaborator?.full_name || "",
-    p_auto_out_time: autoOutTime.toISOString()
-  });
-  if (notifyError) console.warn("notify_auto_clock_out:", notifyError.message);
-  return true;
+  closeOpen();
+  if (changed) saveStore("punches", punches);
+  return changed;
 }
 
 async function runAutoClockOutChecks() {
-  if (!usesDatabase() || !session?.user?.id) return;
-
-  let usedRpc = false;
-  try {
-    const { error } = await supabaseClient.rpc("process_auto_clock_outs");
-    if (!error) {
-      usedRpc = true;
-    } else if (
-      !error.message.includes("does not exist")
-      && !error.message.includes("Could not find the function")
-    ) {
-      console.warn("process_auto_clock_outs:", error.message);
-    }
-  } catch (error) {
-    console.warn("runAutoClockOutChecks:", error.message || error);
+  if (!session?.user?.id) return;
+  if (!usesDatabase()) {
+    closeForgottenDemoSessions();
+    return;
   }
 
-  if (!usedRpc) {
-    try {
-      await processAutoClockOutForUser(session.user.id, getPunches());
-    } catch (error) {
-      console.warn("processAutoClockOutForUser:", error.message || error);
-    }
+  try {
+    const { error } = await supabaseClient.rpc("process_auto_clock_outs");
+    if (error) console.warn("process_auto_clock_outs:", error.message);
+  } catch (error) {
+    console.warn("runAutoClockOutChecks:", error.message || error);
   }
 
   await loadOwnPunches();
@@ -5886,7 +5945,8 @@ function getPunches() {
       type: punch.punch_type,
       time: punch.punched_at,
       workLocation: punch.work_location || null,
-      workStatus: punch.work_status || punch.workStatus || null
+      workStatus: punch.work_status || punch.workStatus || null,
+      disconnect_reason: punch.disconnect_reason || null
     }));
     const localStatus = loadStore("workStatusPunches", []);
     return [...fromDb, ...localStatus].sort((a, b) => new Date(a.time) - new Date(b.time));
@@ -6790,11 +6850,21 @@ function punchesObservedUntil(punches, now = Date.now()) {
   return (punches || []).filter((punch) => !isFuturePunch(punch, now));
 }
 
-function computeWorkedHours(punches) {
+function computeWorkedHours(punches, profile = appData.profile) {
   const now = Date.now();
   const sorted = punchesObservedUntil(punches, now).sort((a, b) => new Date(a.time) - new Date(b.time));
   const sessions = [];
   let workStart = null;
+
+  const pushSession = (rawEnd, punch) => {
+    if (workStart === null) return;
+    let end = Math.min(rawEnd, now);
+    if (sessionNeedsVacationCap(workStart, punch, now)) {
+      end = forgottenSessionEndMs(workStart, end, profile);
+    }
+    if (end > workStart) sessions.push({ start: workStart, end });
+    workStart = null;
+  };
 
   sorted.forEach((punch) => {
     const time = punchTimeMs(punch);
@@ -6804,20 +6874,16 @@ function computeWorkedHours(punches) {
       return;
     }
     if (punch.type === "break_start" && workStart !== null) {
-      const end = Math.min(time, now);
-      if (end > workStart) sessions.push({ start: workStart, end });
-      workStart = null;
+      pushSession(time, null);
       return;
     }
     if (punch.type === "out" && workStart !== null) {
-      const end = Math.min(time, now);
-      if (end > workStart) sessions.push({ start: workStart, end });
-      workStart = null;
+      pushSession(time, punch);
     }
   });
 
   if (workStart !== null && now > workStart) {
-    sessions.push({ start: workStart, end: now });
+    pushSession(now, null);
   }
 
   const todayStart = new Date();
@@ -6838,14 +6904,13 @@ function computeWorkedHours(punches) {
   };
 }
 
-function computeBreakDuration(punches, fromTime = null) {
+function computeBreakDuration(punches, fromTime = null, profile = appData.profile) {
   const now = Date.now();
   const sorted = punchesObservedUntil(punches, now).sort((a, b) => punchTimeMs(a) - punchTimeMs(b));
   let breakStart = null;
   let total = 0;
   const fromMs = fromTime ? new Date(fromTime).getTime() : 0;
-
-  sorted.forEach((punch) => {
+  sorted.forEach((punch, index) => {
     const time = punchTimeMs(punch);
     if (!Number.isFinite(time) || time < fromMs) return;
 
@@ -6855,12 +6920,21 @@ function computeBreakDuration(punches, fromTime = null) {
     }
 
     if ((punch.type === "break_end" || punch.type === "out") && breakStart !== null) {
-      total += Math.max(0, Math.min(time, now) - breakStart);
+      let end = Math.min(time, now);
+      const nextOut = punch.type === "out" ? punch : sorted.slice(index + 1).find((row) => row.type === "out");
+      if (sessionNeedsVacationCap(breakStart, nextOut && isAutoClockOutPunch(nextOut) ? nextOut : (punch.type === "out" ? punch : null), now)) {
+        end = forgottenSessionEndMs(breakStart, end, profile);
+      }
+      total += Math.max(0, end - breakStart);
       breakStart = null;
     }
   });
 
-  if (breakStart !== null) total += Math.max(0, now - breakStart);
+  if (breakStart !== null) {
+    let end = now;
+    if (sessionNeedsVacationCap(breakStart, null, now)) end = forgottenSessionEndMs(breakStart, end, profile);
+    total += Math.max(0, end - breakStart);
+  }
   return total;
 }
 
@@ -7141,6 +7215,7 @@ function getTodayShiftSummary(punches = getPunches()) {
     breakStart: breakInterval.breakStart,
     breakEnd: breakInterval.breakEnd,
     endTime: endPunch?.time || null,
+    autoOut: isAutoClockOutPunch(endPunch),
     breakDurationMs: computeBreakDuration(todayPunches),
     onBreak: breakInterval.onBreak,
     isWorking: lastToday?.type === "in" || lastToday?.type === "break_end",
@@ -7179,6 +7254,7 @@ function formatBreakSummary(summary, now = new Date()) {
 }
 
 function formatEndShiftSummary(summary) {
+  if (summary.autoOut && isMidnightAutoOut({ type: "out", time: summary.endTime, disconnect_reason: AUTO_CLOCK_OUT_REASON })) return "00:00";
   if (summary.endTime) return formatTime(summary.endTime);
   if (summary.hasStarted && !summary.isDayClosed) return "En cours";
   return "—";
@@ -7278,24 +7354,26 @@ function renderDayTimeline(punches, profile, options = {}) {
       breakStart = null;
       workStart = min;
     } else if (p.type === "out") {
+      const endMin = Math.min(min, minutesFromHhmm(shift.end));
       if (breakStart !== null) {
-        segments.push({ from: breakStart, to: min, type: "lunch" });
+        segments.push({ from: breakStart, to: endMin, type: "lunch" });
         breakStart = null;
       } else if (workStart !== null) {
-        segments.push({ from: workStart, to: min, type: "work" });
+        segments.push({ from: workStart, to: endMin, type: "work" });
         workStart = null;
       }
-      segments.push({ from: min, to: dispEnd, type: "off" });
+      segments.push({ from: endMin, to: dispEnd, type: "off" });
     }
   });
 
   // Si la journée est encore ouverte
+  const liveEndMin = Math.min(nowMin, minutesFromHhmm(shift.end));
   if (workStart !== null) {
-    segments.push({ from: workStart, to: nowMin, type: "work" });
-    segments.push({ from: nowMin, to: dispEnd, type: "future" });
+    segments.push({ from: workStart, to: liveEndMin, type: "work" });
+    segments.push({ from: liveEndMin, to: dispEnd, type: "future" });
   } else if (breakStart !== null) {
-    segments.push({ from: breakStart, to: nowMin, type: "lunch" });
-    segments.push({ from: nowMin, to: dispEnd, type: "future" });
+    segments.push({ from: breakStart, to: liveEndMin, type: "lunch" });
+    segments.push({ from: liveEndMin, to: dispEnd, type: "future" });
   }
 
   // Fusionner les segments adjacents de même type
@@ -7450,7 +7528,7 @@ function groupPunchesByDay(punches) {
   [...punches]
     .sort((a, b) => new Date(a.time) - new Date(b.time))
     .forEach((punch) => {
-      const key = companyDateKey(punch.time);
+      const key = punchWorkDayKey(punch) || companyDateKey(punch.time);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(punch);
     });
@@ -7724,7 +7802,7 @@ function getClockState() {
 function getTodayPunches(punches = getPunches()) {
   const today = companyDateKey();
   const now = Date.now();
-  return punches.filter((punch) => companyDateKey(punch.time) === today && !isFuturePunch(punch, now));
+  return punches.filter((punch) => (punchWorkDayKey(punch) || companyDateKey(punch.time)) === today && !isFuturePunch(punch, now));
 }
 
 const LATE_REMINDER_OFFSET_MIN = 3;
@@ -7895,22 +7973,7 @@ function shouldTriggerLateReminder() {
 }
 
 function shouldTriggerOvertimeNotice() {
-  if (portalMode || !session?.user) return null;
-  const { isWorking, onBreak } = getClockState();
-  if (!isWorking && !onBreak) return null;
-  const shift = getActiveShift();
-  const plannedMs = (Number(shift.plannedHours) || 8) * 3600000;
-  const workedMs = computeWorkedHours(getPunches()).today;
-  if (workedMs <= plannedMs) return null;
-  const extraMin = Math.round((workedMs - plannedMs) / 60000);
-  const bucket = Math.floor(extraMin / 30);
-  const storeKey = gtaNotifStorageKey("overtime", String(bucket));
-  if (gtaNotifAlreadyShown(storeKey)) return null;
-  return {
-    extraMin,
-    plannedHours: shift.plannedHours,
-    storeKey
-  };
+  return null;
 }
 
 function shouldTriggerLongBreakNotice() {
@@ -7945,20 +8008,7 @@ function notifyLateArrivalIfNeeded() {
 }
 
 function notifyOvertimeOnExitIfNeeded() {
-  const shift = getActiveShift();
-  const plannedMs = (Number(shift.plannedHours) || 8) * 3600000;
-  const workedMs = computeWorkedHours(getPunches()).today;
-  const extraMin = Math.round((workedMs - plannedMs) / 60000);
-  if (extraMin <= 0) return;
-  const storeKey = gtaNotifStorageKey("overtime-exit");
-  if (gtaNotifAlreadyShown(storeKey)) return;
-  gtaNotifMarkShown(storeKey);
-  fireWindowsNotification({
-    title: "Dépassement d'horaire",
-    body: `Journée clôturée avec ${formatNotifMinutes(extraMin)} au-delà des ${shift.plannedHours} h planifiées. Pensez à faire valider vos heures supplémentaires.`,
-    tag: "humana-overtime-exit",
-    page: "pointeuse"
-  });
+  return;
 }
 
 function fireBrowserLateNotification(info) {
@@ -8082,20 +8132,6 @@ function checkGtaDesktopAlerts() {
     console.warn("[humana] late reminder check failed", error);
   }
   try {
-    const overtime = shouldTriggerOvertimeNotice();
-    if (overtime) {
-      gtaNotifMarkShown(overtime.storeKey);
-      fireWindowsNotification({
-        title: "Dépassement d'horaire",
-        body: `Vous avez dépassé les ${overtime.plannedHours} h planifiées (${formatNotifMinutes(overtime.extraMin)}). Pensez à faire valider vos heures supplémentaires.`,
-        tag: "humana-overtime",
-        page: "pointeuse"
-      });
-    }
-    } catch (error) {
-    console.warn("[humana] overtime notice failed", error);
-  }
-  try {
     const longBreak = shouldTriggerLongBreakNotice();
     if (longBreak) {
       gtaNotifMarkShown(longBreak.storeKey);
@@ -8116,6 +8152,7 @@ function startLateReminderWatcher() {
   if (lateReminderWatcher) return;
   lateReminderWatcher = setInterval(() => {
     checkGtaDesktopAlerts();
+    runAutoClockOutChecks().catch(() => {});
   }, 60 * 1000);
   setTimeout(() => {
     checkGtaDesktopAlerts();
@@ -8525,7 +8562,7 @@ function dayGreeting() {
 /* homePage() moved to pages/home.js */
 
 function punchClockOnDay(dayKey, kind) {
-  const rows = getPunches().filter((punch) => companyDateKey(punch.time) === dayKey);
+  const rows = getPunches().filter((punch) => (punchWorkDayKey(punch) || companyDateKey(punch.time)) === dayKey);
   const punch = pickPunchOfKind(rows, kind);
   return punch ? formatTime(punch.time) : "";
 }
@@ -8870,12 +8907,13 @@ function finalizeJournalSession(open, outRow) {
   const profile = profileById(open.userId) || open.inRow.profiles || appData.profile || {};
   const inTime = open.inRow.punched_at;
   const outTime = outRow?.punched_at || null;
-  const durationMs = (outTime ? new Date(outTime).getTime() : Date.now()) - new Date(inTime).getTime();
+  const profileForShift = profileById(open.userId) || open.inRow.profiles || appData.profile || {};
+  const rawEndMs = outTime ? new Date(outTime).getTime() : Date.now();
+  const countedEndMs = forgottenSessionEndMs(new Date(inTime).getTime(), rawEndMs, profileForShift);
+  const durationMs = countedEndMs - new Date(inTime).getTime();
   const storedReason = outRow?.disconnect_reason || "";
-  const autoOut = Boolean(outTime) && (
-    storedReason.toLowerCase().includes("automat")
-    || Math.abs(durationMs - AUTO_CLOCK_OUT_MS) < 120000
-  );
+  const autoOut = Boolean(outTime) && storedReason.toLowerCase().includes("automat");
+  const displayOut = outTime;
   const status = outTime ? "Déconnecté" : "Connecté";
   const reason = !outTime ? "—" : (autoOut ? "Déconnexion automatique" : (storedReason || "Sortie manuelle"));
   const locationValue = open.inRow.work_location;
@@ -8885,11 +8923,11 @@ function finalizeJournalSession(open, outRow) {
     name: profile.full_name || "Collaborateur",
     department: displayOrDash(profile.department),
     connectedAt: inTime,
-    disconnectedAt: outTime,
+    disconnectedAt: displayOut,
     dateIn: formatDate(inTime),
     timeIn: formatTimeSeconds(inTime),
-    dateOut: outTime ? formatDate(outTime) : "—",
-    timeOut: outTime ? formatTimeSeconds(outTime) : "—",
+    dateOut: displayOut ? formatDate(displayOut) : "—",
+    timeOut: displayOut ? (isMidnightAutoOut({ ...outRow, type: "out", time: displayOut, punched_at: displayOut }) ? "00:00:00" : formatTimeSeconds(displayOut)) : "—",
     duration: formatDuration(durationMs),
     durationMs,
     method: displayOrDash(open.inRow.connection_method),
@@ -9157,7 +9195,7 @@ async function loadJournalPunches(filters = journalFilters) {
     .from("time_punches")
     .select("*, profiles(full_name, email)")
     .gte("punched_at", `${shiftDateKey(range.start, -1)}T00:00:00`)
-    .lte("punched_at", `${range.end}T23:59:59`)
+    .lte("punched_at", `${shiftDateKey(range.end, 1)}T00:01:00`)
     .order("punched_at", { ascending: false })
     .limit(TEAM_PUNCH_LIMIT);
 
@@ -15798,7 +15836,7 @@ async function bootstrapUser(options = {}) {
       deferPlanning = currentPage === "home" || currentPage === "pointeuse";
       await loadPageData(currentPage, { skip: deferPlanning ? ["planningEntries"] : [] });
       collectJournalMeta().catch(() => {});
-      if (deferPlanning) {
+      if (session?.user) {
         runAutoClockOutChecks().catch(() => {});
       }
       await ensureAnimations();

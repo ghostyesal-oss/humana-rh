@@ -40,6 +40,7 @@ import {
   requestLogger
 } from "./obs.js";
 import { publicSftpStatus, runEmployeeSync, startEmployeeSchedule } from "./sftp-sync.js";
+import { startAutoClockOutSchedule } from "./auto-clock-out.js";
 installProcessHandlers();
 
 const app = express();
@@ -414,6 +415,7 @@ runMigrations()
     app.listen(port, () => {
       logJson("info", "api.listen", { port });
       startEmployeeSchedule();
+      startAutoClockOutSchedule();
     });
   })
   .catch((error) => {
