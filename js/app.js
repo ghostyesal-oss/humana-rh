@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h72";
+const PAGE_MODULE_REV = "h73";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 

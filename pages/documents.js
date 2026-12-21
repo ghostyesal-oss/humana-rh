@@ -68,25 +68,22 @@
           <article class="card table-card${canShare ? " page-spacer" : ""}">
             <div class="toolbar"><h3>Documents partagés par la RH</h3></div>
             <div class="table-wrap">
-              <table>
-                <thead><tr><th>Document</th><th>Catégorie</th><th>Visibilité</th><th>Date</th></tr></thead>
+              <table class="documents-table">
+                <thead><tr><th>Document</th><th>Catégorie</th><th>Visibilité</th><th>Date</th><th>Fichier</th></tr></thead>
                 <tbody>
                   ${docsPage.items.length
                     ? docsPage.items.map((doc) => `
                       <tr>
-                        <td>
-                          <strong>${H.escapeHtml(doc.title)}</strong><br>
-                          <small>${H.escapeHtml(doc.description || "")}</small>
-                          <div class="documents-row-actions">
-                            <button type="button" class="outline-button" data-open-hr-doc="${H.escapeHtml(doc.id)}">Ouvrir</button>
-                            ${canShare ? `<button type="button" class="outline-button admin-delete-hr-doc" data-doc-id="${H.escapeHtml(doc.id)}" data-storage-path="${H.escapeHtml(doc.storage_path || "")}">Retirer</button>` : ""}
-                          </div>
-                        </td>
+                        <td><strong>${H.escapeHtml(doc.title)}</strong><br><small>${H.escapeHtml(doc.description || "")}</small></td>
                         <td>${H.escapeHtml(doc.category || "General")}</td>
                         <td>${H.escapeHtml(H.eventVisibilityLabel(doc.visibility || "all"))}</td>
                         <td>${H.formatDate(doc.published_at)}</td>
+                        <td class="documents-actions">
+                          <button type="button" class="outline-button" data-open-hr-doc="${H.escapeHtml(doc.id)}">Ouvrir</button>
+                          ${canShare ? `<button type="button" class="outline-button admin-delete-hr-doc" data-doc-id="${H.escapeHtml(doc.id)}" data-storage-path="${H.escapeHtml(doc.storage_path || "")}">Retirer</button>` : ""}
+                        </td>
                       </tr>`).join("")
-                    : `<tr><td colspan="4" class="empty-cell">Aucun document partagé pour le moment.</td></tr>`}
+                    : `<tr><td colspan="5" class="empty-cell">Aucun document partagé pour le moment.</td></tr>`}
                 </tbody>
               </table>
             </div>

@@ -2030,11 +2030,18 @@ button.brand:focus-visible {
 .app-shell[data-current-page="home"] .page-heading { display: none; }
 .page-spacer { margin-top: var(--s3); }
 
-.documents-row-actions {
+.documents-table th:last-child,
+.documents-table td.documents-actions {
+  position: sticky;
+  right: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+
+.documents-table td.documents-actions {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin-top: 8px;
 }
 
 .documents-layout {
