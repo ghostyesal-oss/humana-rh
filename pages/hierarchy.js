@@ -4,8 +4,15 @@
 (function (H) {
   "use strict";
 
-  function chainStepLabel(index, total) {
+  function chainStepLabel(profile, index, total) {
     if (index === total - 1) return "Vous";
+    if (index === 0 && total > 1) {
+      const title = String(profile?.job_title || "").toLowerCase();
+      if (/\bhead\b|ceo|pdg|président|president|directeur général|directrice générale|\bdg\b/.test(title)) {
+        return "Head";
+      }
+      if (/directeur|directrice|director|codir/.test(title)) return "Direction";
+    }
     if (index === total - 2) return "Manager";
     return `N+${total - 1 - index}`;
   }
@@ -39,7 +46,7 @@
               <li class="chain-item ${profile.id === H.session.user.id ? "is-me" : ""}">
                 ${H.avatarForProfile(profile, index, "org-avatar")}
                 <div>
-                  <small>${chainStepLabel(index, chain.length)}</small>
+                  <small>${chainStepLabel(profile, index, chain.length)}</small>
                   <strong>${H.escapeHtml(profile.full_name)}</strong>
                   <span>${H.escapeHtml(profile.job_title || "Collaborateur")}</span>
                 </div>
@@ -87,7 +94,7 @@
           <button type="button" class="outline-button" id="org-expand-level">Développer un niveau</button>
           <button type="button" class="outline-button" id="org-collapse-all">Tout réduire</button>
         </div>
-        <p class="hierarchy-meta" id="hierarchy-tree-hint">${searching ? "La recherche montre les managers au-dessus et toute l'équipe en dessous." : "Le schéma est replié. Développez une vignette pour afficher uniquement son équipe."}</p>
+        <p class="hierarchy-meta" id="hierarchy-tree-hint">${searching ? "La recherche montre les managers au-dessus et toute l'équipe en dessous." : "L'arborescence part du sommet (Head, puis directeurs, puis managers). Développez une vignette pour afficher son équipe."}</p>
         <div class="org-tree" id="org-tree">
           ${displayTree.length
             ? displayTree.map((node) => H.renderOrgNode(node)).join("")

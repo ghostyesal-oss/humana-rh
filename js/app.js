@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h75";
+const PAGE_MODULE_REV = "h76";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -9790,6 +9790,57 @@ function hierarchyDirectReports(source, userId) {
   );
 }
 
+function foldOrgTitle(value) {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function isHeadLike(profile) {
+  const title = foldOrgTitle(profile?.job_title || profile?.job_profile || "");
+  if (!title) return false;
+  if (/\b(head|ceo|pdg|president|presidente|chairman|managing director)\b/.test(title)) return true;
+  if (/\b(directeur general|directrice generale|country manager|general manager|chief)\b/.test(title)) return true;
+  if (title === "dg" || title.startsWith("dg ") || title.endsWith(" dg")) return true;
+  return false;
+}
+
+function orgHierarchyRank(profile) {
+  const title = foldOrgTitle(profile?.job_title || profile?.job_profile || "");
+  const grade = String(profile?.leave_grade || "").toLowerCase();
+  const role = String(profile?.role || "").toLowerCase();
+  if (isHeadLike(profile)) return 0;
+  if (
+    grade === "codir"
+    || /\b(directeur|directrice|director|codir|vice president|vp)\b/.test(title)
+  ) return 1;
+  if (
+    grade === "manager"
+    || /\b(manager|responsable|chef|lead|traffic|resource)\b/.test(title)
+    || ["manager", "traffic", "rh", "assistant_rh"].includes(role)
+  ) return 2;
+  if (["admin", "admin_auto", "creator"].includes(role)) return 2;
+  return 3;
+}
+
+function countOrgDescendants(node) {
+  return (node?.children || []).reduce(
+    (total, child) => total + 1 + countOrgDescendants(child),
+    0
+  );
+}
+
+function compareOrgNodes(a, b) {
+  const rankDiff = orgHierarchyRank(a) - orgHierarchyRank(b);
+  if (rankDiff) return rankDiff;
+  const teamDiff = countOrgDescendants(b) - countOrgDescendants(a);
+  if (teamDiff) return teamDiff;
+  return String(a.full_name || "").localeCompare(String(b.full_name || ""), "fr");
+}
+
 function buildOrgTree(profiles) {
   const nodes = new Map(profiles.map((profile, index) => [
     profile.id,
@@ -9806,7 +9857,7 @@ function buildOrgTree(profiles) {
   });
 
   const sortNodes = (list) => {
-    list.sort((a, b) => a.full_name.localeCompare(b.full_name, "fr"));
+    list.sort(compareOrgNodes);
     list.forEach((node) => sortNodes(node.children));
   };
   sortNodes(roots);
@@ -9931,7 +9982,7 @@ function syncHierarchyTreeHint(query) {
   if (!hint) return;
   hint.textContent = query
     ? "La recherche montre les managers au-dessus et toute l'équipe en dessous."
-    : "Le schéma est replié. Développez une vignette pour afficher uniquement son équipe.";
+    : "L'arborescence part du sommet (Head, puis directeurs, puis managers). Développez une vignette pour afficher son équipe.";
 }
 
 function refreshOrgTree() {
@@ -19393,10 +19444,11 @@ window.humanaRender = async function (authSession) {
 
 function hydrateDemoWorkspace() {
   const profiles = [
-    { id: "u-camille", email: "camille.moreau@humaine.fr", full_name: "Camille Moreau", job_title: "Directrice RH", department: "Ressources humaines", role: "admin", manager_id: "", matricule: "HUM-1001", leave_grade: "codir", shift_code: "cs", holiday_calendar: "fr", hired_at: "2018-03-01", leave_balance_cp: 30, leave_balance_rtt: 8 },
+    { id: "u-head", email: "amine.bennani@humaine.fr", full_name: "Amine Bennani", job_title: "Head", department: "Direction", role: "manager", manager_id: "", matricule: "HUM-1000", leave_grade: "codir", shift_code: "cs", holiday_calendar: "fr", hired_at: "2015-01-10", leave_balance_cp: 32, leave_balance_rtt: 8 },
+    { id: "u-camille", email: "camille.moreau@humaine.fr", full_name: "Camille Moreau", job_title: "Directrice RH", department: "Ressources humaines", role: "admin", manager_id: "u-head", matricule: "HUM-1001", leave_grade: "codir", shift_code: "cs", holiday_calendar: "fr", hired_at: "2018-03-01", leave_balance_cp: 30, leave_balance_rtt: 8 },
     { id: "u-thomas", email: "thomas.bernard@humaine.fr", full_name: "Thomas Bernard", job_title: "Responsable opérations", department: "Opérations", role: "manager", manager_id: "u-camille", matricule: "HUM-1042", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2020-01-15", leave_balance_cp: 24, leave_balance_rtt: 6 },
-    { id: "u-sarah", email: "sarah.nguyen@humaine.fr", full_name: "Sarah Nguyen", job_title: "Responsable commercial", department: "Commercial", role: "manager", manager_id: "u-camille", matricule: "HUM-1088", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2019-09-01", leave_balance_cp: 24, leave_balance_rtt: 8 },
-    { id: "u-nadia", email: "nadia.elfassi@humaine.fr", full_name: "Nadia El Fassi", job_title: "Directrice commerciale", department: "Commercial", role: "manager", manager_id: "u-camille", matricule: "HUM-1094", leave_grade: "codir", shift_code: "cs", holiday_calendar: "fr", hired_at: "2017-05-02", leave_balance_cp: 28, leave_balance_rtt: 8 },
+    { id: "u-sarah", email: "sarah.nguyen@humaine.fr", full_name: "Sarah Nguyen", job_title: "Responsable commercial", department: "Commercial", role: "manager", manager_id: "u-nadia", matricule: "HUM-1088", leave_grade: "manager", shift_code: "cs", holiday_calendar: "fr", hired_at: "2019-09-01", leave_balance_cp: 24, leave_balance_rtt: 8 },
+    { id: "u-nadia", email: "nadia.elfassi@humaine.fr", full_name: "Nadia El Fassi", job_title: "Directrice commerciale", department: "Commercial", role: "manager", manager_id: "u-head", matricule: "HUM-1094", leave_grade: "codir", shift_code: "cs", holiday_calendar: "fr", hired_at: "2017-05-02", leave_balance_cp: 28, leave_balance_rtt: 8 },
     { id: "u-lea", email: "lea.martin@humaine.fr", full_name: "Léa Martin", job_title: "Chargée de paie", department: "Ressources humaines", role: "rh", manager_id: "u-thomas", matricule: "HUM-1214", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-01-08", leave_balance_cp: 18, leave_balance_rtt: 5 },
     { id: "u-hugo", email: "hugo.petit@humaine.fr", full_name: "Hugo Petit", job_title: "Ingénieur R&D", department: "R&D", division_name: "Entreprise", role: "employee", manager_id: "u-thomas", matricule: "HUM-1307", leave_grade: "employee", shift_code: "rnd", holiday_calendar: "ma", hired_at: "2023-06-12", leave_balance_cp: 18, leave_balance_rtt: 8 },
     { id: "u-nina", email: "nina.rossi@humaine.fr", full_name: "Nina Rossi", job_title: "Commerciale", department: "CES", role: "employee", manager_id: "u-sarah", matricule: "HUM-1420", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-11-02", leave_balance_cp: 4, leave_balance_rtt: 2 },
