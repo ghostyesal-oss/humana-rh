@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h70";
+const PAGE_MODULE_REV = "h72";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -115,6 +115,7 @@ function navigateToPage(nextPage, options = {}) {
   if (currentPage === "journal" && target !== "journal") {
     try { closeJournalFullscreen(); } catch (_) { /* ok si non défini encore */ }
   }
+  if (currentPage === "documents" && target !== "documents") closeHrDocumentPreview();
   currentPage = target;
   syncPageUrl(target);
   return ensurePageModule(target)
@@ -379,6 +380,7 @@ let appData = {
   orgProfiles: [],
   pendingInvites: [],
   hrDocuments: [],
+  documentPreview: null,
   payslips: [],
   hrAlerts: [],
   profileNoticesOpen: false,
@@ -8414,11 +8416,12 @@ function buildDemoPayslips() {
 }
 
 const demoHrDocuments = [
-  { id: "d1", title: "Règlement intérieur", description: "Version 2026", category: "Politique", file_url: "#", published_at: "2026-01-15" },
-  { id: "d2", title: "Charte du télétravail", description: "Politique hybride", category: "Politique", file_url: "#", published_at: "2026-02-01" },
-  { id: "d3", title: "Guide des congés", description: "CP, RTT et absences", category: "Congés", file_url: "#", published_at: "2026-02-10" },
-  { id: "d4", title: "Note de service Q1", description: "Actualités RH", category: "Communication", file_url: "#", published_at: "2026-03-01" }
+  { id: "d1", title: "Règlement intérieur", description: "Version 2026", category: "Politique", file_url: "#", file_name: "reglement-interieur.pdf", published_at: "2026-01-15" },
+  { id: "d2", title: "Charte du télétravail", description: "Politique hybride", category: "Politique", file_url: "#", file_name: "charte-teletravail.pdf", published_at: "2026-02-01" },
+  { id: "d3", title: "Guide des congés", description: "CP, RTT et absences", category: "Congés", file_url: "#", file_name: "guide-conges.pdf", published_at: "2026-02-10" },
+  { id: "d4", title: "Note de service Q1", description: "Actualités RH", category: "Communication", file_url: "#", file_name: "note-service-q1.pdf", published_at: "2026-03-01" }
 ];
+const demoHrDocumentBlobs = new Map();
 
 function canSeeVisibility(visibility) {
   const vis = String(visibility || "all");
@@ -8473,6 +8476,107 @@ async function createPrivateFileUrl(fileRecord) {
   if (error) throw error;
   if (!data?.signedUrl) throw new Error("Impossible de générer le lien temporaire.");
   return data.signedUrl;
+}
+
+function hrDocumentFileName(fileRecord) {
+  const stored = String(fileRecord?.file_name || "").trim();
+  if (stored) return stored;
+  const path = String(fileRecord?.storage_path || "");
+  const base = path.split("/").pop() || "";
+  return base || `${sanitizeFileName(fileRecord?.title || "document")}.pdf`;
+}
+
+function isPdfDocument(fileRecord, blob) {
+  const type = String(blob?.type || "").toLowerCase();
+  if (type.includes("pdf")) return true;
+  return /\.pdf$/i.test(hrDocumentFileName(fileRecord));
+}
+
+function demoPdfBlob(title) {
+  const label = String(title || "Document Daylyx").replace(/[()\\]/g, " ").slice(0, 80);
+  const stream = `BT /F1 18 Tf 72 720 Td (${label}) Tj ET`;
+  const objects = [
+    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+    `4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream endobj\n`,
+    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n"
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = [0];
+  objects.forEach((object) => {
+    offsets.push(body.length);
+    body += object;
+  });
+  const xref = body.length;
+  body += `xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}`;
+  body += `trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return new Blob([body], { type: "application/pdf" });
+}
+
+function apiStorageUrl(storagePath) {
+  const base = String(window.HUMANA_CONFIG?.API_URL || "").replace(/\/$/, "");
+  return `${base}/api/storage/${HR_DOCUMENTS_BUCKET}?path=${encodeURIComponent(storagePath)}`;
+}
+
+async function fetchPrivateFileBlob(fileRecord) {
+  if (!usesDatabase()) {
+    const stored = demoHrDocumentBlobs.get(String(fileRecord?.id || ""));
+    if (stored) return stored;
+    return demoPdfBlob(fileRecord?.title || "Document");
+  }
+  const storagePath = getPrivateStoragePath(fileRecord);
+  if (!storagePath) {
+    throw new Error("Chemin du fichier introuvable. Renseignez storage_path pour cet ancien document.");
+  }
+  const response = await fetch(apiStorageUrl(storagePath), { credentials: "include" });
+  if (!response.ok) {
+    let message = "Impossible d'ouvrir le fichier.";
+    try {
+      const json = await response.json();
+      message = json?.error?.message || message;
+    } catch (_) { /* réponse non JSON */ }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  if (isPdfDocument(fileRecord, blob) && blob.type !== "application/pdf") {
+    return new Blob([blob], { type: "application/pdf" });
+  }
+  return blob;
+}
+
+function closeHrDocumentPreview() {
+  const current = appData.documentPreview;
+  if (current?.url) URL.revokeObjectURL(current.url);
+  appData.documentPreview = null;
+}
+
+function downloadBlobFile(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName || "document";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function openHrDocument(fileRecord) {
+  const blob = await fetchPrivateFileBlob(fileRecord);
+  if (isPdfDocument(fileRecord, blob) || String(blob.type || "").startsWith("image/")) {
+    closeHrDocumentPreview();
+    appData.documentPreview = {
+      id: fileRecord.id,
+      title: fileRecord.title || hrDocumentFileName(fileRecord),
+      url: URL.createObjectURL(blob),
+      kind: isPdfDocument(fileRecord, blob) ? "pdf" : "image"
+    };
+    currentPage = "documents";
+    renderApp();
+    return;
+  }
+  downloadBlobFile(blob, hrDocumentFileName(fileRecord));
 }
 
 function privateFileLinkAttributes(kind, fileRecord) {
@@ -15852,6 +15956,7 @@ async function signOutUser({ expired = false } = {}) {
     orgProfiles: [],
     pendingInvites: [],
     hrDocuments: [],
+    documentPreview: null,
     payslips: [],
     hrAlerts: [],
   profileNoticesOpen: false,
@@ -18787,12 +18892,14 @@ function bindPageEvents() {
       } else {
         if (!fileEntry) throw new Error("Sélectionnez un fichier ou connectez-vous avec Microsoft.");
         const docs = loadStore("hrDocuments", demoHrDocuments);
+        const localId = `local-${Date.now()}`;
         docs.unshift({
-          id: `local-${Date.now()}`,
+          id: localId,
           ...payload,
           file_url: "#",
           file_name: fileEntry.name
         });
+        demoHrDocumentBlobs.set(localId, fileEntry);
         saveStore("hrDocuments", docs);
       }
 
@@ -18819,6 +18926,8 @@ function bindPageEvents() {
           if (error) throw error;
         } else {
           const docs = loadStore("hrDocuments", demoHrDocuments).filter((doc) => doc.id !== docId);
+          demoHrDocumentBlobs.delete(String(docId));
+          if (appData.documentPreview?.id === docId) closeHrDocumentPreview();
           saveStore("hrDocuments", docs);
         }
         currentPage = "documents";
@@ -18887,6 +18996,24 @@ function bindPageEvents() {
 }
 
 function bindPrivateFileLinks() {
+  document.querySelectorAll("[data-open-hr-doc]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const fileRecord = getHrDocuments().find((item) => String(item.id) === String(button.dataset.openHrDoc));
+      if (!fileRecord) {
+        alert("Fichier introuvable.");
+        return;
+      }
+      try {
+        await openHrDocument(fileRecord);
+      } catch (error) {
+        alert(error?.message || "Impossible d'ouvrir le fichier.");
+      }
+    });
+  });
+  document.querySelector("[data-close-hr-doc]")?.addEventListener("click", () => {
+    closeHrDocumentPreview();
+    renderApp();
+  });
   document.querySelectorAll("[data-private-file-kind][data-private-file-id]").forEach((link) => {
     link.addEventListener("click", async (event) => {
       event.preventDefault();
@@ -18900,16 +19027,15 @@ function bindPrivateFileLinks() {
         alert("Fichier introuvable.");
         return;
       }
-
-      const popup = window.open("about:blank", "_blank");
-      if (popup) popup.opener = null;
       try {
-        const signedUrl = await createPrivateFileUrl(fileRecord);
-        if (popup) popup.location.replace(signedUrl);
-        else window.location.assign(signedUrl);
+        if (link.dataset.privateFileKind !== "payslip") {
+          await openHrDocument(fileRecord);
+          return;
+        }
+        const blob = await fetchPrivateFileBlob(fileRecord);
+        downloadBlobFile(blob, hrDocumentFileName(fileRecord));
       } catch (error) {
-        popup?.close();
-        alert(error?.message || "Impossible d'ouvrir le fichier prive.");
+        alert(error?.message || "Impossible d'ouvrir le fichier.");
       }
     });
   });

@@ -26,6 +26,7 @@ import { rateLimit } from "./rate-limit.js";
 import { runQuery } from "./query.js";
 import { runRpc } from "./rpc.js";
 import { publicUrl, readFile, removeFile, saveFile, assertCanReadStorage } from "./storage.js";
+import { storageDownloadHeaders } from "./storage-headers.js";
 import { assertUploadContent } from "./upload-guard.js";
 import { publicErrorMessage } from "./public-error.js";
 import { listBankAccounts, readBankAccount, saveBankAccount } from "./bank-accounts.js";
@@ -323,9 +324,10 @@ app.get("/api/storage/:bucket", requireAuth, async (req, res) => {
       table: req.params.bucket,
       meta: { path: filePath }
     });
-    res.setHeader("Content-Type", "application/octet-stream");
+    const headers = storageDownloadHeaders(filePath);
+    res.setHeader("Content-Type", headers.contentType);
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Disposition", "attachment");
+    res.setHeader("Content-Disposition", headers.disposition);
     res.send(data);
   } catch (error) {
     res.status(error.status || 404).json({ error: { message: publicErrorMessage(error, "Fichier introuvable.") } });

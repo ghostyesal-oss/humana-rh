@@ -10,6 +10,7 @@
 
     const canShare = H.canShareHrDocuments();
     const docs = H.getHrDocuments();
+    const preview = H.appData.documentPreview;
     const docsPage = H.paginateList("shared-docs", H.filterTableRows("shared-docs", docs, (doc) => [
       doc.title,
       doc.description,
@@ -49,30 +50,51 @@
         ${H.usesDatabase() ? "" : `<p class="hierarchy-meta">En démo, le document reste visible dans cette session.</p>`}
       </article>` : "";
 
-    return `
-      ${shareCard}
-      <article class="card table-card${canShare ? " page-spacer" : ""}">
-        <div class="toolbar"><h3>Documents partagés par la RH</h3></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Document</th><th>Catégorie</th><th>Visibilité</th><th>Date</th><th>Fichier</th>${canShare ? "<th></th>" : ""}</tr></thead>
-            <tbody>
-              ${docsPage.items.length
-                ? docsPage.items.map((doc) => `
-                  <tr>
-                    <td><strong>${H.escapeHtml(doc.title)}</strong><br><small>${H.escapeHtml(doc.description || "")}</small></td>
-                    <td>${H.escapeHtml(doc.category || "General")}</td>
-                    <td>${H.escapeHtml(H.eventVisibilityLabel(doc.visibility || "all"))}</td>
-                    <td>${H.formatDate(doc.published_at)}</td>
-                    <td><a ${H.privateFileLinkAttributes("hr-document", doc)} target="_blank" rel="noopener noreferrer">Ouvrir</a></td>
-                    ${canShare ? `<td><button type="button" class="outline-button admin-delete-hr-doc" data-doc-id="${H.escapeHtml(doc.id)}" data-storage-path="${H.escapeHtml(doc.storage_path || "")}">Retirer</button></td>` : ""}
-                  </tr>`).join("")
-                : `<tr><td colspan="${canShare ? 6 : 5}" class="empty-cell">Aucun document partagé pour le moment.</td></tr>`}
-            </tbody>
-          </table>
+    const previewCard = preview ? `
+      <aside class="card documents-preview" aria-label="Aperçu du document">
+        <div class="documents-preview-head">
+          <h3>${H.escapeHtml(preview.title || "Document")}</h3>
+          <button type="button" class="outline-button" data-close-hr-doc>Fermer</button>
         </div>
-        ${H.renderTablePager(docsPage)}
-      </article>`;
+        ${preview.kind === "image"
+          ? `<img class="documents-preview-image" src="${H.escapeHtml(preview.url)}" alt="${H.escapeHtml(preview.title || "Document")}">`
+          : `<iframe class="documents-preview-frame" title="${H.escapeHtml(preview.title || "Document")}" src="${H.escapeHtml(preview.url)}"></iframe>`}
+      </aside>` : "";
+
+    return `
+      <div class="documents-layout${preview ? " has-preview" : ""}">
+        <div class="documents-main">
+          ${shareCard}
+          <article class="card table-card${canShare ? " page-spacer" : ""}">
+            <div class="toolbar"><h3>Documents partagés par la RH</h3></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Document</th><th>Catégorie</th><th>Visibilité</th><th>Date</th></tr></thead>
+                <tbody>
+                  ${docsPage.items.length
+                    ? docsPage.items.map((doc) => `
+                      <tr>
+                        <td>
+                          <strong>${H.escapeHtml(doc.title)}</strong><br>
+                          <small>${H.escapeHtml(doc.description || "")}</small>
+                          <div class="documents-row-actions">
+                            <button type="button" class="outline-button" data-open-hr-doc="${H.escapeHtml(doc.id)}">Ouvrir</button>
+                            ${canShare ? `<button type="button" class="outline-button admin-delete-hr-doc" data-doc-id="${H.escapeHtml(doc.id)}" data-storage-path="${H.escapeHtml(doc.storage_path || "")}">Retirer</button>` : ""}
+                          </div>
+                        </td>
+                        <td>${H.escapeHtml(doc.category || "General")}</td>
+                        <td>${H.escapeHtml(H.eventVisibilityLabel(doc.visibility || "all"))}</td>
+                        <td>${H.formatDate(doc.published_at)}</td>
+                      </tr>`).join("")
+                    : `<tr><td colspan="4" class="empty-cell">Aucun document partagé pour le moment.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+            ${H.renderTablePager(docsPage)}
+          </article>
+        </div>
+        ${previewCard}
+      </div>`;
   }
 
   (H.pages = H.pages || {})["documents"] = documentsPage;
