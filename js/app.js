@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h76";
+const PAGE_MODULE_REV = "h77";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -2071,6 +2071,7 @@ function globalDeptLabel(dept = getGlobalDept()) {
 }
 
 function getGlobalPoolProfiles() {
+  const range = getGlobalFilterRange();
   let profiles = hasOrgWideAccess()
     ? [...(appData.orgProfiles || [])]
     : getDescendantProfiles();
@@ -2078,6 +2079,7 @@ function getGlobalPoolProfiles() {
   if (locked) profiles = profiles.filter((profile) => planningDeptOf(profile) === locked);
   const dept = getGlobalDept();
   if (dept !== "all") profiles = profiles.filter((profile) => planningDeptOf(profile) === dept);
+  profiles = profiles.filter((profile) => profileVisibleInRange(profile, range));
   return profiles.sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr"));
 }
 
@@ -4019,10 +4021,46 @@ async function runAutoClockOutChecks() {
   await loadOwnPunches();
 }
 
+function profileDateKey(value) {
+  const text = String(value || "").trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+}
+
+/** Actif ce jour-là : la date de départ reste incluse. */
+function profileActiveOnDay(profile, dayKey) {
+  if (!profile?.id) return false;
+  const day = profileDateKey(dayKey);
+  if (!day) return false;
+  const hired = profileDateKey(profile.hired_at);
+  if (hired && day < hired) return false;
+  const left = profileDateKey(profile.left_at);
+  if (left && day > left) return false;
+  return true;
+}
+
+/**
+ * Visible sur un mois / une période planning ou KPI.
+ * Ex. départ le 15/12 → affiché en décembre et avant, masqué dès janvier.
+ */
+function profileVisibleInRange(profile, range) {
+  if (!profile?.id) return false;
+  const start = profileDateKey(range?.start);
+  const end = profileDateKey(range?.end);
+  const left = profileDateKey(profile.left_at);
+  if (left) {
+    if (start && left < start) return false;
+  } else if ((profile.employment_status || "active") === "departed") {
+    return false;
+  }
+  const hired = profileDateKey(profile.hired_at);
+  if (hired && end && hired > end) return false;
+  return true;
+}
+
 function isCurrentCollaborator(profile) {
   if (!profile?.id) return false;
   if ((profile.employment_status || "active") === "departed") return false;
-  const left = String(profile.left_at || "").slice(0, 10);
+  const left = profileDateKey(profile.left_at);
   return !left || left > toDateKey(new Date());
 }
 
@@ -10900,7 +10938,7 @@ function visibleEdsColumns() {
 
 function buildEdsRows() {
   const range = getEdsRange();
-  const profiles = getReportProfiles();
+  const profiles = getReportProfiles().filter((profile) => profileVisibleInRange(profile, range));
   const punches = getReportPunches();
   const daily = summarizeTeamPunchesByDay(punches, range.start, range.end);
   const leaves = [
@@ -10908,7 +10946,7 @@ function buildEdsRows() {
     ...(appData.teamLeaveRequests || []).map((row) => (row.type ? row : normalizeTeamLeaveRequest(row)))
   ];
   return profiles.map((profile) => {
-    const days = daily.filter((row) => row.userId === profile.id);
+    const days = daily.filter((row) => row.userId === profile.id && profileActiveOnDay(profile, row.dayKey));
     let planned = 0;
     let realized = 0;
     let delayMin = 0;
@@ -12155,8 +12193,10 @@ function planningRosterProfiles() {
 }
 
 function getPlanningProfiles(dept = planningState.dept) {
+  const range = planningMonthRange();
   return planningRosterProfiles()
     .filter((profile) => dept === "all" || planningDeptOf(profile) === dept)
+    .filter((profile) => profileVisibleInRange(profile, range))
     .sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr"));
 }
 
@@ -12283,6 +12323,7 @@ function isClosedPlanningDay(dayKey) {
 }
 
 function planningArrivalDue(profile, dayKey) {
+  if (!profileActiveOnDay(profile, dayKey)) return false;
   const key = String(dayKey || "").slice(0, 10);
   const today = companyDateKey();
   if (key < today) return true;
@@ -12310,7 +12351,7 @@ function hasPunchOnPlanningDay(userId, dayKey) {
 }
 
 function isUnjustifiedAbsenceDay(profile, dayKey, options = {}) {
-  if (!profile?.id || !planningArrivalDue(profile, dayKey)) return false;
+  if (!profile?.id || !profileActiveOnDay(profile, dayKey) || !planningArrivalDue(profile, dayKey)) return false;
   let slots = options.slots;
   if (slots === undefined) {
     const found = planningDaySlots(profile.id, dayKey);
@@ -12815,7 +12856,22 @@ function buildPlanningModel() {
   const rows = profiles.map((profile) => {
     const cells = {};
     const userLeaves = leavesByUser.get(profile.id) || [];
+    const leftAt = profileDateKey(profile.left_at);
     days.forEach((dayKey) => {
+      if (!profileActiveOnDay(profile, dayKey)) {
+        const weekend = isWeekendDate(parseLocalDate(dayKey));
+        cells[dayKey] = {
+          codes: [],
+          title: leftAt && dayKey > leftAt
+            ? `Départ le ${formatDate(leftAt)}`
+            : (weekend ? "Jour OFF" : "Hors contrat"),
+          off: true,
+          edited: false,
+          unjustifiedPending: false,
+          departed: true
+        };
+        return;
+      }
       const slots = imported.get(`${profile.id}|${dayKey}`);
       const plannedHours = slots
         ? slots.reduce((total, item) => total + Number(item.hours || 0), 0)
@@ -14626,6 +14682,7 @@ function isAbsenceRateExcludedLeave(type, { excludePaternity = false } = {}) {
 }
 
 function absenceRatePlannedHours(profile, dayKey) {
+  if (!profileActiveOnDay(profile, dayKey)) return 0;
   const imported = importedPlannedHours(profile?.id, dayKey);
   if (imported != null) return Math.max(0, Number(imported) || 0);
   if (isWeekendDate(parseLocalDate(dayKey))) return 0;
@@ -14682,6 +14739,7 @@ function slotHoursOfKind(slots, kind) {
 }
 
 function absenceRateDayContribution(profile, dayKey, dayLeaves, dayRow) {
+  if (!profileActiveOnDay(profile, dayKey)) return { plannedHours: 0, absHours: 0 };
   if (isWeekendDate(parseLocalDate(dayKey)) || isFrenchHolidayKey(dayKey)) {
     return { plannedHours: 0, absHours: 0 };
   }
@@ -14769,6 +14827,7 @@ function buildGlobalAbsenceRows(profiles, range) {
       const dayKey = toDateKey(cursor);
       cursor.setDate(cursor.getDate() + 1);
       if (isWeekendDate(parseLocalDate(dayKey))) continue;
+      if (!profileActiveOnDay(profile, dayKey)) continue;
       const inPeriod = dayKey >= span.period.start && dayKey <= span.period.end;
       const inPrev = dayKey >= span.prev.start && dayKey <= span.prev.end;
       const inYtd = dayKey >= span.ytd.start && dayKey <= span.ytd.end;
@@ -19460,7 +19519,8 @@ function hydrateDemoWorkspace() {
     { id: "u-ines", email: "ines.lefevre@humaine.fr", full_name: "Inès Lefèvre", job_title: "Conseillère clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1505", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-01-06", leave_balance_cp: 8, leave_balance_rtt: 2 },
     { id: "u-paul", email: "paul.roux@humaine.fr", full_name: "Paul Roux", job_title: "Conseiller clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1506", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2025-03-17", leave_balance_cp: 7, leave_balance_rtt: 2 },
     { id: "u-emma", email: "emma.fontaine@humaine.fr", full_name: "Emma Fontaine", job_title: "Commerciale", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1507", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2023-10-09", leave_balance_cp: 14, leave_balance_rtt: 4 },
-    { id: "u-yanis", email: "yanis.morel@humaine.fr", full_name: "Yanis Morel", job_title: "Commercial", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1508", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-11-04", leave_balance_cp: 10, leave_balance_rtt: 3 }
+    { id: "u-yanis", email: "yanis.morel@humaine.fr", full_name: "Yanis Morel", job_title: "Commercial", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1508", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-11-04", leave_balance_cp: 10, leave_balance_rtt: 3 },
+    { id: "u-sofiane", email: "sofiane.khalil@humaine.fr", full_name: "Sofiane Khalil", job_title: "Conseiller clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1509", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2024-02-01", left_at: "2026-12-15", employment_status: "departed", leave_balance_cp: 5, leave_balance_rtt: 1 }
   ];
   profiles.forEach((profile) => { profile.division_name = profile.division_name || profile.department; });
   const me = profiles.find((profile) => profile.id === demoPersonaProfileId()) || profiles[0];
