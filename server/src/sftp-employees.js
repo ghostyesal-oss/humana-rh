@@ -655,7 +655,10 @@ const ABSENCE_TYPE_MAP = {
   "absence justifiee": "ABS JUSTTIFIER",
   "abs justtifier": "ABS JUSTTIFIER",
   "permission manager": "ABS JUSTTIFIER",
-  "sick leave": "ABS JUSTTIFIER",
+  "sick leave": "Congé maladie payé",
+  "conge maladie paye": "Congé maladie payé",
+  atrav: "ATRAV",
+  "conges payes direction": "Congés payés direction",
   "recovery france": "Récupération",
   "recovery morocco": "Récupération",
   recuperation: "Récupération",
@@ -668,6 +671,7 @@ const ABSENCE_TYPE_MAP = {
   deplacement: "Déplacement",
   "conge sans solde j": "Congé Sans Solde",
   "conge sans solde": "Congé Sans Solde",
+  "sans solde": "Congé Sans Solde",
   "mariage salarie": "Mariage salarié",
   "paternity leave": "Conges Paternite",
   "conges paternite": "Conges Paternite",
@@ -685,16 +689,18 @@ const ABSENCE_TYPE_MAP = {
 
 export function canonicalAbsenceType(name) {
   const raw = String(name || "").trim();
-  const key = foldText(raw).replace(/\s+/g, " ");
+  const key = foldText(raw).replace(/[_/]+/g, " ").replace(/\s+/g, " ");
   if (!key) return "Absence";
   if (ABSENCE_TYPE_MAP[key]) return ABSENCE_TYPE_MAP[key];
   if (key.startsWith("recovery ") || key.startsWith("recuperation")) return "Récupération";
   if (key.includes("death in the family") && key.includes("3")) return "Décès 3 Jours";
   if (key.includes("death in the family") && key.includes("2")) return "Décès 2 Jours";
-  if (key.includes("paid leave")) return "Congés Payés";
-  if (key.includes("sick leave")) return "ABS JUSTTIFIER";
+  if (key.includes("paid leave") || key.includes("conges payes")) return key.includes("direction") ? "Congés payés direction" : "Congés Payés";
+  if (key.includes("sick leave") || key.includes("maladie")) return "Congé maladie payé";
+  if (key === "atrav" || key.includes("accident")) return "ATRAV";
   if (key.includes("paternity")) return "Conges Paternite";
   if (key.includes("maternity")) return "Conge Maternite";
+  if (key.includes("sans solde")) return "Congé Sans Solde";
   return raw;
 }
 

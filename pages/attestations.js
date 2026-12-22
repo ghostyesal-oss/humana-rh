@@ -151,7 +151,7 @@
       </div>
       <article class="card table-card page-spacer" data-guide="hr-mine">
         ${H.tableSearchBar("hr-mine", "Type, détail, statut…")}
-        <p class="hierarchy-meta">Prise en charge (dépôt) → Validé ou Refusé par le RH ou le Directeur.</p>
+        <p class="hierarchy-meta">Prise en charge (dépôt) → Validé ou Refusé par le RH ou le Directeur. Si le RH rectifie une avance, le montant retenu et le motif s'affichent ici.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Type</th><th>Détail</th><th>Date</th><th>Statut</th></tr></thead>

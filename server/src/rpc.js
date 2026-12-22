@@ -2,6 +2,7 @@ import { adminQuery, logSensitiveAccess, withAdmin, withUser } from "./db.js";
 import { salaryAdvanceQuotaFor } from "./salary-advance.js";
 import { processForgottenClockOuts } from "./auto-clock-out.js";
 import { actorCanRead } from "./module-access.js";
+import { notifyPlanningChanges } from "./notify.js";
 
 function rpcMissing(name) {
   return { data: null, error: { message: `Could not find the function public.${name}` } };
@@ -293,6 +294,14 @@ async function importPlanningEntries(user, args) {
       meta: { imported: entries.length, replaced, from: replaceFrom, to: replaceTo, users: uniqueTargets.length }
     });
     return { data: { imported: entries.length, replaced }, error: null };
+  }).then(async (result) => {
+    if (!result?.error) {
+      await notifyPlanningChanges(user, uniqueTargets, {
+        from: replaceFrom || replaceDates[0] || "",
+        to: replaceTo || replaceDates[replaceDates.length - 1] || ""
+      });
+    }
+    return result;
   });
 }
 

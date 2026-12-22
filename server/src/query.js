@@ -14,6 +14,7 @@ import {
   actorCanReadAny,
   actorCanWriteStored
 } from "./module-access.js";
+import { notifyWriteMovements } from "./notify.js";
 
 const tx = new AsyncLocalStorage();
 
@@ -124,8 +125,12 @@ const COLUMN_SQL = Object.freeze({
   work_date: '"work_date"',
   category: '"category"',
   amount: '"amount"',
+  requested_amount: '"requested_amount"',
   requested_date: '"requested_date"',
   advance_kind: '"advance_kind"',
+  review_comment: '"review_comment"',
+  reviewed_by: '"reviewed_by"',
+  reviewed_at: '"reviewed_at"',
   key: '"key"',
   value: '"value"',
   title: '"title"',
@@ -770,6 +775,10 @@ async function prepareWriteRows(table, user, rows) {
         }
         row.advance_kind = kind;
         await assertSalaryAdvanceInsert(owner, row.amount, kind);
+        row.requested_amount = row.amount;
+        delete row.review_comment;
+        delete row.reviewed_by;
+        delete row.reviewed_at;
       }
       if (table === "attestation_requests") {
         const type = String(row.document_type || "").trim();
@@ -949,6 +958,59 @@ async function writePresenceLog(user, entries) {
     } catch (error) {
       console.warn("director_presence_log", error?.message || error);
     }
+  }
+}
+
+function isAdvancePendingStatus(status) {
+  const value = String(status || "").toLowerCase();
+  return value.includes("attente") || value.includes("valider") || value.includes("prise en charge");
+}
+
+async function assertSalaryAdvanceUpdate(user, existing, payload) {
+  const rows = payloadRows(payload);
+  const payloadObj = rows[0] || {};
+  for (const row of existing) {
+    const privileged = await canApproveHrTarget(user, row.user_id);
+    const original = Number(row.requested_amount ?? row.amount);
+    if (!privileged) {
+      if (Object.prototype.hasOwnProperty.call(payloadObj, "amount")
+        && Number(payloadObj.amount) !== Number(row.amount)) {
+        throw denied("Le montant d'une avance ne peut être modifié que par le RH.");
+      }
+      delete payloadObj.requested_amount;
+      delete payloadObj.review_comment;
+      delete payloadObj.reviewed_by;
+      delete payloadObj.reviewed_at;
+      continue;
+    }
+    if (!isAdvancePendingStatus(row.status)) {
+      throw denied("Cette demande d'avance a déjà été traitée.", 400);
+    }
+    const hasAmount = Object.prototype.hasOwnProperty.call(payloadObj, "amount");
+    const nextAmount = hasAmount ? Number(payloadObj.amount) : Number(row.amount);
+    const comment = String(payloadObj.review_comment || "").trim().slice(0, 400);
+    const amountChanged = hasAmount && Number.isFinite(nextAmount) && nextAmount !== Number(row.amount);
+    if (amountChanged) {
+      if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+        throw denied("Indiquez un montant d'avance supérieur à 0.", 400);
+      }
+      if (nextAmount === original) {
+        throw denied("Le montant rectifié doit être différent du montant demandé.", 400);
+      }
+      if (!comment) {
+        throw denied("Indiquez pourquoi le montant a été modifié.", 400);
+      }
+      payloadObj.amount = nextAmount;
+      payloadObj.requested_amount = original;
+      payloadObj.review_comment = comment;
+      payloadObj.status = payloadObj.status || "Approuve";
+    } else {
+      payloadObj.requested_amount = Number.isFinite(original) ? original : row.amount;
+      if (comment) payloadObj.review_comment = comment;
+      else delete payloadObj.review_comment;
+    }
+    payloadObj.reviewed_by = user.sub;
+    payloadObj.reviewed_at = new Date().toISOString();
   }
 }
 
@@ -1243,6 +1305,10 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
         throw denied("Impossible de transférer une demande.");
       }
     }
+  }
+
+  if (table === "salary_advance_requests" && (op === "update" || op === "upsert")) {
+    await assertSalaryAdvanceUpdate(user, existing, payload);
   }
 
   const touchesStatus = payloadHasStatus(payload);
@@ -1652,9 +1718,11 @@ async function executeQuery(user, body) {
     if (table === "director_presence") await writePresenceLog(user, presenceBefore);
     if (body.single || body.maybeSingle) {
       await auditPersonalWrite(user, table, op, result.rows, first);
+      await notifyWriteMovements(user, table, op, result.rows, [], first);
       return { data: result.rows[0] || null, error: null };
     }
     await auditPersonalWrite(user, table, op, result.rows, first);
+    await notifyWriteMovements(user, table, op, result.rows, [], first);
     return { data: result.rows, error: null };
   }
 
@@ -1671,18 +1739,20 @@ async function executeQuery(user, body) {
     const whereSql = sql.replace(/\$(\d+)/g, (_, n) => `$${Number(n) + keys.length}`);
     const text = `update public.${fromSql} set ${sets.join(", ")}${whereSql} returning *`;
     let before = [];
-    if (table === "profiles") {
-      const tracked = AUDITED_PROFILE_FIELDS.filter((key) => keys.includes(key));
-      if (tracked.length) {
-        const prior = await dbQuery(
-          `select id, ${tracked.map((key) => COLUMN_SQL[key]).join(", ")} from public.${fromSql}${sql}`,
-          params
-        );
-        before = prior.rows;
-      }
+    const noticeBefore = new Set([
+      "profiles",
+      "leave_requests",
+      "attestation_requests",
+      "salary_advance_requests",
+      "punch_corrections"
+    ]);
+    if (noticeBefore.has(table)) {
+      const prior = await dbQuery(`select * from public.${fromSql}${sql}`, params);
+      before = prior.rows;
     }
     const result = await execWrite(text, [...setParams, ...params]);
     await auditPersonalWrite(user, table, op, result.rows, payload, before);
+    await notifyWriteMovements(user, table, op, result.rows, before, payload);
     return { data: result.rows, error: null };
   }
 

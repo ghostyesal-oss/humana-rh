@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h86";
+const PAGE_MODULE_REV = "h96";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -168,10 +168,12 @@ let workStatusColumnEnabled = false;
 let journalFullscreen = false;
 let journalFullscreenListenerBound = false;
 let leaveCalendarMonth = null;
-let planningState = { tab: "grid", dept: "cs", cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false, detailOpen: false };
+let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false, detailOpen: false };
 let planningLoadKey = "";
 let planningDataScoped = false;
 let planningModelMemo = { key: "", model: null };
+let planningPunchHydration = 0;
+let planningPunchesPending = false;
 let rndBuOverrides = null;
 const AI_INBOX_PAGE_SIZE = 5;
 const OWN_PUNCH_DAYS = 62;
@@ -185,13 +187,21 @@ const OWN_DOCS_LIMIT = 80;
 const TEAM_PUNCH_LIMIT = 8000;
 const TEAM_LEAVE_LIMIT = 20000;
 const PLANNING_ENTRY_LIMIT = 15000;
+const PLANNING_PUNCH_WINDOW_LIMIT = 20000;
 let adminUserQuery = "";
 let adminUserFormOpen = false;
 let adminAssignOpen = true;
 let adminAssignNotice = "";
 let adminAssignScope = "";
 let adminAssignScopeQuery = "";
+let adminAssignApplyModules = false;
+let adminAssignModuleAccessCustomized = false;
 const adminAssignScopeValues = new Set();
+const hrInboxFilters = {
+  bu: "",
+  vacation: "",
+  managerId: ""
+};
 const adminUserFilters = {
   role: "",
   managerId: "",
@@ -653,15 +663,16 @@ function canOpenAdmin() {
   return isHr();
 }
 
-function renderModuleAccessEditor(profile) {
-  const access = moduleAccessForForm(profile);
-  const self = Boolean(profile?.id && profile.id === session?.user?.id);
+function renderModuleAccessEditor(profile, options = {}) {
+  const bulk = Boolean(options.bulk);
+  const access = bulk ? moduleTemplateForRole("employee") : moduleAccessForForm(profile);
+  const self = !bulk && Boolean(profile?.id && profile.id === session?.user?.id);
   const rows = MODULE_ACCESS.map((mod) => {
     const item = access[mod.id] || {};
     const lockVisible = mod.read === "always" || (self && mod.id === "admin");
     const lockRead = mod.read === "always" || (self && mod.id === "admin");
     const lockWrite = (self && mod.id === "admin")
-      || (mod.id === "documents" && !canHoldDocumentShare(profile));
+      || (!bulk && mod.id === "documents" && !canHoldDocumentShare(profile));
     const visibleBox = `<input type="checkbox" name="access_visible_${mod.id}" ${item.visible || item.read ? "checked" : ""} ${lockVisible ? "disabled" : ""}>`;
     const readBox = `<input type="checkbox" name="access_read_${mod.id}" ${item.read ? "checked" : ""} ${lockRead ? "disabled" : ""}>`;
     const writeChecked = mod.id === "admin" && lockWrite ? true : Boolean(item.write);
@@ -673,7 +684,9 @@ function renderModuleAccessEditor(profile) {
   }).join("");
   return `
     <div class="module-access">
-      <p class="hierarchy-meta">Choisir un rôle applique automatiquement ses droits Visibilité / Lecture / Écriture. Les cases restent modifiables ensuite. Décocher Visibilité retire l'onglet. Cocher Lecture ou Écriture affiche aussi l'onglet. Cocher Écriture coche aussi Lecture.</p>
+      <p class="hierarchy-meta">${bulk
+        ? "Cochez Appliquer les droits pour enregistrer Visibilité / Lecture / Écriture sur le périmètre. Un rôle remplit d'abord ses droits, puis les cases restent modifiables. Décocher Visibilité retire l'onglet. Cocher Lecture ou Écriture affiche aussi l'onglet. Cocher Écriture coche aussi Lecture."
+        : "Choisir un rôle applique automatiquement ses droits Visibilité / Lecture / Écriture. Les cases restent modifiables ensuite. Décocher Visibilité retire l'onglet. Cocher Lecture ou Écriture affiche aussi l'onglet. Cocher Écriture coche aussi Lecture."}</p>
       <div class="table-wrap">
         <table class="module-access-table">
           <thead><tr><th>Module</th><th>Visibilité</th><th>Lecture</th><th>Écriture</th></tr></thead>
@@ -681,6 +694,28 @@ function renderModuleAccessEditor(profile) {
         </table>
       </div>
     </div>`;
+}
+
+function sanitizeAssignedModuleAccess(access, role, profile) {
+  const next = {};
+  MODULE_ACCESS.forEach((mod) => {
+    const item = access?.[mod.id] || {};
+    const write = Boolean(mod.write) && Boolean(item.write);
+    const read = mod.read === "always" || write || Boolean(item.read);
+    const visible = mod.read === "always" || read || Boolean(item.visible);
+    next[mod.id] = { visible, read: visible && read, write: visible && write };
+  });
+  if (profile?.id && profile.id === session?.user?.id) {
+    next.admin = { visible: true, read: true, write: true };
+  }
+  if (!canHoldDocumentShare({ role }) && next.documents) {
+    next.documents = {
+      visible: Boolean(next.documents.visible || next.documents.read),
+      read: Boolean(next.documents.read),
+      write: false
+    };
+  }
+  return next;
 }
 
 function applyModuleAccessToForm(form, access) {
@@ -2725,6 +2760,14 @@ async function upsertDelayReview({ userId, dayKey, delayMin, status }) {
     }
     const rows = [...getDelayReviews().filter((row) => !(delayReviewUserId(row) === userId && delayReviewDate(row) === dayKey)), payload];
     appData.delayReviews = rows;
+    pushDemoHrAlert({
+      recipientId: userId,
+      title: nextStatus === "Rectifie" ? "Retard rectifié" : "Retard validé",
+      body: `Votre retard du ${formatDate(dayKey)} a été ${nextStatus === "Rectifie" ? "rectifié" : "validé"}.`,
+      kind: "modification",
+      page: "pointeuse",
+      dedupe: `delay-${userId}-${dayKey}-${nextStatus}`
+    });
     return;
   }
   const rows = loadStore("delayReviews", []);
@@ -2743,6 +2786,14 @@ async function upsertDelayReview({ userId, dayKey, delayMin, status }) {
   else rows.unshift(next);
   saveStore("delayReviews", rows);
   appData.delayReviews = rows;
+  pushDemoHrAlert({
+    recipientId: userId,
+    title: nextStatus === "Rectifie" ? "Retard rectifié" : "Retard validé",
+    body: `Votre retard du ${formatDate(dayKey)} a été ${nextStatus === "Rectifie" ? "rectifié" : "validé"}.`,
+    kind: "modification",
+    page: "pointeuse",
+    dedupe: `delay-${userId}-${dayKey}-${nextStatus}`
+  });
 }
 
 function arrivalCorrectionForDay(userId, dayKey) {
@@ -3623,13 +3674,67 @@ function canLoadPlanningPunches() {
   return canViewPlanning() && (isPlanningVacationLead() || hasOrgWideAccess() || hasDirectReports() || canViewTeamPunches());
 }
 
-function currentPlanningLoadKey() {
+function planningDeptChoiceIds() {
+  const allowed = trafficVacationDepts();
+  const ids = PLANNING_DEPTS.map((item) => item.id).filter((id) => id !== "all");
+  return allowed.length ? ids.filter((id) => allowed.includes(id)) : ids;
+}
+
+function parsePlanningDeptSelection(value) {
+  const allowed = planningDeptChoiceIds();
+  const raw = Array.isArray(value)
+    ? value
+    : String(value || "").split(/[,+\s]+/);
+  return [...new Set(raw
+    .map((item) => String(item || "").trim().toLowerCase())
+    .filter((id) => allowed.includes(id)))];
+}
+
+function planningDeptSelectionKey(codes) {
+  const allowed = planningDeptChoiceIds();
+  const selected = parsePlanningDeptSelection(codes);
+  if (!selected.length || (allowed.length && selected.length >= allowed.length)) return "all";
+  return allowed.filter((id) => selected.includes(id)).join(",");
+}
+
+function planningSelectedDeptCodes(value = planningState.dept) {
+  const key = String(value || "").trim().toLowerCase();
+  if (!key || key === "all" || key === "own") return [];
+  return parsePlanningDeptSelection(key);
+}
+
+function planningDeptFilterLabel(value = planningState.dept) {
+  const selected = planningSelectedDeptCodes(value);
+  if (!selected.length) return "Tous";
+  return selected.map((id) => PLANNING_DEPTS.find((item) => item.id === id)?.label || id.toUpperCase()).join(" · ");
+}
+
+function planningProfileMatchesDept(profile, value = planningState.dept) {
+  const selected = planningSelectedDeptCodes(value);
+  if (!selected.length) return true;
+  return selected.includes(planningDeptOf(profile));
+}
+
+function planningIncludesRnd(value = planningState.dept) {
+  const selected = planningSelectedDeptCodes(value);
+  return selected.length === 1 && selected[0] === "rnd";
+}
+
+function syncPlanningDeptFilter() {
   const forced = trafficVacationDept();
-  if (forced) planningState.dept = forced;
-  else if (trafficVacationDepts().length > 1 && planningState.dept !== "all" && !trafficVacationDepts().includes(planningState.dept)) {
-    planningState.dept = "all";
+  if (forced) {
+    planningState.dept = forced;
+    return;
   }
-  else if (planningOwnView()) planningState.dept = planningDeptOf(appData.profile || {});
+  if (planningOwnView()) {
+    planningState.dept = planningDeptOf(appData.profile || {});
+    return;
+  }
+  planningState.dept = planningDeptSelectionKey(planningState.dept || "cs");
+}
+
+function currentPlanningLoadKey() {
+  syncPlanningDeptFilter();
   const range = planningMonthRange();
   const dept = planningOwnView() ? "own" : (planningState.dept || "cs");
   return `${range.start}|${range.end}|${dept}`;
@@ -3638,8 +3743,81 @@ function currentPlanningLoadKey() {
 function planningScopeUserIds() {
   currentPlanningLoadKey();
   if (planningOwnView()) return [session?.user?.id].filter(Boolean);
-  if ((planningState.dept || "cs") === "all") return null;
+  if (!planningSelectedDeptCodes().length) return null;
   return getPlanningProfiles(planningState.dept).map((profile) => profile.id);
+}
+
+async function mapPool(items, concurrency, worker) {
+  const list = items || [];
+  const out = new Array(list.length);
+  let next = 0;
+  const run = async () => {
+    while (next < list.length) {
+      const index = next;
+      next += 1;
+      out[index] = await worker(list[index], index);
+    }
+  };
+  const size = Math.max(1, Math.min(concurrency, list.length || 1));
+  await Promise.all(Array.from({ length: list.length ? size : 0 }, run));
+  return out;
+}
+
+function planningDateWindows(range) {
+  const windows = [];
+  const end = parseLocalDate(range?.end);
+  let cursor = parseLocalDate(range?.start);
+  if (Number.isNaN(cursor.getTime()) || Number.isNaN(end.getTime()) || end < cursor) {
+    return range?.start && range?.end ? [{ start: range.start, end: range.end }] : [];
+  }
+  while (cursor <= end) {
+    const startKey = toDateKey(cursor);
+    const sliceEnd = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 6);
+    const endKey = toDateKey(sliceEnd > end ? end : sliceEnd);
+    windows.push({ start: startKey, end: endKey });
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 7);
+  }
+  return windows;
+}
+
+async function fetchPlanningRows(createQuery, userIds, limit) {
+  let truncated = false;
+  const run = async (query) => {
+    const response = await query;
+    if (response.error) throw response.error;
+    const data = response.data || [];
+    if (data.length >= limit) truncated = true;
+    return data;
+  };
+  if (!userIds || userIds.length <= 80) {
+    const rows = await run(userIds ? createQuery().in("user_id", userIds) : createQuery());
+    return { rows, truncated };
+  }
+  const slices = [];
+  for (let index = 0; index < userIds.length; index += 80) {
+    slices.push(userIds.slice(index, index + 80));
+  }
+  const parts = await mapPool(slices, 2, (slice) => run(createQuery().in("user_id", slice)));
+  return { rows: parts.flat(), truncated };
+}
+
+async function loadPlanningRangeRows(loadRange, range, limit) {
+  const result = await loadRange(range);
+  const rows = Array.isArray(result) ? result : (result?.rows || []);
+  const truncated = Array.isArray(result) ? rows.length >= limit : Boolean(result?.truncated);
+  if (!truncated || !range?.start || range.start === range.end) return rows;
+  const start = parseLocalDate(range.start);
+  const end = parseLocalDate(range.end);
+  const spanDays = Math.round((end.getTime() - start.getTime()) / 86400000);
+  if (!Number.isFinite(spanDays) || spanDays < 1) return rows;
+  const mid = new Date(start.getFullYear(), start.getMonth(), start.getDate() + Math.floor(spanDays / 2));
+  const midKey = toDateKey(mid);
+  const nextKey = shiftDateKey(midKey, 1);
+  const [left, right] = await Promise.all([
+    loadPlanningRangeRows(loadRange, { start: range.start, end: midKey }, limit),
+    loadPlanningRangeRows(loadRange, { start: nextKey, end: range.end }, limit)
+  ]);
+  return left.concat(right);
 }
 
 async function fetchRowsInUserChunks(createQuery, userIds) {
@@ -3651,11 +3829,12 @@ async function fetchRowsInUserChunks(createQuery, userIds) {
   if (!userIds || userIds.length <= 80) {
     return run(userIds ? createQuery().in("user_id", userIds) : createQuery());
   }
-  const parts = [];
+  const slices = [];
   for (let index = 0; index < userIds.length; index += 80) {
-    parts.push(run(createQuery().in("user_id", userIds.slice(index, index + 80))));
+    slices.push(userIds.slice(index, index + 80));
   }
-  return (await Promise.all(parts)).flat();
+  const parts = await mapPool(slices, 2, (slice) => run(createQuery().in("user_id", slice)));
+  return parts.flat();
 }
 
 async function loadPlanningPunches() {
@@ -3666,19 +3845,56 @@ async function loadPlanningPunches() {
     return [];
   }
   if (!usesDatabase() || !supabaseClient) return appData.teamPunches || [];
-  const columns = "id, user_id, punch_type, punched_at, punch_date, work_location, work_status, disconnect_reason, profiles(full_name, email)";
-  const rows = await fetchRowsInUserChunks(
-    () => supabaseClient
-      .from("time_punches")
-      .select(columns)
-      .gte("punched_at", `${range.start}T00:00:00`)
-      .lte("punched_at", `${shiftDateKey(range.end, 1)}T00:01:00`)
-      .order("punched_at", { ascending: false })
-      .limit(TEAM_PUNCH_LIMIT),
-    ids
-  );
+  const columns = "id, user_id, punch_type, punched_at, punch_date, work_location, work_status, disconnect_reason";
+  const windows = planningDateWindows(range);
+  const parts = await mapPool(windows, 2, (windowRange) => loadPlanningRangeRows(
+    (slice) => fetchPlanningRows(
+      () => supabaseClient
+        .from("time_punches")
+        .select(columns)
+        .gte("punched_at", `${slice.start}T00:00:00`)
+        .lte("punched_at", `${shiftDateKey(slice.end, 1)}T00:01:00`)
+        .order("punched_at", { ascending: false })
+        .limit(PLANNING_PUNCH_WINDOW_LIMIT),
+      ids,
+      PLANNING_PUNCH_WINDOW_LIMIT
+    ),
+    windowRange,
+    PLANNING_PUNCH_WINDOW_LIMIT
+  ));
+  const seen = new Set();
+  const rows = [];
+  parts.flat().forEach((row) => {
+    const key = row?.id || `${row?.user_id}|${row?.punched_at}|${row?.punch_type}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push(row);
+  });
   appData.teamPunches = rows;
   return rows;
+}
+
+function schedulePlanningPunchHydration() {
+  if (!usesDatabase() || !session?.user || currentPage !== "planning") return;
+  const token = ++planningPunchHydration;
+  const loadKey = currentPlanningLoadKey();
+  planningPunchesPending = true;
+  teamPunchesInitialLoadDone = true;
+  Promise.resolve()
+    .then(() => loadCollection("teamPunches", { force: true }))
+    .then(() => {
+      if (token !== planningPunchHydration || currentPage !== "planning") return;
+      if (currentPlanningLoadKey() !== loadKey) return;
+      planningPunchesPending = false;
+      planningModelMemo = { key: "", model: null };
+      refreshAfterAction();
+    })
+    .catch((error) => {
+      if (token !== planningPunchHydration) return;
+      planningPunchesPending = false;
+      console.warn("Pointages planning:", error?.message || error);
+      if (currentPage === "planning") refreshAfterAction();
+    });
 }
 
 async function loadTeamPunches(filters) {
@@ -3842,8 +4058,8 @@ async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth(), userIds
   }
 
   const result = await withSupabaseRetry(async () => {
-    const fullSelect = "id, user_id, leave_type, start_date, end_date, days, hours, unit, motif, attachment_name, workflow_step, comment, status, created_at, profiles(full_name, email)";
-    const baseSelect = "id, user_id, leave_type, start_date, end_date, days, comment, status, created_at, profiles(full_name, email)";
+    const fullSelect = "id, user_id, leave_type, start_date, end_date, days, hours, unit, motif, attachment_name, workflow_step, comment, status, created_at";
+    const baseSelect = "id, user_id, leave_type, start_date, end_date, days, comment, status, created_at";
     const leaveQuery = (columns, ids) => {
       let query = supabaseClient
         .from("leave_requests")
@@ -4881,6 +5097,14 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
       if (profile) Object.assign(profile, next, { email: email || profile.email });
       if (appData.profile?.id === profileId) Object.assign(appData.profile, next);
       recordLocalAudit("account.update", detail || "Profil", profile?.full_name || email);
+      pushDemoHrAlert({
+        recipientId: profileId,
+        title: "Profil modifié",
+        body: `Votre profil a été modifié. ${detail || "Profil"}.`,
+        kind: "modification",
+        page: "home",
+        dedupe: `profile-${profileId}-${Date.now()}`
+      });
       return;
     }
     if (inviteId) {
@@ -5561,7 +5785,14 @@ function renderAdminAssignPanel() {
             ${teleworkDaysOptions(null, null, { emptyLabel: "Inchangée" })}
           </select>
         </label>
-        <p class="hierarchy-meta">Un rôle applique les droits Lecture / Écriture de ce rôle. CS et CES suivent les jours fériés français, R&amp;D et Administration / RH les jours fériés marocains.</p>
+        <div class="admin-assign-modules">
+          <label class="admin-assign-modules-toggle">
+            <input type="checkbox" name="apply_module_access"${adminAssignApplyModules ? " checked" : ""}>
+            Appliquer les droits des onglets
+          </label>
+          ${renderModuleAccessEditor({ role: "employee" }, { bulk: true })}
+        </div>
+        <p class="hierarchy-meta">Un rôle applique les droits Visibilité / Lecture / Écriture de ce rôle. CS et CES suivent les jours fériés français, R&amp;D et Administration / RH les jours fériés marocains.</p>
         <button type="submit" class="primary" id="admin-assign-submit">Appliquer au périmètre</button>
       </form>
       </div>
@@ -5571,8 +5802,15 @@ function renderAdminAssignPanel() {
 function parseAdminAssignPatch(data) {
   const patch = {};
   const role = String(data.get("role") || "");
+  const applyModules = data.get("apply_module_access") === "on" || adminAssignApplyModules;
   if (ASSIGNABLE_ROLES.includes(role)) {
     patch.role = role;
+  }
+  if (applyModules && (adminAssignModuleAccessCustomized || !ASSIGNABLE_ROLES.includes(role))) {
+    patch.module_access = readModuleAccessForm(data);
+    patch.moduleAccessFromForm = true;
+    patch.tabs_unlocked = moduleAccessOpensTabs(patch.module_access);
+  } else if (ASSIGNABLE_ROLES.includes(role)) {
     patch.module_access = moduleTemplateForRole(role);
     patch.tabs_unlocked = moduleAccessOpensTabs(patch.module_access);
   }
@@ -5649,10 +5887,14 @@ async function persistAdminAssign(profiles, patch) {
         remainingAdmins -= 1;
       }
     }
-    if (next.role && next.module_access) {
+    if (next.moduleAccessFromForm && next.module_access) {
+      next.module_access = sanitizeAssignedModuleAccess(next.module_access, next.role || profile.role, profile);
+      next.tabs_unlocked = moduleAccessOpensTabs(next.module_access);
+    } else if (next.role) {
       next.module_access = moduleTemplateForRole(next.role, profile);
       next.tabs_unlocked = moduleAccessOpensTabs(next.module_access);
     }
+    delete next.moduleAccessFromForm;
     const changed = {};
     Object.entries(next).forEach(([key, value]) => {
       if (key === "module_access") {
@@ -5673,6 +5915,16 @@ async function persistAdminAssign(profiles, patch) {
     groups.forEach((group) => {
       applyAdminAssignLocally(group.profiles, group.changed);
       updated += group.profiles.length;
+      group.profiles.forEach((profile) => {
+        pushDemoHrAlert({
+          recipientId: profile.id,
+          title: "Profil modifié",
+          body: "Votre profil a été modifié. Affectation groupée.",
+          kind: "modification",
+          page: "home",
+          dedupe: `profile-${profile.id}-${Date.now()}`
+        });
+      });
     });
     if (updated) {
       recordLocalAudit("account.update", "Affectation groupée sur les profils", `${updated} profil${updated > 1 ? "s" : ""}`);
@@ -5965,6 +6217,50 @@ function bindUserAccountSection() {
     adminAssignScopeValues.clear();
     refreshAdminScopeList();
   });
+  const assignForm = document.querySelector("#admin-assign-form");
+  const assignApply = assignForm?.querySelector("[name='apply_module_access']");
+  assignApply?.addEventListener("change", () => {
+    adminAssignApplyModules = Boolean(assignApply.checked);
+  });
+  assignForm?.querySelector("[name='role']")?.addEventListener("change", (event) => {
+    const role = String(event.currentTarget.value || "");
+    if (!ASSIGNABLE_ROLES.includes(role)) return;
+    applyModuleAccessToForm(assignForm, moduleTemplateForRole(role));
+    adminAssignModuleAccessCustomized = false;
+    adminAssignApplyModules = true;
+    if (assignApply) assignApply.checked = true;
+  });
+  assignForm?.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!target?.name) return;
+    if (target.name.startsWith("access_write_") || target.name.startsWith("access_read_") || target.name.startsWith("access_visible_")) {
+      adminAssignModuleAccessCustomized = true;
+      adminAssignApplyModules = true;
+      if (assignApply) assignApply.checked = true;
+    }
+    if (target.name.startsWith("access_write_") && target.checked) {
+      const moduleId = target.name.slice("access_write_".length);
+      const read = assignForm.querySelector('[name="access_read_' + moduleId + '"]');
+      const visible = assignForm.querySelector('[name="access_visible_' + moduleId + '"]');
+      if (read && !read.disabled) read.checked = true;
+      if (visible && !visible.disabled) visible.checked = true;
+    }
+    if (target.name.startsWith("access_read_") && target.checked) {
+      const visible = assignForm.querySelector('[name="access_visible_' + target.name.slice("access_read_".length) + '"]');
+      if (visible && !visible.disabled) visible.checked = true;
+    }
+    if (target.name.startsWith("access_read_") && !target.checked) {
+      const write = assignForm.querySelector('[name="access_write_' + target.name.slice("access_read_".length) + '"]');
+      if (write && !write.disabled) write.checked = false;
+    }
+    if (target.name.startsWith("access_visible_") && !target.checked) {
+      const moduleId = target.name.slice("access_visible_".length);
+      const read = assignForm.querySelector('[name="access_read_' + moduleId + '"]');
+      const write = assignForm.querySelector('[name="access_write_' + moduleId + '"]');
+      if (read && !read.disabled) read.checked = false;
+      if (write && !write.disabled) write.checked = false;
+    }
+  });
 
   const userForm = document.querySelector("#admin-user-form");
   const shiftSelect = userForm?.querySelector("[name='shift_code']");
@@ -6118,7 +6414,7 @@ function bindUserAccountSection() {
     }
     const profiles = profilesMatchingAssignScope();
     if (!Object.keys(patch).length) {
-      alert("Choisissez un rôle, une vacation, ou un autre réglage.");
+      alert("Choisissez un rôle, une vacation, les droits des onglets, ou un autre réglage.");
       return;
     }
     if (!profiles.length) {
@@ -6129,6 +6425,8 @@ function bindUserAccountSection() {
     adminAssignOpen = true;
     withAction(async () => {
       const result = await persistAdminAssign(profiles, patch);
+      adminAssignApplyModules = false;
+      adminAssignModuleAccessCustomized = false;
       adminAssignNotice = `${result.updated} mise${result.updated > 1 ? "s" : ""} à jour${result.skipped ? ` · ${result.skipped} inchangé${result.skipped > 1 ? "s" : ""}` : ""}.`;
       currentPage = "admin";
     }, 60000);
@@ -6292,8 +6590,10 @@ function getSalaryAdvanceRequests() {
       userId: request.user_id,
       kind: "advance",
       amount: request.amount,
+      requestedAmount: request.requested_amount ?? request.requestedAmount ?? request.amount,
       reason: request.reason,
       advanceKind: request.advance_kind || request.advanceKind || "",
+      reviewComment: request.review_comment || request.reviewComment || "",
       status: request.status,
       created: request.created_at
     }));
@@ -6568,11 +6868,57 @@ function noticeIcon(tone) {
   return `<svg class="profile-notice-glyph" viewBox="0 0 24 24" aria-hidden="true">${paths[tone] || paths.autre}</svg>`;
 }
 
+const DEMO_HR_ALERTS_KEY = "humana_demo_hr_alerts";
+
+function loadDemoHrAlerts() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(DEMO_HR_ALERTS_KEY) || "[]");
+    return Array.isArray(rows) ? rows : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function demoHrAlertsFor(userId) {
+  return loadDemoHrAlerts().filter((row) => row.recipient_id === userId);
+}
+
+function pushDemoHrAlert({ recipientId, title, body, kind, page, dedupe }) {
+  if (usesDatabase() || !recipientId || !title) return;
+  if (session?.user?.id && String(recipientId) === String(session.user.id)) return;
+  const row = {
+    id: `demo-alert-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    recipient_id: recipientId,
+    title,
+    body: body || "",
+    kind: kind || "autre",
+    payload: { page: page || "home", dedupe: dedupe || "" },
+    subject_user_id: recipientId,
+    created_at: new Date().toISOString(),
+    read_at: null
+  };
+  try {
+    localStorage.setItem(DEMO_HR_ALERTS_KEY, JSON.stringify([row, ...loadDemoHrAlerts()].slice(0, 200)));
+  } catch (_) { /* ignore quota */ }
+  if (session?.user?.id === recipientId) appData.hrAlerts = demoHrAlertsFor(recipientId);
+}
+
+function alertPayload(alert) {
+  const raw = alert?.payload;
+  if (raw && typeof raw === "object") return raw;
+  if (typeof raw === "string") {
+    try { return JSON.parse(raw); } catch (_) { return {}; }
+  }
+  return {};
+}
+
 function profileNotices() {
   const me = session?.user?.id;
   if (!me) return [];
   const dismissed = noticeState().dismissed;
   const items = [];
+  const alertKeys = new Set((appData.hrAlerts || []).map((alert) => String(alertPayload(alert).dedupe || "")).filter(Boolean));
+  const hasAlert = (prefix) => [...alertKeys].some((key) => key.startsWith(prefix));
   const push = (item) => {
     if (!dismissed[item.id]) items.push(item);
   };
@@ -6603,16 +6949,22 @@ function profileNotices() {
     const status = String(request.status || "");
     const type = request.type || "Congé";
     if (status.toLowerCase().includes("valider")) {
+      const stepped = Number(request.workflowStep || request.workflow_step || 1) > 1;
+      if (stepped && hasAlert(`leave-${request.id}-`)) return;
+      const wait = status.replace(/^A valider\s*[—-]\s*/i, "").trim();
       push({
-        id: `leave-wait-${request.id}`,
+        id: `leave-wait-${request.id}-${request.workflowStep || 1}`,
         tone: "validation",
-        text: `Votre demande de congé est en attente. ${type}`,
+        text: stepped
+          ? `Votre demande de congé a avancé. ${type}.${wait && wait.toLowerCase() !== "a valider" ? ` En attente : ${wait}.` : ""}`
+          : `Votre demande de congé est en attente. ${type}`,
         at: request.created,
         page: "leave"
       });
       return;
     }
     if (!/approuv|valid|refus/i.test(status)) return;
+    if (hasAlert(`leave-${request.id}-`)) return;
     const refused = /refus/i.test(status);
     push({
       id: `leave-done-${request.id}`,
@@ -6626,10 +6978,13 @@ function profileNotices() {
     if (!noticeIsRecent(request.created)) return;
     const label = advanceStatusLabel(request.status);
     if (label !== "Refusé" && label !== "Validé" && label !== "Prise en charge") return;
+    if (hasAlert(`hr-${request.id}-`)) return;
     const type = request.type || "Demande RH";
     const text = label === "Refusé"
       ? `Votre demande a été refusée. ${type}`
-      : label === "Validé"
+      : label === "Validé" && request.kind === "advance" && advanceWasRectified(request)
+        ? `Votre avance a été validée à ${formatMad(request.amount)} au lieu de ${formatMad(advanceRequestedAmount(request))}.`
+        : label === "Validé"
         ? `Votre demande a été acceptée. ${type}`
         : `Votre demande a été prise en charge. ${type}`;
     push({
@@ -6646,11 +7001,37 @@ function profileNotices() {
     const at = item.created || item.created_at;
     if (userId !== me || !noticeIsRecent(at)) return;
     const status = String(item.status || "");
+    if (hasAlert(`corr-${item.id}-`)) return;
+    if (/refus/i.test(status)) {
+      push({
+        id: `corr-refuse-${item.id}`,
+        tone: "modification",
+        text: `Votre correction d'horaires a été refusée. ${item.reason || ""}`.trim(),
+        at: item.reviewed_at || item.reviewedAt || at,
+        page: "pointeuse"
+      });
+      return;
+    }
     if (!/approuv|valid|rectif/i.test(status)) return;
     push({
       id: `corr-${item.id}`,
       tone: "modification",
       text: `Vos horaires de travail ont été modifiés. ${item.reason || "Correction validée"}`,
+      at: item.reviewed_at || item.reviewedAt || at,
+      page: "pointeuse"
+    });
+  });
+  getDelayReviews().forEach((item) => {
+    const userId = delayReviewUserId(item);
+    const day = delayReviewDate(item);
+    const at = item.reviewedAt || item.reviewed_at;
+    if (userId !== me || !noticeIsRecent(at)) return;
+    if (hasAlert(`delay-${userId}-${day}-`)) return;
+    const rectified = /rectif/i.test(String(item.status || ""));
+    push({
+      id: `delay-${userId}-${day}-${item.status || ""}`,
+      tone: "modification",
+      text: `Votre retard du ${formatDate(day)} a été ${rectified ? "rectifié" : "validé"}.`,
       at,
       page: "pointeuse"
     });
@@ -6658,15 +7039,17 @@ function profileNotices() {
   (appData.hrAlerts || []).filter((alert) => !alert.read_at).forEach((alert) => {
     const title = alert.title || "Alerte";
     const body = alert.message || alert.body || "";
+    const payload = alertPayload(alert);
+    const tone = alert.kind === "modification" ? "modification" : (alert.kind === "validation" ? "validation" : "autre");
     push({
       id: `alert-${alert.id}`,
-      tone: "autre",
+      tone,
       text: body ? `${title}. ${body}` : title,
       at: alert.created_at,
-      page: "home"
+      page: payload.page || "home"
     });
   });
-  return items.slice(0, 12);
+  return items.slice(0, 20);
 }
 
 function profileNoticeMarkup(initials) {
@@ -7924,6 +8307,7 @@ function foldAbsenceText(value) {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/justtifier/g, "justifiee")
     .replace(/injustifier/g, "injustifiee")
+    .replace(/_/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -9980,9 +10364,30 @@ function renderEventDetailOverlay(events, admin) {
 
 /* attestationsPage() moved to pages/attestations.js */
 
+function advanceRequestedAmount(request) {
+  const requested = Number(request?.requestedAmount ?? request?.requested_amount);
+  if (Number.isFinite(requested) && requested > 0) return requested;
+  const amount = Number(request?.amount);
+  return Number.isFinite(amount) ? amount : null;
+}
+
+function advanceWasRectified(request) {
+  const requested = advanceRequestedAmount(request);
+  const amount = Number(request?.amount);
+  return Number.isFinite(requested) && Number.isFinite(amount) && requested !== amount;
+}
+
 function hrRequestDetail(request) {
   if (request.kind === "advance") {
-    return `${formatMad(request.amount)}${request.reason ? ` · ${request.reason}` : ""}`;
+    const amount = Number(request.amount);
+    const requested = advanceRequestedAmount(request);
+    const comment = String(request.reviewComment || request.review_comment || "").trim();
+    const parts = [];
+    if (advanceWasRectified(request)) parts.push(`${formatMad(requested)} → ${formatMad(amount)}`);
+    else parts.push(formatMad(amount));
+    if (request.reason) parts.push(request.reason);
+    if (comment) parts.push(`Rectification RH : ${comment}`);
+    return parts.join(" · ");
   }
   const fallback = request.kind === "other" ? "Autre demande" : "Attestation";
   return `${request.type || fallback}${request.reason ? ` · ${request.reason}` : ""}`;
@@ -10019,38 +10424,111 @@ function hrTeamRequestRows(requests) {
   }).join("");
 }
 
+function hrInboxProfile(request) {
+  return profileById(request?.userId || request?.user_id);
+}
+
+function hrInboxFilterActive() {
+  return Boolean(hrInboxFilters.bu || hrInboxFilters.vacation || hrInboxFilters.managerId);
+}
+
+function hrInboxMatchesOrgFilters(request) {
+  const profile = hrInboxProfile(request);
+  if (hrInboxFilters.bu && String(profile?.division_name || "") !== hrInboxFilters.bu) return false;
+  if (hrInboxFilters.vacation && !profileVacationCodes(profile || {}).includes(hrInboxFilters.vacation)) return false;
+  if (hrInboxFilters.managerId) {
+    const teamIds = new Set(getDescendantProfiles(hrInboxFilters.managerId).map((item) => item.id));
+    if (!teamIds.has(profile?.id)) return false;
+  }
+  return true;
+}
+
+function hrInboxFilterMarkup() {
+  const managers = (appData.orgProfiles || [])
+    .filter((profile) => (appData.orgProfiles || []).some((item) => item.manager_id === profile.id && !isDepartedProfile(item)))
+    .filter((profile) => !isDepartedProfile(profile))
+    .sort((left, right) => String(left.full_name || "").localeCompare(String(right.full_name || ""), "fr"));
+  const buOptions = adminDivisionList()
+    .map((bu) => `<option value="${escapeHtml(bu)}"${hrInboxFilters.bu === bu ? " selected" : ""}>${escapeHtml(bu)}</option>`)
+    .join("");
+  const vacationOptions = SHIFT_DEPT_META
+    .map(({ code, name }) => `<option value="${code}"${hrInboxFilters.vacation === code ? " selected" : ""}>${escapeHtml(name)}</option>`)
+    .join("");
+  const managerOptions = managers
+    .map((profile) => `<option value="${escapeHtml(profile.id)}"${hrInboxFilters.managerId === profile.id ? " selected" : ""}>${escapeHtml(profile.full_name)}</option>`)
+    .join("");
+  return `
+    <div class="hr-inbox-filters">
+      <label>
+        BU
+        <select data-hr-inbox-filter="bu">
+          <option value="">Toutes</option>
+          ${buOptions}
+        </select>
+      </label>
+      <label>
+        Vacation
+        <select data-hr-inbox-filter="vacation">
+          <option value="">Toutes</option>
+          ${vacationOptions}
+        </select>
+      </label>
+      <label>
+        Équipe du manager
+        <select data-hr-inbox-filter="managerId">
+          <option value="">Toutes</option>
+          ${managerOptions}
+        </select>
+      </label>
+    </div>`;
+}
+
 function renderHrValidationInbox() {
   const pending = pendingHrForValidator();
   if (!pending.length) return "";
-  const filtered = filterTableRows("hr-inbox", pending, (request) => [
-    profileSearchText(profileById(request.userId || request.user_id)),
-    hrKindLabel(request),
-    hrRequestDetail(request),
-    request.status
-  ].join(" "));
+  const scoped = pending.filter(hrInboxMatchesOrgFilters);
+  const filtered = filterTableRows("hr-inbox", scoped, (request) => {
+    const profile = hrInboxProfile(request);
+    return [
+      profileSearchText(profile),
+      vacationCodesLabel(profile || {}),
+      profile?.division_name,
+      hrKindLabel(request),
+      hrRequestDetail(request),
+      request.status
+    ].join(" ");
+  });
   const page = paginateList("hr-inbox", filtered);
+  const emptyLabel = tableSearchQuery("hr-inbox").trim()
+    ? "Aucun résultat pour cette recherche."
+    : (hrInboxFilterActive() ? "Aucune demande ne correspond aux filtres." : "Aucune demande à valider.");
   return `
     <article class="card table-card page-spacer hr-validation-inbox" data-guide="hr-inbox">
       <div class="toolbar"><h3>Demandes RH à valider</h3></div>
+      ${hrInboxFilterMarkup()}
       ${tableSearchBar("hr-inbox")}
-      <p class="hierarchy-meta">Visa RH ou Directeur. Un seul visa suffit. La demande passe en « Prise en charge », puis « Validé » ou « Refusé ».</p>
+      <p class="hierarchy-meta">Visa RH ou Directeur. Un seul visa suffit. Pour une avance, le RH peut valider, refuser, ou rectifier le montant avec un commentaire.</p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Collaborateur</th><th>Type</th><th>Détail</th><th>Statut</th><th></th></tr></thead>
+          <thead><tr><th>Collaborateur</th><th>Vacation</th><th>BU</th><th>Type</th><th>Détail</th><th>Statut</th><th></th></tr></thead>
           <tbody>
             ${page.items.length ? page.items.map((request) => {
+              const profile = hrInboxProfile(request);
               return `
                 <tr>
-                  <td>${escapeHtml(profileById(request.userId)?.full_name || "Collaborateur")}</td>
+                  <td>${escapeHtml(profile?.full_name || "Collaborateur")}</td>
+                  <td>${profile ? renderVacationPills(profile) : "—"}</td>
+                  <td>${escapeHtml(profile?.division_name || "—")}</td>
                   <td>${escapeHtml(hrKindLabel(request))}</td>
                   <td>${escapeHtml(hrRequestDetail(request))}</td>
                   <td>${hrStatusBadge(request)}</td>
-                  <td>
+                  <td class="hr-inbox-actions">
                     <button type="button" class="primary hr-approve" data-hr-kind="${request.kind}" data-hr-id="${request.id}">Valider</button>
                     <button type="button" class="outline-button hr-reject" data-hr-kind="${request.kind}" data-hr-id="${request.id}">Refuser</button>
+                    ${request.kind === "advance" ? `<button type="button" class="outline-button hr-rectify" data-hr-id="${request.id}">Rectifier</button>` : ""}
                   </td>
                 </tr>`;
-            }).join("") : `<tr><td colspan="5" class="empty-cell">${searchMissText("hr-inbox", "Aucune demande à valider.")}</td></tr>`}
+            }).join("") : `<tr><td colspan="7" class="empty-cell">${emptyLabel}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -12176,15 +12654,29 @@ async function loadPlanningEntries(options = {}) {
   let data = [];
   let error = null;
   try {
-    data = await fetchRowsInUserChunks(
-      () => supabaseClient
-        .from("planning_entries")
-        .select("id, user_id, work_date, slot, kind, hours, department, structure, location, note, source, matricule, created_by, created_at")
-        .gte("work_date", range.start)
-        .lte("work_date", range.end)
-        .limit(PLANNING_ENTRY_LIMIT),
-      ids
-    );
+    const windows = currentPage === "planning" ? planningDateWindows(range) : [range];
+    const parts = await mapPool(windows, 2, (windowRange) => loadPlanningRangeRows(
+      (slice) => fetchPlanningRows(
+        () => supabaseClient
+          .from("planning_entries")
+          .select("id, user_id, work_date, slot, kind, hours, department, structure, location, note, source, matricule, created_by, created_at")
+          .gte("work_date", slice.start)
+          .lte("work_date", slice.end)
+          .limit(PLANNING_ENTRY_LIMIT),
+        ids,
+        PLANNING_ENTRY_LIMIT
+      ),
+      windowRange,
+      PLANNING_ENTRY_LIMIT
+    ));
+    const seen = new Set();
+    data = [];
+    parts.flat().forEach((row) => {
+      const key = row?.id || `${row?.user_id}|${row?.work_date}|${row?.slot}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      data.push(row);
+    });
   } catch (caught) {
     error = caught;
   }
@@ -12510,9 +13002,35 @@ function planningRosterProfiles() {
 function getPlanningProfiles(dept = planningState.dept) {
   const range = planningMonthRange();
   return planningRosterProfiles()
-    .filter((profile) => dept === "all" || planningDeptOf(profile) === dept)
+    .filter((profile) => planningProfileMatchesDept(profile, dept))
     .filter((profile) => profileVisibleInRange(profile, range))
     .sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr"));
+}
+
+function renderPlanningDeptFilter() {
+  const selected = planningSelectedDeptCodes();
+  const choices = planningDeptChoiceIds();
+  const open = Boolean(planningState.deptMenuOpen);
+  return `
+    <label class="planning-dept-filter">
+      Département
+      <div class="hr-dropdown planning-dept-dropdown${open ? " is-open" : ""}" data-planning-dept-dropdown>
+        <button type="button" class="hr-dropdown__toggle" data-planning-dept-toggle aria-expanded="${open ? "true" : "false"}" aria-haspopup="listbox">
+          <span data-planning-dept-summary>${escapeHtml(planningDeptFilterLabel())}</span>
+        </button>
+        <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
+          ${choices.map((id) => {
+            const label = PLANNING_DEPTS.find((item) => item.id === id)?.label || id.toUpperCase();
+            const checked = !selected.length || selected.includes(id);
+            return `
+              <label>
+                <input type="checkbox" name="planning-dept" value="${escapeHtml(id)}"${checked ? " checked" : ""}>
+                <span>${escapeHtml(label)}</span>
+              </label>`;
+          }).join("")}
+        </div>
+      </div>
+    </label>`;
 }
 
 function canReviewDelay(userId) {
@@ -12527,7 +13045,7 @@ function renderPlanningDelayInbox(model) {
   const profiles = model?.profiles || getPlanningProfiles();
   const range = model?.range || planningMonthRange();
   const dailyRows = summarizeTeamPunchesByDay(getReportPunches(), range.start, range.end);
-  const deptLabel = PLANNING_DEPTS.find((item) => item.id === (model?.dept || planningState.dept))?.label || "Tous";
+  const deptLabel = planningDeptFilterLabel(model?.dept || planningState.dept);
   return renderPendingDelayInbox(dailyRows, {
     range,
     userIds: new Set(profiles.map((profile) => profile.id)),
@@ -12565,7 +13083,7 @@ function renderPlanningPunchDetail(model) {
   const range = model?.range || planningMonthRange();
   const dates = planningDetailDateRange(range);
   const dailyRows = planningPunchDailyRows(model);
-  const deptLabel = PLANNING_DEPTS.find((item) => item.id === (model?.dept || planningState.dept))?.label || "Tous";
+  const deptLabel = planningDeptFilterLabel(model?.dept || planningState.dept);
   const countLabel = `${dailyRows.length} jour${dailyRows.length > 1 ? "s" : ""}`;
   return `
     <details class="planning-fold" data-planning-fold="detail" data-guide="planning-detail"${planningState.detailOpen ? " open" : ""}>
@@ -13130,20 +13648,24 @@ function planningOwnView() {
 }
 
 function buildPlanningModel() {
-  const forcedDept = trafficVacationDept();
-  if (forcedDept) planningState.dept = forcedDept;
-  else if (trafficVacationDepts().length > 1 && planningState.dept !== "all" && !trafficVacationDepts().includes(planningState.dept)) {
-    planningState.dept = "all";
-  }
-  else if (planningOwnView()) planningState.dept = planningDeptOf(appData.profile || {});
-  const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}`;
+  syncPlanningDeptFilter();
+  const searchQuery = tableSearchQuery("planning").trim();
+  const gridPageNumber = Number(tablePageState[tablePageKey("planning")]) || 1;
+  const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}|${planningState.tab}|${searchQuery}|${gridPageNumber}|${planningPunchesPending ? 1 : 0}`;
   if (planningModelMemo.key === memoKey && planningModelMemo.model) return planningModelMemo.model;
   const cursor = getPlanningCursor();
   const range = planningMonthRange(cursor);
   const days = planningDaysOfMonth(cursor);
   const dept = planningState.dept;
   const profiles = getPlanningProfiles(dept);
-  const flexible = dept === "rnd";
+  const matchedProfiles = searchQuery
+    ? profiles.filter((profile) => rowMatchesSearch(searchQuery, profileSearchText(profile)))
+    : profiles;
+  const gridPage = planningState.tab === "grid"
+    ? paginateList("planning", matchedProfiles, PLANNING_GRID_PAGE_SIZE)
+    : null;
+  const rowProfiles = gridPage ? gridPage.items : matchedProfiles;
+  const flexible = planningIncludesRnd(dept);
   const punches = getReportPunches();
   const daily = summarizeTeamPunchesByDay(punches, range.start, range.end);
   const leaves = getPlanningLeaves();
@@ -13168,7 +13690,7 @@ function buildPlanningModel() {
     if (bucket) bucket.push(item);
     else leavesByUser.set(id, [item]);
   });
-  const rows = profiles.map((profile) => {
+  const rows = rowProfiles.map((profile) => {
     const cells = {};
     const userLeaves = leavesByUser.get(profile.id) || [];
     const leftAt = profileDateKey(profile.left_at);
@@ -13261,20 +13783,16 @@ function buildPlanningModel() {
           logs.push({ dayKey, name: profile.full_name, kind: "EC", detail: `${formatDuration(stats.realizedMs)} / ${formatDuration(targetMs)}`, source: "pointage" });
           gapAgents.hours.add(profile.id);
         }
-      } else if (isUnjustifiedAbsenceDay(profile, dayKey, { slots, dayRow: dayRow || null, dayLeaves })) {
-        codes.length = 0;
-        codes.push("AI");
-        notes.push("Absence injustifiée — aucune présence indiquée. La ligne disparaît dès que le collaborateur enregistre son arrivée.");
-        logs.push({ dayKey, name: profile.full_name, kind: "AI", detail: "Journée travaillée sans horaires renseignés, ni demande validée", source: "écart" });
-        gapAgents.unjustified.add(profile.id);
+      } else if (working && !dayLeaves.length && !plannedAbsence && slots && plannedHours > 0) {
+        if (!codes.some((code) => code === "PR" || code === "TT")) {
+          codes.push(slots.some((item) => item.kind === "TT") ? "TT" : "PR");
+        }
       } else if (working && !dayLeaves.length && !plannedAbsence) {
         notes.push("Horaires non renseignés");
         logs.push({ dayKey, name: profile.full_name, kind: "AB", detail: "Journée travaillée sans horaires renseignés, ni demande", source: "écart" });
         gapAgents.missing.add(profile.id);
-        const planned = slots && plannedHours > 0;
-        if (!planned) codes.push("AB");
+        codes.push("AB");
       }
-      const unjustifiedPending = isUnjustifiedAbsenceDay(profile, dayKey, { slots, dayRow: dayRow || null, dayLeaves });
       const uniqueCodes = [...new Set(codes)];
       const leaveAbsence = uniqueCodes.some((code) => (
         PLANNING_ABSENCE_CODES.has(code) && code !== "FER" && code !== "DE"
@@ -13282,13 +13800,14 @@ function buildPlanningModel() {
       const plannedPresence = uniqueCodes.some((code) => code === "PR" || code === "TT" || code === "FER" || code === "DE");
       const editor = planningSlotsEditor(slots);
       if (editor.label) notes.push(editor.label);
-      const displayCodes = unjustifiedPending
-        ? ["AI"]
-        : uniqueCodes.filter((code) => {
-          if (leaveAbsence && (code === "PR" || code === "TT")) return false;
-          if (plannedPresence && code === "AB") return false;
-          return true;
-        });
+      const displayCodes = uniqueCodes.filter((code) => {
+        if (leaveAbsence && (code === "PR" || code === "TT")) return false;
+        if (plannedPresence && code === "AB") return false;
+        return true;
+      });
+      if (!displayCodes.length && working && !dayLeaves.length && !plannedAbsence && slots && plannedHours > 0) {
+        displayCodes.push(slots.some((item) => item.kind === "TT") ? "TT" : "PR");
+      }
       const shownCodes = weekend
         ? displayCodes.filter((code) => code === "FER" || code === "PR" || code === "TT" || code === "DE" || code === "RE" || code === "DP")
         : displayCodes;
@@ -13297,14 +13816,14 @@ function buildPlanningModel() {
         title: weekend && !shownCodes.length ? "Jour OFF" : notes.join(" · "),
         off: weekend ? !shownCodes.some((code) => code === "PR" || code === "TT" || code === "DE") : !working,
         edited: Boolean(slots && slots.some((item) => item.source === "manual" || item.source === "assign")),
-        unjustifiedPending: weekend ? false : unjustifiedPending
+        unjustifiedPending: false
       };
     });
     return { profile, cells };
   });
 
   logs.sort((a, b) => String(b.dayKey).localeCompare(String(a.dayKey)) || String(a.name).localeCompare(String(b.name), "fr"));
-  const model = { cursor, range, days, dept, flexible, profiles, rows, logs, gapAgents };
+  const model = { cursor, range, days, dept, flexible, profiles, rows, logs, gapAgents, gridPage: gridPage ? { ...gridPage, items: rows } : null };
   planningModelMemo = { key: memoKey, model };
   return model;
 }
@@ -13609,6 +14128,19 @@ async function savePlanningEntries(entries, { replaceFrom, replaceTo, replaceDat
       `Planning du ${replaceFrom || "—"} au ${replaceTo || "—"}`,
       touched.length === 1 ? (profileById(touched[0])?.full_name || "") : (touched.length ? `${touched.length} profils` : "")
     );
+    const span = replaceFrom && replaceTo
+      ? (replaceFrom === replaceTo ? ` du ${formatDate(replaceFrom)}` : ` du ${formatDate(replaceFrom)} au ${formatDate(replaceTo)}`)
+      : "";
+    touched.forEach((recipientId) => {
+      pushDemoHrAlert({
+        recipientId,
+        title: "Planning modifié",
+        body: `Votre planning a été mis à jour${span}.`,
+        kind: "modification",
+        page: "planning",
+        dedupe: `planning-${recipientId}-${replaceFrom || ""}-${replaceTo || ""}-${Date.now()}`
+      });
+    });
     invalidateDataKeys(["planningEntries"]);
     dataStamp.planningEntries = Date.now();
     return { imported: entries.length };
@@ -14312,10 +14844,12 @@ function filterPlanningModel(model) {
   Object.entries(model.gapAgents || {}).forEach(([name, set]) => {
     gapAgents[name] = new Set([...(set || [])].filter((id) => ids.has(id)));
   });
+  const rows = (model.rows || []).filter((row) => ids.has(row.profile?.id));
   return {
     ...model,
     profiles,
-    rows: (model.rows || []).filter((row) => ids.has(row.profile?.id)),
+    rows,
+    gridPage: model.gridPage ? { ...model.gridPage, items: rows } : model.gridPage,
     logs: (model.logs || []).filter((item) => rowMatchesSearch(query, [item.name, item.kind, item.detail, item.source, item.dayKey].join(" "))),
     gapAgents: model.gapAgents ? gapAgents : model.gapAgents
   };
@@ -14466,7 +15000,7 @@ function rndBuDayModel(date) {
 }
 
 function renderRndOnsiteCalendar(model) {
-  if (!model || model.dept !== "rnd") return "";
+  if (!model || !planningIncludesRnd(model.dept)) return "";
   const cursor = model.cursor instanceof Date ? model.cursor : getPlanningCursor();
   const monthStart = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
   const monthEnd = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0);
@@ -14649,7 +15183,7 @@ function renderPlanningGrid(model) {
   }
   const weekday = (dayKey) => parseLocalDate(dayKey).toLocaleDateString("fr-FR", { weekday: "short" });
   const dayNum = (dayKey) => dayKey.slice(8);
-  const page = paginateList("planning", model.rows, PLANNING_GRID_PAGE_SIZE);
+  const page = model.gridPage || paginateList("planning", model.rows, PLANNING_GRID_PAGE_SIZE);
   return `
     <article class="card planning-card" data-guide="planning-grid">
       <div class="planning-legend">
@@ -14725,14 +15259,12 @@ function openPlanningDayDialog(userId, dayKey) {
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-labelledby", "planning-day-title");
-  const unjustifiedPending = isUnjustifiedAbsenceDay(profile, dayKey);
-  overlay.innerHTML = `
+      overlay.innerHTML = `
     <form id="planning-day-form" class="punch-rectify-card">
       <h3 id="planning-day-title">Modifier la journée</h3>
       <p class="hierarchy-meta">${escapeHtml(profile?.full_name || "Collaborateur")} · ${escapeHtml(formatDate(dayKey))}</p>
       <p class="data-note">${escapeHtml(current)}</p>
       <p class="data-note">${editor.label ? escapeHtml(editor.label) : "Aucun changement manuel enregistré pour cette journée."}</p>
-      ${unjustifiedPending ? `<p class="data-note">Cette journée est une <strong>absence injustifiée (AI)</strong> tant que le collaborateur n'a pas indiqué sa présence. L'arrivée retire la ligne. Un retard apparaît dans Retards à valider.</p>` : ""}
       ${canEdit ? "" : renderManualDelayBlock(userId, dayKey)}
       ${canEdit ? `
       <label>
@@ -14888,7 +15420,7 @@ function renderPlanningLog(model) {
   const page = paginateList("planning-log", model.logs || []);
   return `
     <article class="card table-card">
-      <div class="toolbar"><h3>Log du planning ${escapeHtml(PLANNING_DEPTS.find((item) => item.id === model.dept)?.label || "")}</h3></div>
+      <div class="toolbar"><h3>Log du planning ${escapeHtml(planningDeptFilterLabel(model.dept))}</h3></div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Date</th><th>Agent</th><th>Code</th><th>Détail</th><th>Source</th></tr></thead>
@@ -15068,14 +15600,16 @@ function isFrenchHolidayKey(dayKey) {
   return FR_HOLIDAYS_2026.includes(String(dayKey || "").slice(0, 10));
 }
 
-function isAbsenceRateExcludedLeave(type, { excludePaternity = false } = {}) {
+function isAbsenceRateExcludedLeave(type) {
   const key = leaveTypeKey(type);
   const folded = foldAbsenceText(type);
-  if (key === "cp" || key === "recup" || key === "unpaid" || key === "suspension" || key === "maternity") return true;
-  if (key === "paternity") return excludePaternity;
-  if (key === "justified" || folded.includes("maladie")) return true;
-  if (folded.includes("deces") || folded.includes("circoncision")) return true;
+  if (key === "cp" || key === "recup" || key === "unpaid" || key === "suspension" || key === "maternity" || key === "paternity" || key === "travel") return true;
+  if (folded.includes("maladie") || folded.includes("sick")) return true;
+  if (folded.includes("atrav") || folded.includes("accident")) return true;
+  if (folded.includes("deplacement") || folded.includes("travel")) return true;
+  if (folded.includes("deces") || folded.includes("death") || folded.includes("circoncision")) return true;
   if (folded.includes("operation conjoint") || folded.includes("operation du conjoint") || folded.includes("operation enfant")) return true;
+  if (folded.includes("direction") && (folded.includes("paye") || folded.includes("conge"))) return true;
   return false;
 }
 
@@ -15140,11 +15674,11 @@ function absenceRateDayContribution(profile, dayKey, dayLeaves, dayRow) {
   }
   const hours = absenceRatePlannedHours(profile, dayKey);
   if (hours <= 0) return { plannedHours: 0, absHours: 0 };
-  const skipPlanned = dayLeaves.some((item) => isAbsenceRateExcludedLeave(item.type, { excludePaternity: false }));
+  const skipPlanned = dayLeaves.some((item) => isAbsenceRateExcludedLeave(item.type));
   const plannedHours = skipPlanned ? 0 : hours;
   const countingLeave = dayLeaves.find((item) => (
     leaveTypeKey(item.type) !== "hours"
-    && !isAbsenceRateExcludedLeave(item.type, { excludePaternity: true })
+    && !isAbsenceRateExcludedLeave(item.type)
   ));
   if (countingLeave) {
     const unit = String(countingLeave.unit || "").toLowerCase();
@@ -15161,10 +15695,15 @@ function absenceRateDayContribution(profile, dayKey, dayLeaves, dayRow) {
 }
 
 function globalDayAbsenceHours(profile, dayKey, dayLeaves, slots) {
-  const justLeaves = dayLeaves.filter((item) => edsBucketForLeave(item.type) === "justified");
-  const unjustLeaves = dayLeaves.filter((item) => edsBucketForLeave(item.type) === "unjustified");
-  const ajHours = slotHoursOfKind(slots, "AJ");
-  const aiHours = slotHoursOfKind(slots, "AI");
+  const excludedDay = dayLeaves.some((item) => isAbsenceRateExcludedLeave(item.type));
+  const justLeaves = dayLeaves.filter((item) => (
+    edsBucketForLeave(item.type) === "justified" && !isAbsenceRateExcludedLeave(item.type)
+  ));
+  const unjustLeaves = dayLeaves.filter((item) => (
+    edsBucketForLeave(item.type) === "unjustified" && !isAbsenceRateExcludedLeave(item.type)
+  ));
+  const ajHours = excludedDay ? 0 : slotHoursOfKind(slots, "AJ");
+  const aiHours = excludedDay ? 0 : slotHoursOfKind(slots, "AI");
   const planned = absenceRatePlannedHours(profile, dayKey) || 8;
   let justHours = 0;
   let unjustHours = 0;
@@ -15221,7 +15760,7 @@ function buildGlobalAbsenceRows(profiles, range) {
     while (cursor <= end) {
       const dayKey = toDateKey(cursor);
       cursor.setDate(cursor.getDate() + 1);
-      if (isWeekendDate(parseLocalDate(dayKey))) continue;
+      if (isWeekendDate(parseLocalDate(dayKey)) || isFrenchHolidayKey(dayKey)) continue;
       if (!profileActiveOnDay(profile, dayKey)) continue;
       const inPeriod = dayKey >= span.period.start && dayKey <= span.period.end;
       const inPrev = dayKey >= span.prev.start && dayKey <= span.prev.end;
@@ -15232,14 +15771,8 @@ function buildGlobalAbsenceRows(profiles, range) {
       const dayRow = dailyMap.get(`${profile.id}|${dayKey}`) || null;
       const slots = planningDaySlots(profile.id, dayKey);
       const rate = absenceRateDayContribution(profile, dayKey, dayLeaves, dayRow);
-      if (inPeriod) {
-        row.absHours += rate.absHours;
-        row.plannedHours += rate.plannedHours;
-      }
-      if (inPrev) {
-        row.absM1Hours += rate.absHours;
-        row.plannedM1Hours += rate.plannedHours;
-      }
+      if (inPeriod) row.plannedHours += rate.plannedHours;
+      if (inPrev) row.plannedM1Hours += rate.plannedHours;
 
       const { justHours, unjustHours } = globalDayAbsenceHours(profile, dayKey, dayLeaves, slots);
       let computedUnjust = 0;
@@ -15264,7 +15797,10 @@ function buildGlobalAbsenceRows(profiles, range) {
       const importedEarlyHours = dayLeaves
         .filter((item) => edsBucketForLeave(item.type) === "early")
         .reduce((sum, item) => sum + edsLeaveHours(item), 0);
+      let dayDelay = 0;
+      let dayEarly = 0;
       if (importedDelayHours > 0) {
+        dayDelay = importedDelayHours;
         if (inPeriod) {
           row.nbDelay += 1;
           row.hDelay += importedDelayHours;
@@ -15272,25 +15808,35 @@ function buildGlobalAbsenceRows(profiles, range) {
         if (inYtd) row.occDelayYtd += 1;
       } else if (dayRow) {
         const stats = analyzeWorkedDay(dayRow, profile);
-        if (inPeriod && stats.delayMin > 0) {
-          row.nbDelay += 1;
-          row.hDelay += stats.delayMin / 60;
+        if (stats.delayMin > 0) {
+          dayDelay = stats.delayMin / 60;
+          if (inPeriod) {
+            row.nbDelay += 1;
+            row.hDelay += dayDelay;
+          }
+          if (inYtd) row.occDelayYtd += 1;
         }
-        if (inYtd && stats.delayMin > 0) row.occDelayYtd += 1;
       }
       if (importedEarlyHours > 0) {
+        dayEarly = importedEarlyHours;
         if (inPeriod) {
           row.nbEarly += 1;
           row.hEarly += importedEarlyHours;
         }
       } else if (dayRow) {
         const earlyMin = earlyLeaveMinutes(dayRow, profile);
-        if (inPeriod && earlyMin > 0) {
-          row.nbEarly += 1;
-          row.hEarly += earlyMin / 60;
+        if (earlyMin > 0) {
+          dayEarly = earlyMin / 60;
+          if (inPeriod) {
+            row.nbEarly += 1;
+            row.hEarly += dayEarly;
+          }
         }
       }
+
+      if (inPrev) row.absM1Hours += dayJust + dayUnjust + dayEarly + dayDelay;
     }
+    row.absHours = row.hJust + row.hUnjust + row.hEarly + row.hDelay;
     return row;
   }).sort((a, b) => String(a.name).localeCompare(String(b.name), "fr"));
 }
@@ -15368,7 +15914,7 @@ function renderGlobalKpiCards(data) {
       <article class="global-kpi-card">
         <span class="global-kpi-label">Taux d'absentéisme</span>
         <strong class="global-kpi-value">${absencePct.toFixed(1)} %</strong>
-        <span class="global-kpi-sub">${(data.absenceRate?.absHours || 0).toFixed(1)} h d'absence / ${(data.absenceRate?.plannedHours || 0).toFixed(1)} h planifiées · hors CP, maladie, fériés FR</span>
+        <span class="global-kpi-sub">${(data.absenceRate?.absHours || 0).toFixed(1)} h d'absence / ${(data.absenceRate?.plannedHours || 0).toFixed(1)} h planifiées · justifiées + injustifiées + départs + retards</span>
       </article>
       <article class="global-kpi-card global-kpi-card--delay global-kpi-card--delay-${delayLevel}">
         <span class="global-kpi-label">Retards cumulés</span>
@@ -16181,10 +16727,12 @@ async function loadCollection(key, { force = false } = {}) {
                 ? globalMetricsSpan(getGlobalFilterRange())
                 : getLeaveCalendarMonth(),
           currentPage === "planning"
-            ? (planningScopeUserIds() || (() => {
-              const ids = getPlanningProfiles("all").map((profile) => profile.id);
-              return ids.length ? ids : null;
-            })())
+            ? (planningScopeUserIds() || (hasOrgWideAccess()
+              ? null
+              : (() => {
+                const ids = getPlanningProfiles("all").map((profile) => profile.id);
+                return ids.length ? ids : null;
+              })()))
             : undefined
         );
       } else appData.teamLeaveRequests = [];
@@ -16255,7 +16803,14 @@ async function loadCoreData({ force = false } = {}) {
     12000,
     "Chargement des données"
   );
-  if (session?.user) await loadCollection("hrAlerts", { force });
+  if (session?.user) {
+    await loadCollection("hrAlerts", { force });
+    await Promise.all([
+      loadCollection("leave", { force }).catch(() => {}),
+      loadCollection("attestations", { force }).catch(() => {}),
+      loadCollection("gta", { force }).catch(() => {})
+    ]);
+  }
 }
 
 async function loadPageData(page, { force = false, skip = [] } = {}) {
@@ -16270,15 +16825,23 @@ async function loadPageData(page, { force = false, skip = [] } = {}) {
     const flags = await Promise.all(prelude.map((key) => loadCollection(key, { force })));
     flags.forEach((didLoad, index) => { if (didLoad) loaded.push(prelude[index]); });
   }
-  if (rest.length) {
-    const flags = await Promise.all(rest.map((key) => loadCollection(key, { force })));
-    flags.forEach((didLoad, index) => { if (didLoad) loaded.push(rest[index]); });
+  const planningFirstPass = page === "planning" ? rest.filter((key) => key !== "teamPunches") : rest;
+  const calendarTask = page === "planning" ? loadRndBuCalendar() : Promise.resolve();
+  if (page === "planning") {
+    appData.teamPunches = [];
+    dataStamp.teamPunches = 0;
+    planningPunchesPending = true;
+  }
+  if (planningFirstPass.length) {
+    const flags = await Promise.all(planningFirstPass.map((key) => loadCollection(key, { force })));
+    flags.forEach((didLoad, index) => { if (didLoad) loaded.push(planningFirstPass[index]); });
   }
   if (page === "planning") {
-    await loadRndBuCalendar();
+    await calendarTask;
     planningLoadKey = currentPlanningLoadKey();
     planningDataScoped = true;
     if (force || loaded.length) planningModelMemo = { key: "", model: null };
+    schedulePlanningPunchHydration();
   } else if (planningDataScoped && keys.some((key) => key === "teamPunches" || key === "teamLeave" || key === "planningEntries")) {
     planningDataScoped = false;
     planningLoadKey = "";
@@ -18132,12 +18695,67 @@ function bindHrDropdowns() {
   }
 }
 
+function applyPlanningDeptFilter() {
+  planningState.aiPage = 1;
+  resetTablePage("planning");
+  resetTablePage("planning-log");
+  resetTablePage("planning-detail");
+  resetTablePage("planning-detail-status");
+  if (!usesDatabase() || planningLoadKey === currentPlanningLoadKey()) {
+    refreshAfterAction();
+    return;
+  }
+  withSoftPageReload(() => reloadPlanningData(), { label: "Planning" });
+}
+
+function bindPlanningDeptDropdown() {
+  const root = document.querySelector("[data-planning-dept-dropdown]");
+  if (!root) return;
+  const toggle = root.querySelector("[data-planning-dept-toggle]");
+  const setOpen = (open) => {
+    planningState.deptMenuOpen = open;
+    root.classList.toggle("is-open", open);
+    toggle?.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  toggle?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(!root.classList.contains("is-open"));
+  });
+  root.addEventListener("change", () => {
+    const checked = [...root.querySelectorAll('input[name="planning-dept"]:checked')].map((input) => input.value);
+    planningState.dept = planningDeptSelectionKey(checked);
+    planningState.deptMenuOpen = true;
+    applyPlanningDeptFilter();
+  });
+  if (!document.documentElement.dataset.planningDeptBound) {
+    document.documentElement.dataset.planningDeptBound = "1";
+    document.addEventListener("click", (event) => {
+      const current = document.querySelector("[data-planning-dept-dropdown].is-open");
+      if (!current || current.contains(event.target)) return;
+      planningState.deptMenuOpen = false;
+      current.classList.remove("is-open");
+      current.querySelector("[data-planning-dept-toggle]")?.setAttribute("aria-expanded", "false");
+    });
+  }
+}
+
 function bindPageEvents() {
   bindTablePan();
   bindTablePagers();
   bindTableSearches();
   bindFilterPanels();
   bindHrDropdowns();
+  bindPlanningDeptDropdown();
+  document.querySelectorAll("[data-hr-inbox-filter]").forEach((select) => {
+    select.addEventListener("change", () => {
+      const key = select.dataset.hrInboxFilter;
+      if (!Object.prototype.hasOwnProperty.call(hrInboxFilters, key)) return;
+      hrInboxFilters[key] = select.value || "";
+      tablePageState[tablePageKey("hr-inbox")] = 1;
+      refreshPageContent();
+    });
+  });
   document.querySelector("#export-punch-history")?.addEventListener("click", exportPunchHistoryExcel);
   document.querySelector("#payroll-stepup")?.addEventListener("click", () => {
     startPayrollStepUp();
@@ -18338,6 +18956,20 @@ function bindPageEvents() {
             ? { ...item, status, ...(kind === "corrections" ? reviewer : {}) }
             : item
         )));
+        if (kind === "corrections") {
+          const item = getPunchCorrections().find((row) => String(row.id) === String(itemId));
+          const owner = item?.userId || item?.user_id;
+          pushDemoHrAlert({
+            recipientId: owner,
+            title: refuse ? "Correction refusée" : "Horaires modifiés",
+            body: refuse
+              ? `Votre correction d'horaires a été refusée. ${item?.reason || ""}`.trim()
+              : `Vos horaires de travail ont été modifiés. ${item?.reason || "Correction validée"}`,
+            kind: "modification",
+            page: "pointeuse",
+            dedupe: `corr-${itemId}-${status}`
+          });
+        }
       }
       if (currentPage !== "team-punches" && currentPage !== "reports") currentPage = "pointeuse";
     });
@@ -18375,6 +19007,25 @@ function bindPageEvents() {
         }, "id", requestId, ["workflow_step"]);
       } else {
         saveStore("leaveRequests", loadStore("leaveRequests", []).map(updateOne));
+        const updated = loadStore("leaveRequests", []).find((item) => String(item.id) === String(requestId));
+        const owner = updated?.userId || updated?.user_id;
+        const type = updated?.type || "Congé";
+        const status = String(updated?.status || "");
+        const refused = /refus/i.test(status);
+        const approved = /approuv|valid/i.test(status) && !/valider/i.test(status);
+        const wait = status.replace(/^A valider\s*[—-]\s*/i, "").trim();
+        pushDemoHrAlert({
+          recipientId: owner,
+          title: refused ? "Congé refusé" : (approved ? "Congé validé" : "Congé en cours"),
+          body: refused
+            ? `Votre demande de congé a été refusée. ${type}`
+            : approved
+              ? `Votre demande de congé a été acceptée. ${type}`
+              : `Votre demande de congé a avancé. ${type}.${wait && wait.toLowerCase() !== "a valider" ? ` En attente : ${wait}.` : ""}`,
+          kind: "validation",
+          page: "leave",
+          dedupe: `leave-${requestId}-${status}-${updated?.workflowStep || 1}`
+        });
       }
       currentPage = "leave";
     });
@@ -18625,17 +19276,8 @@ function bindPageEvents() {
     renderApp();
   });
   document.querySelector("#planning-dept")?.addEventListener("change", (event) => {
-    planningState.dept = event.currentTarget.value || "cs";
-    planningState.aiPage = 1;
-    resetTablePage("planning");
-    resetTablePage("planning-log");
-    resetTablePage("planning-detail");
-    resetTablePage("planning-detail-status");
-    if (!usesDatabase() || planningLoadKey === currentPlanningLoadKey()) {
-      refreshAfterAction();
-      return;
-    }
-    withSoftPageReload(() => reloadPlanningData(), { label: "Planning" });
+    planningState.dept = planningDeptSelectionKey(event.currentTarget.value || "cs");
+    applyPlanningDeptFilter();
   });
   document.querySelector("#planning-prev")?.addEventListener("click", () => {
     const cursor = getPlanningCursor();
@@ -18793,12 +19435,12 @@ function bindPageEvents() {
   document.querySelector("#planning-export-punches")?.addEventListener("click", () => {
     const range = planningDetailDateRange();
     const dept = planningState.dept || "all";
-    exportPunchDetailCsv(planningPunchDailyRows(), range, "punches", `pointages-planning_${dept}`);
+    exportPunchDetailCsv(planningPunchDailyRows(), range, "punches", `pointages-planning_${String(dept).replace(/,/g, "-")}`);
   });
   document.querySelector("#planning-export-status")?.addEventListener("click", () => {
     const range = planningDetailDateRange();
     const dept = planningState.dept || "all";
-    exportPunchDetailCsv(planningPunchDailyRows(), range, "status", `statuts-planning_${dept}`);
+    exportPunchDetailCsv(planningPunchDailyRows(), range, "status", `statuts-planning_${String(dept).replace(/,/g, "-")}`);
   });
 
   document.querySelectorAll("[data-team-detail-view]").forEach((button) => {
@@ -19245,7 +19887,13 @@ function bindPageEvents() {
         if (error) throw error;
       } else {
         const requests = loadStore("salaryAdvanceRequests", []);
-        requests.unshift({ id: Date.now(), userId: session?.user?.id, ...payload, created: new Date().toISOString() });
+        requests.unshift({
+          id: Date.now(),
+          userId: session?.user?.id,
+          ...payload,
+          requestedAmount: payload.amount,
+          created: new Date().toISOString()
+        });
         saveStore("salaryAdvanceRequests", requests);
       }
 
@@ -19376,23 +20024,121 @@ function bindPageEvents() {
     });
   });
 
-  const settleHrItem = (kind, itemId, refuse) => {
+  const settleHrItem = (kind, itemId, refuse, rectify = null) => {
     const table = kind === "advance" ? "salary_advance_requests" : "attestation_requests";
     const store = kind === "advance" ? "salaryAdvanceRequests" : "attestationRequests";
     const current = getHrRequests().find((item) => String(item.id) === String(itemId) && item.kind === kind);
     if (!current || !canValidateHrRequest(current)) return;
     withAction(async () => {
       const status = refuse ? "Refuse" : "Approuve";
+      const original = kind === "advance" ? advanceRequestedAmount(current) : null;
+      const payload = { status };
+      if (rectify) {
+        payload.amount = rectify.amount;
+        payload.requested_amount = original;
+        payload.review_comment = rectify.comment;
+        payload.reviewed_by = session?.user?.id || null;
+        payload.reviewed_at = new Date().toISOString();
+      }
       if (usesDatabase()) {
-        const { error } = await supabaseClient.from(table).update({ status }).eq("id", itemId);
+        const { error } = await supabaseClient.from(table).update(payload).eq("id", itemId);
         if (error) throw error;
       } else {
         saveStore(store, loadStore(store, []).map((item) => (
-          String(item.id) === String(itemId) ? { ...item, status } : item
+          String(item.id) === String(itemId)
+            ? {
+              ...item,
+              status,
+              ...(rectify ? {
+                amount: rectify.amount,
+                requestedAmount: original,
+                reviewComment: rectify.comment
+              } : {})
+            }
+            : item
         )));
+        const type = current.kind === "advance" ? "Avance sur salaire" : (current.type || "Demande RH");
+        const rectified = Boolean(rectify) && Number(rectify.amount) !== Number(original);
+        pushDemoHrAlert({
+          recipientId: current.userId,
+          title: refuse ? "Demande refusée" : (rectified ? "Avance rectifiée" : "Demande validée"),
+          body: refuse
+            ? `Votre demande a été refusée. ${type}`
+            : rectified
+              ? `Votre avance a été validée à ${formatMad(rectify.amount)} au lieu de ${formatMad(original)}.`
+              : `Votre demande a été acceptée. ${type}`,
+          kind: "validation",
+          page: "attestations",
+          dedupe: `hr-${itemId}-${status}-${rectify?.amount || current.amount || ""}`
+        });
       }
       currentPage = "attestations";
     });
+  };
+
+  const closeAdvanceRectifyDialog = () => {
+    document.getElementById("advance-rectify-overlay")?.remove();
+  };
+
+  const openAdvanceRectifyDialog = (itemId) => {
+    const current = getHrRequests().find((item) => String(item.id) === String(itemId) && item.kind === "advance");
+    if (!current || !canValidateHrRequest(current)) return;
+    closeAdvanceRectifyDialog();
+    const requested = advanceRequestedAmount(current);
+    const overlay = document.createElement("div");
+    overlay.id = "advance-rectify-overlay";
+    overlay.className = "punch-rectify-overlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-labelledby", "advance-rectify-title");
+    overlay.innerHTML = `
+      <form id="advance-rectify-form" class="punch-rectify-card">
+        <h3 id="advance-rectify-title">Rectifier le montant</h3>
+        <p class="hierarchy-meta">${escapeHtml(profileById(current.userId)?.full_name || "Collaborateur")} · demandé ${escapeHtml(formatMad(requested))}</p>
+        <p class="data-note">Indiquez le montant retenu et expliquez pourquoi il diffère de la demande. Le collaborateur verra ce commentaire.</p>
+        <label>
+          Montant demandé
+          <input type="text" value="${escapeHtml(formatMad(requested))}" readonly>
+        </label>
+        <label>
+          Montant rectifié
+          <input type="number" name="amount" min="1" step="0.01" required placeholder="Nouveau montant">
+        </label>
+        <label class="popup-comment-field">
+          Pourquoi le montant a changé
+          <textarea name="comment" rows="4" required minlength="4" maxlength="400" placeholder="Ex. plafond interne, montant déjà avancé, pièce manquante..."></textarea>
+        </label>
+        <div class="punch-rectify-actions">
+          <button type="button" class="outline-button" data-advance-rectify-close>Annuler</button>
+          <button type="submit" class="primary">Valider le montant rectifié</button>
+        </div>
+      </form>`;
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) closeAdvanceRectifyDialog();
+    });
+    overlay.querySelector("[data-advance-rectify-close]")?.addEventListener("click", closeAdvanceRectifyDialog);
+    overlay.querySelector("#advance-rectify-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      const amount = Number(data.get("amount"));
+      const comment = String(data.get("comment") || "").trim();
+      if (!Number.isFinite(amount) || amount <= 0) {
+        alert("Indiquez un montant d'avance supérieur à 0.");
+        return;
+      }
+      if (amount === Number(requested)) {
+        alert("Le montant rectifié doit être différent du montant demandé. Utilisez Valider pour conserver le montant.");
+        return;
+      }
+      if (comment.length < 4) {
+        alert("Indiquez pourquoi le montant a été modifié.");
+        return;
+      }
+      closeAdvanceRectifyDialog();
+      settleHrItem("advance", itemId, false, { amount, comment });
+    });
+    document.body.appendChild(overlay);
+    overlay.querySelector("[name='amount']")?.focus();
   };
 
   document.querySelectorAll(".hr-approve").forEach((button) => {
@@ -19400,6 +20146,9 @@ function bindPageEvents() {
   });
   document.querySelectorAll(".hr-reject").forEach((button) => {
     button.addEventListener("click", () => settleHrItem(button.dataset.hrKind, button.dataset.hrId, true));
+  });
+  document.querySelectorAll(".hr-rectify").forEach((button) => {
+    button.addEventListener("click", () => openAdvanceRectifyDialog(button.dataset.hrId));
   });
 
   document.querySelector("#admin-hr-doc-form")?.addEventListener("submit", (event) => {
@@ -19647,7 +20396,19 @@ function bindAppEvents() {
   });
   document.querySelector("[data-notices-refresh]")?.addEventListener("click", (event) => {
     event.stopPropagation();
-    renderApp();
+    withAction(async () => {
+      if (usesDatabase()) {
+        await Promise.all([
+          loadCollection("hrAlerts", { force: true }),
+          loadCollection("leave", { force: true }).catch(() => {}),
+          loadCollection("attestations", { force: true }).catch(() => {}),
+          loadCollection("gta", { force: true }).catch(() => {})
+        ]);
+      } else {
+        appData.hrAlerts = demoHrAlertsFor(session?.user?.id);
+      }
+      appData.profileNoticesOpen = true;
+    });
   });
   document.querySelector("[data-notices-close]")?.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -19930,6 +20691,7 @@ function hydrateDemoWorkspace() {
     }
   };
   appData.profile = me;
+  appData.hrAlerts = demoHrAlertsFor(me.id);
   appData.orgProfiles = profiles;
   appData.navVisibility = normalizeNavVisibility(loadStore("navVisibility", null));
   if (appData.navVisibility.planning) appData.navVisibility.planning.employee = true;
@@ -20155,6 +20917,7 @@ function hydrateDemoWorkspace() {
     userId: "u-lea",
     kind: "advance",
     amount: 2000,
+    requestedAmount: 2000,
     reason: "Urgence familiale",
     advanceKind: "normale",
     status: "A valider",
@@ -20249,6 +21012,7 @@ window.humanaStartDemo = function (persona) {
     NAV_VISIBILITY_PAGES,
     PLANNING_DEPTS,
     planningDeptOptions,
+    renderPlanningDeptFilter,
     attestationTypes,
     avatarForProfile,
     badge,
@@ -20275,6 +21039,7 @@ window.humanaStartDemo = function (persona) {
     ibiPagePath,
     canViewPlanning,
     planningOwnView,
+    planningPunchesPending: () => planningPunchesPending,
     canViewReports,
     canViewTeamPunches,
     cardHeading,
