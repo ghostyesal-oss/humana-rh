@@ -6,6 +6,24 @@ test("sans module_access, la lecture suit encore le rôle", () => {
   assert.equal(actorCanRead({ role: "employee", module_access: null, tabs_unlocked: true }, "leave"), true);
 });
 
+test("sans module_access, le manager n'a pas Rapports EDS", () => {
+  assert.equal(actorCanRead({ role: "manager", module_access: null, tabs_unlocked: true }, "reports"), false);
+  assert.equal(actorCanRead({ role: "traffic", module_access: null, tabs_unlocked: true }, "reports"), false);
+  assert.equal(actorCanRead({ role: "rh", module_access: null, tabs_unlocked: true }, "reports"), true);
+  assert.equal(actorCanRead({ role: "admin", module_access: null, tabs_unlocked: true }, "reports"), true);
+});
+
+test("un manager peut recevoir Rapports EDS par les droits du compte", () => {
+  const actor = {
+    role: "manager",
+    tabs_unlocked: true,
+    module_access: {
+      reports: { visible: true, read: true, write: false }
+    }
+  };
+  assert.equal(actorCanRead(actor, "reports"), true);
+});
+
 test("première connexion : seuls Accueil et pointeuse restent lisibles", () => {
   const actor = { role: "employee", module_access: null, tabs_unlocked: false };
   assert.equal(actorCanRead(actor, "pointeuse"), true);

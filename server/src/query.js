@@ -630,8 +630,11 @@ async function applyReadScope(table, user, filters) {
       if (actorCanRead(actor, "reports")) keys.push(EDS_PAYROLL_SETTING_KEY);
       return [...filters, { op: "in", column: "key", value: keys }];
     }
-    if (canManageEdsPayroll(user) && actorCanRead(await loadActorAccess(user), "reports")) {
-      return [...filters, { op: "in", column: "key", value: [...PUBLIC_APP_SETTING_KEYS, EDS_PAYROLL_SETTING_KEY] }];
+    if (canManageEdsPayroll(user)) {
+      const actor = await loadActorAccess(user);
+      if (!actor.module_access || actorCanRead(actor, "reports")) {
+        return [...filters, { op: "in", column: "key", value: [...PUBLIC_APP_SETTING_KEYS, EDS_PAYROLL_SETTING_KEY] }];
+      }
     }
     return [...filters, { op: "in", column: "key", value: PUBLIC_APP_SETTING_KEYS }];
   }

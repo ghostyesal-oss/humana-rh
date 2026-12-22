@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h96";
+const PAGE_MODULE_REV = "h98";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -478,7 +478,7 @@ function getDefaultNavVisibility() {
     pointeuse: { admin: true, manager: true, employee: true },
     global: { admin: true, manager: true, employee: false },
     "team-punches": { admin: true, manager: true, employee: false },
-    reports: { admin: true, manager: true, employee: false },
+    reports: { admin: true, manager: false, employee: false },
     leave: { admin: true, manager: true, employee: true },
     attestations: { admin: true, manager: true, employee: true },
     documents: { admin: true, manager: true, employee: true },
@@ -546,7 +546,10 @@ function moduleTemplateForRole(role, profile) {
   const access = {};
   MODULE_ACCESS.forEach((mod) => {
     const write = Boolean(mod.write) && allowed.has(mod.id);
-    const read = mod.read === "always" || write || nav[mod.id]?.[audience] !== false;
+    const managerAudience = audience === "manager" || audience === "traffic";
+    const read = mod.id === "reports" && managerAudience
+      ? false
+      : mod.read === "always" || write || nav[mod.id]?.[audience] !== false;
     access[mod.id] = { visible: read, read, write };
   });
   return applyDirectionPresenceAccess(access, profile);
@@ -2049,8 +2052,9 @@ function canViewGlobal() {
 function canViewReports() {
   const explicit = isCreator() ? null : explicitModuleAccess(appData.profile);
   if (explicit) return Boolean(explicit.reports?.visible && explicit.reports?.read);
+  if (payrollEmails().includes(currentUserEmail())) return Boolean(session?.user);
   const role = String(appData.profile?.role || "employee").toLowerCase();
-  if (role === "employee" || role === "support") return false;
+  if (role === "employee" || role === "support" || role === "manager" || role === "traffic") return false;
   return Boolean(session?.user) && isNavPageVisible("reports");
 }
 
@@ -5076,9 +5080,7 @@ async function persistWithGtaFallback(action, payload) {
     if (!result.error) return;
   }
   if (errorMentionsAny(result.error, ["module_access"])) {
-    next = stripFields(next, ["module_access"]);
-    result = await action(next);
-    if (!result.error) return;
+    throw result.error;
   }
   if (!errorMentionsAny(result.error, PROFILE_GTA_FIELDS)) throw result.error;
   const retry = await action(stripFields(next, PROFILE_GTA_FIELDS));
@@ -5644,6 +5646,14 @@ function adminAssignScopeChoices(scope = adminAssignScope) {
   if (scope === "shift") {
     return SHIFT_DEPT_META.map(({ code, name }) => ({ value: code, label: name }));
   }
+  if (scope === "role") {
+    const roles = adminRoleChoices();
+    profiles.forEach((profile) => {
+      const role = String(profile.role || "").trim();
+      if (role && !roles.includes(role)) roles.push(role);
+    });
+    return roles.map((role) => ({ value: role, label: roleLabels[role] || role }));
+  }
   return [];
 }
 
@@ -5652,6 +5662,7 @@ function adminAssignScopeKey(profile, scope = adminAssignScope) {
   if (scope === "manager") return profile.manager_id || "__none__";
   if (scope === "person") return profile.id || "";
   if (scope === "shift") return profileVacationCodes(profile)[0] || "cs";
+  if (scope === "role") return String(profile.role || "employee").trim() || "employee";
   return "";
 }
 
@@ -5743,6 +5754,7 @@ function renderAdminAssignPanel() {
             <option value="manager"${adminAssignScope === "manager" ? " selected" : ""}>Manager</option>
             <option value="person"${adminAssignScope === "person" ? " selected" : ""}>Collaborateur</option>
             <option value="division"${adminAssignScope === "division" ? " selected" : ""}>BU</option>
+            <option value="role"${adminAssignScope === "role" ? " selected" : ""}>Rôle</option>
           </select>
         </label>
         <div id="admin-scope-host">${renderAdminScopeChoices()}</div>

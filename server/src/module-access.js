@@ -13,7 +13,12 @@ export function actorCanRead(actor, moduleId) {
   const admin = role === "admin" || role === "admin_auto";
   if (actor.tabs_unlocked === false && !admin) return false;
   const stored = normalizeModuleAccess(actor.module_access);
-  if (!stored) return true;
+  if (!stored) {
+    if (moduleId === "reports") {
+      return admin || role === "rh" || role === "assistant_rh";
+    }
+    return true;
+  }
   const item = stored[moduleId] && typeof stored[moduleId] === "object" ? stored[moduleId] : {};
   const write = Boolean(item.write);
   const read = write || Boolean(item.read);
