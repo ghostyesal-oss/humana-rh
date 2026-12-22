@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h77";
+const PAGE_MODULE_REV = "h79";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -2137,6 +2137,11 @@ function getTeamPunchProfiles(scope = getTeamPunchScope()) {
   if (dept && scope !== "team") {
     profiles = profiles.filter((profile) => planningDeptOf(profile) === dept);
   }
+  // Même règle que le planning : démissionnaire visible seulement tant que la période couvre left_at.
+  const range = teamPunchFilters?.start && teamPunchFilters?.end
+    ? { start: teamPunchFilters.start, end: teamPunchFilters.end }
+    : getDefaultTeamPunchRange();
+  profiles = (profiles || []).filter((profile) => profileVisibleInRange(profile, range));
   return [...profiles].sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr"));
 }
 
@@ -3764,6 +3769,36 @@ async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth(), userIds
   return appData.teamLeaveRequests;
 }
 
+function leaveRequestDedupeKey(request) {
+  const id = request?.id != null && String(request.id).trim() !== "" ? String(request.id) : "";
+  if (id) return `id:${id}`;
+  const userId = request?.userId || request?.user_id || "";
+  const start = leaveDateKey(request?.start || request?.start_date) || "";
+  const end = leaveDateKey(request?.end || request?.end_date || start) || start;
+  const type = String(request?.type || request?.leave_type || "").trim().toLowerCase();
+  return `fp:${userId}|${start}|${end}|${type}`;
+}
+
+/** Fusionne demandes perso + équipe sans doubler le même congé (évite x2 sur EDS). */
+function mergeLeaveRequestLists(ownList, teamList) {
+  const merged = new Map();
+  [...(ownList || []), ...(teamList || [])].forEach((request) => {
+    if (!request) return;
+    const normalized = request.type || request.start || request.userId
+      ? request
+      : normalizeTeamLeaveRequest(request);
+    const key = leaveRequestDedupeKey(normalized);
+    if (!merged.has(key)) merged.set(key, normalized);
+  });
+  return [...merged.values()];
+}
+
+function getMergedLeaveRequests() {
+  const own = getLeaveRequests();
+  const team = (appData.teamLeaveRequests || []).map((row) => (row.type ? row : normalizeTeamLeaveRequest(row)));
+  return mergeLeaveRequestLists(own, team);
+}
+
 function getCalendarLeaveRequests() {
   const stored = getLeaveRequests();
   const visibleToMe = hasOrgWideAccess() || hasDirectReports()
@@ -3788,11 +3823,7 @@ function getCalendarLeaveRequests() {
     .map(normalizeTeamLeaveRequest)
     .filter((request) => isLeaveStatusVisible(request.status));
 
-  const merged = new Map();
-  [...own, ...team].forEach((request) => {
-    merged.set(request.id || `${request.userId}-${request.start}-${request.end}`, request);
-  });
-  return [...merged.values()];
+  return mergeLeaveRequestLists(own, team);
 }
 
 function isDateInLeaveRange(dayKey, start, end) {
@@ -10141,13 +10172,35 @@ function leaveUnitIsHours(item) {
   return leaveIsHoursUnit(item?.type || item?.leave_type || item);
 }
 
-function edsLeaveDays(item) {
+function edsLeaveDays(item, range) {
   if (leaveUnitIsHours(item)) {
     const hours = Number(item.hours);
-    if (hours > 0) return hours / 8;
+    if (hours > 0) {
+      if (!range) return hours / 8;
+      const allKeys = leaveCoveredDayKeys(item);
+      const inRange = leaveCoveredDayKeys(item, range);
+      if (allKeys.length > 0 && inRange.length < allKeys.length) {
+        return (hours * (inRange.length / allKeys.length)) / 8;
+      }
+      return hours / 8;
+    }
     return Number(item.days) || 0;
   }
-  if (Number(item.days)) return Number(item.days);
+  const storedDays = Number(item.days) || 0;
+  if (range) {
+    const start = leaveDateKey(item.start || item.start_date);
+    const end = leaveDateKey(item.end || item.end_date || item.start || item.start_date) || start;
+    const fullyInside = Boolean(start && end && start >= range.start && end <= range.end);
+    if (fullyInside && storedDays > 0) return storedDays;
+    const keys = leaveCoveredDayKeys(item, range).filter((key) => {
+      const date = parseLocalDate(key);
+      if (Number.isNaN(date.getTime())) return false;
+      const weekday = date.getDay();
+      return weekday !== 0 && weekday !== 6;
+    });
+    if (keys.length) return keys.length;
+  }
+  if (storedDays > 0) return storedDays;
   return Number(item.hours || 0) / 8;
 }
 
@@ -10941,10 +10994,7 @@ function buildEdsRows() {
   const profiles = getReportProfiles().filter((profile) => profileVisibleInRange(profile, range));
   const punches = getReportPunches();
   const daily = summarizeTeamPunchesByDay(punches, range.start, range.end);
-  const leaves = [
-    ...getLeaveRequests(),
-    ...(appData.teamLeaveRequests || []).map((row) => (row.type ? row : normalizeTeamLeaveRequest(row)))
-  ];
+  const leaves = getMergedLeaveRequests();
   return profiles.map((profile) => {
     const days = daily.filter((row) => row.userId === profile.id && profileActiveOnDay(profile, row.dayKey));
     let planned = 0;
@@ -10964,7 +11014,7 @@ function buildEdsRows() {
     const byBucket = (bucket) => mine.filter((item) => edsBucketForLeave(item.type) === bucket);
     const pack = (bucket, unit = "days") => {
       const items = byBucket(bucket);
-      const qty = items.reduce((sum, item) => sum + (unit === "hours" ? edsLeaveHours(item) : edsLeaveDays(item)), 0);
+      const qty = items.reduce((sum, item) => sum + (unit === "hours" ? edsLeaveHours(item) : edsLeaveDays(item, range)), 0);
       return { qty: edsQty(qty), desc: edsDescription(items) };
     };
 
@@ -12306,10 +12356,7 @@ function planningLeaveCode(type) {
 }
 
 function getPlanningLeaves() {
-  return [
-    ...getLeaveRequests(),
-    ...(appData.teamLeaveRequests || []).map((row) => (row.type ? row : normalizeTeamLeaveRequest(row)))
-  ].filter(edsLeaveApproved);
+  return getMergedLeaveRequests().filter(edsLeaveApproved);
 }
 
 function leaveCoversPlanningDay(item, dayKey) {
@@ -14714,10 +14761,7 @@ function globalMetricsSpan(range) {
 }
 
 function collectApprovedLeaves() {
-  return [
-    ...getLeaveRequests(),
-    ...(appData.teamLeaveRequests || []).map((row) => (row.type ? row : normalizeTeamLeaveRequest(row)))
-  ].filter(edsLeaveApproved);
+  return getMergedLeaveRequests().filter(edsLeaveApproved);
 }
 
 function indexDailyPunches(daily) {
