@@ -546,6 +546,17 @@ async function applyPlan(plan, existing) {
           );
           rememberMatricule(ids, item.id, fields);
         } catch (error) {
+          if (uniqueViolation(error, "email")) {
+            const rest = fields.filter(([key]) => key !== "email");
+            if (!rest.length) continue;
+            const restSets = rest.map(([key], index) => `"${key}" = ${profileSqlExpr(key, index + 1)}`);
+            await adminQuery(
+              `update public.profiles set ${restSets.join(", ")}, updated_at = now() where id = $${rest.length + 1}`,
+              [...rest.map(([key, value]) => profileBind(key, value)), item.id]
+            );
+            rememberMatricule(ids, item.id, rest);
+            continue;
+          }
           if (!uniqueViolation(error, "matricule")) throw error;
           const rest = fields.filter(([key]) => key !== "matricule");
           if (!rest.length) continue;

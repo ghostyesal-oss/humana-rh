@@ -20,6 +20,48 @@ const headers = [
   "Period Init Date", "Period End Date", "Status", "Manager HR ID", "External ID"
 ];
 
+test("PROFESSIONAL_EMAIL est lu comme e-mail professionnel", () => {
+  const keys = mapCoreHeaders(["External ID", "PROFESSIONAL_EMAIL", "PERSONAL_EMAIL"]);
+  assert.deepEqual(keys, ["matricule", "email", "personalEmail"]);
+  const rows = employeesFromGrid([
+    ["External ID", "Last Name", "First Name", "PROFESSIONAL_EMAIL"],
+    ["400", "Martin", "Léa", "lea.pro@exemple.fr"]
+  ], "2026-12-22");
+  assert.equal(rows[0].email, "lea.pro@exemple.fr");
+});
+
+test("un e-mail manquant est repris depuis PROFESSIONAL_EMAIL", () => {
+  const grid = [[
+    "External ID", "Last Name", "First Name", "PROFESSIONAL_EMAIL", "Job Name"
+  ], [
+    "100", "Martin", "Léa", "lea@exemple.fr", "Paie"
+  ]];
+  const existing = [{
+    id: "p-lea",
+    matricule: "100",
+    full_name: "Léa Martin",
+    email: null,
+    job_title: "Paie",
+    department: "RH"
+  }, {
+    id: "p-placeholder",
+    matricule: "101",
+    full_name: "Hugo Petit",
+    email: "hugo@import.humana.local",
+    job_title: "Ingénieur",
+    department: "R&D"
+  }];
+  const incoming = employeesFromGrid([
+    grid[0],
+    grid[1],
+    ["101", "Petit", "Hugo", "hugo@exemple.fr", "Ingénieur"]
+  ], "2026-12-22");
+  const { summary, planned } = planEmployeeSync(incoming, existing, "2026-12-22");
+  assert.equal(summary.update, 2);
+  assert.equal(planned.find((item) => item.id === "p-lea").changed.email, "lea@exemple.fr");
+  assert.equal(planned.find((item) => item.id === "p-placeholder").changed.email, "hugo@exemple.fr");
+});
+
 test("External ID est le matricule, le second est le manager, Department n'est pas la BU", () => {
   const keys = mapCoreHeaders(headers);
   assert.equal(keys[2], "matricule");
