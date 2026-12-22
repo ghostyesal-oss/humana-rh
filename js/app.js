@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h80";
+const PAGE_MODULE_REV = "h79";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -11265,16 +11265,9 @@ function parseFrenchPlanningDate(value) {
 function parsePlanningHoursValue(value) {
   const text = String(value ?? "").trim();
   if (!text) return null;
-  if (/^\d+([.,]\d+)?h?$/i.test(text)) {
-    const n = Number(text.replace(",", ".").replace(/h$/i, ""));
+  if (/^\d+([.,]\d+)?$/.test(text)) {
+    const n = Number(text.replace(",", "."));
     return Number.isFinite(n) ? Math.max(0, n) : null;
-  }
-  const span = text.match(/^(\d{1,2}):(\d{2})\s*[-–—àa]\s*(\d{1,2}):(\d{2})/i);
-  if (span) {
-    const start = Number(span[1]) + Number(span[2]) / 60;
-    const end = Number(span[3]) + Number(span[4]) / 60;
-    const hours = end >= start ? end - start : end + 24 - start;
-    return Math.round(Math.max(0, hours) * 100) / 100;
   }
   const clock = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if (!clock) return null;
@@ -11284,21 +11277,9 @@ function parsePlanningHoursValue(value) {
 function mapPlanningHeader(raw) {
   const text = foldPlanningToken(raw);
   if (!text) return "";
-  // Matricule RH / External ID → matricule Daylyx
-  if (
-    text.includes("external")
-    || text.includes("matricule")
-    || text.includes("cegid")
-    || (text.includes("id") && text.includes("employ"))
-  ) return "matricule";
+  if (text.includes("cegid") || text.includes("matricule") || (text.includes("id") && text.includes("employ"))) return "matricule";
   if (text.includes("nomferie") || text.includes("ferie")) return "holiday";
   if (text.includes("location") || text === "lieu") return "location";
-  // "Heure planifiée en nombre" avant "Heure planifiée"
-  if (
-    (text.includes("heure") && text.includes("nombre"))
-    || text.includes("heuresnombre")
-    || (text.includes("heure") && text.includes("plann") && text.includes("nombre"))
-  ) return "hoursCol";
   if ((text.includes("heure") && text.includes("plann")) || text === "heureplanning") return "duration";
   if (text === "heures" || text === "heure") return "hoursCol";
   if (text === "valeur" || text === "code" || text === "type") return "value";
@@ -11314,9 +11295,7 @@ function mapPlanningKind(value, location, holiday) {
   const loc = foldPlanningToken(location);
   if (loc && (loc.includes("teletravail") || loc === "tt" || loc.includes("remote") || loc.includes("domicile"))) return "TT";
   const token = foldPlanningToken(value).replace(/\s+/g, "").toUpperCase();
-  // Valeur vide → présentiel (PR) ; TT → télétravail
-  if (!token) return "PR";
-  return PLANNING_KIND_MAP[token] || "PR";
+  return PLANNING_KIND_MAP[token] || (token ? "PR" : "PR");
 }
 
 function decodePlanningXml(value) {
@@ -11982,9 +11961,6 @@ async function parsePlanningFile(file) {
 }
 
 async function importPlanningFromFile(file) {
-  if (!canImportPlanning()) {
-    throw new Error("Seul un manager, un traffic manager ou un administrateur peut importer un planning.");
-  }
   const roster = planningRosterProfiles();
   const profiles = roster.length ? roster : (appData.orgProfiles || []).filter(Boolean);
   const pool = profiles.length ? profiles : getReportProfiles();
@@ -12001,15 +11977,10 @@ async function importPlanningFromFile(file) {
   const replaceTo = dates[dates.length - 1];
   const userIds = [...new Set(entries.map((row) => row.user_id))];
   await savePlanningEntries(entries, { replaceFrom, replaceTo, userIds });
-  // Affiche le mois du fichier importé (souvent un mois précédent).
-  if (replaceFrom) {
-    const [y, m] = replaceFrom.split("-").map(Number);
-    if (y && m) planningState.cursor = new Date(y, m - 1, 1);
-  }
   planningState.dept = trafficVacationDept() || "all";
   const sample = unmatched.slice(0, 4).join(" · ");
   const skipped = skippedEmptyMatricule ? ` · ${skippedEmptyMatricule} ligne${skippedEmptyMatricule > 1 ? "s" : ""} sans matricule ignorée${skippedEmptyMatricule > 1 ? "s" : ""}` : "";
-  planningState.importNotice = `Import CSV ${replaceFrom} → ${replaceTo} · ${entries.length} créneau${entries.length > 1 ? "x" : ""} · ${userIds.length} agent${userIds.length > 1 ? "s" : ""} · Matricule RH = External ID · vide = PR · TT = télétravail${skipped}${unmatched.length ? ` · ${unmatched.length} non reconnu${unmatched.length > 1 ? "s" : ""}${sample ? ` (${sample})` : ""}` : ""}.`;
+  planningState.importNotice = `${entries.length} créneau${entries.length > 1 ? "x" : ""} importé${entries.length > 1 ? "s" : ""} · ${userIds.length} agent${userIds.length > 1 ? "s" : ""} · identifiant = matricule · heures prévues pour le calcul${skipped}${unmatched.length ? ` · ${unmatched.length} non reconnu${unmatched.length > 1 ? "s" : ""}${sample ? ` (${sample})` : ""}` : ""}.`;
 }
 
 function employeeNamesMatch(left, right) {
@@ -18342,29 +18313,6 @@ function bindPageEvents() {
       } catch (error) {
         appData.error = formatAppError(error);
       } finally {
-        appData.loading = false;
-        renderApp();
-      }
-    })();
-  });
-  document.querySelector("#planning-csv-import")?.addEventListener("change", (event) => {
-    const input = event.target;
-    const file = input?.files?.[0];
-    if (!file) return;
-    (async () => {
-      appData.loading = true;
-      appData.error = "";
-      planningState.importNotice = "";
-      renderApp();
-      try {
-        await withTimeout(importPlanningFromFile(file), 180000, "Import planning CSV");
-        resetTablePage("planning");
-        resetTablePage("planning-log");
-        if (usesDatabase()) await loadPageData(currentPage, { force: true });
-      } catch (error) {
-        appData.error = formatAppError(error);
-      } finally {
-        if (input) input.value = "";
         appData.loading = false;
         renderApp();
       }
