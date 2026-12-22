@@ -38,6 +38,9 @@
     var method = opts.method || "GET";
     var headers = Object.assign({ "Accept": "application/json" }, opts.headers || {});
     var needsCsrf = method !== "GET" && method !== "HEAD";
+    var page = "";
+    try { page = String((document.body && document.body.dataset && document.body.dataset.page) || ""); } catch (_) { page = ""; }
+    if (page) headers["X-Humana-Module"] = page;
     var send = function () {
       if (needsCsrf && csrfToken) headers["X-CSRF-Token"] = csrfToken;
       return fetch(apiBase() + path, {

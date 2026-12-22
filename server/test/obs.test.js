@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildHealth,
+  noteRequest,
   percentile,
+  prometheusMetrics,
+  resolveModule,
   shouldSkipAccessLog
 } from "../src/obs.js";
 
@@ -17,6 +20,34 @@ test("le health OK n'encombre pas les logs d'accès", () => {
   assert.equal(shouldSkipAccessLog({ method: "GET", originalUrl: "/api/health" }, 200), true);
   assert.equal(shouldSkipAccessLog({ method: "GET", originalUrl: "/api/health" }, 503), false);
   assert.equal(shouldSkipAccessLog({ method: "POST", originalUrl: "/api/db" }, 200), false);
+});
+
+test("le module vient de la page, sinon de la table", () => {
+  assert.equal(resolveModule({
+    headers: { "x-humana-module": "planning" },
+    originalUrl: "/api/db",
+    body: { table: "time_punches" }
+  }), "planning");
+  assert.equal(resolveModule({
+    headers: {},
+    originalUrl: "/api/db",
+    body: { table: "leave_requests" }
+  }), "leave");
+  assert.equal(resolveModule({
+    headers: { "x-humana-module": "inconnu" },
+    originalUrl: "/api/health"
+  }), "");
+  assert.equal(resolveModule({ headers: {}, originalUrl: "/api/auth/session" }), "");
+});
+
+test("les métriques module restent bornées aux modules connus", () => {
+  noteRequest(200, 40, { module: "planning", userId: "u-test" });
+  noteRequest(500, 80, { module: "planning", userId: "u-test" });
+  noteRequest(200, 10, { module: "pas-un-module", userId: "u-test" });
+  const text = prometheusMetrics();
+  assert.match(text, /humana_module_requetes_total\{module="planning",libelle="Planning"\} /);
+  assert.match(text, /humana_module_erreurs_5xx_total\{module="planning",libelle="Planning"\} /);
+  assert.doesNotMatch(text, /module="pas-un-module"/);
 });
 
 test("health : db ok vs timeout", async () => {

@@ -41,10 +41,129 @@ function pushLatency(ms) {
   if (latencies.length > MAX_SAMPLES) latencies.shift();
 }
 
-export function noteRequest(status, ms) {
+export const MODULE_LABELS = Object.freeze({
+  home: "Accueil",
+  pointeuse: "Mon Quotidien Atlas",
+  leave: "Congés",
+  attestations: "Demande RH",
+  documents: "Documents partagés",
+  hierarchy: "Hiérarchie",
+  presence: "Présence direction",
+  events: "Événements",
+  planning: "Planning",
+  "team-punches": "Mon équipe",
+  global: "Rapport",
+  reports: "Rapports EDS",
+  journal: "Journal",
+  admin: "Administration",
+  creator: "Studio créateur",
+  privacy: "Confidentialité",
+  bank: "Banque",
+  plateau: "Plateau",
+  autre: "Autre"
+});
+
+const MODULE_IDS = new Set(Object.keys(MODULE_LABELS));
+const TABLE_MODULE = Object.freeze({
+  leave_requests: "leave",
+  attestation_requests: "attestations",
+  salary_advance_requests: "attestations",
+  hr_documents: "documents",
+  payslips: "documents",
+  company_events: "events",
+  pending_invites: "admin",
+  delay_reviews: "planning",
+  punch_corrections: "pointeuse",
+  overtime_requests: "pointeuse",
+  activity_entries: "pointeuse",
+  director_presence: "presence",
+  director_presence_log: "presence",
+  director_directory: "presence",
+  planning_entries: "planning",
+  time_punches: "pointeuse",
+  profiles: "admin",
+  profiles_directory: "hierarchy",
+  app_settings: "admin",
+  audit_log: "journal",
+  hr_alerts: "home",
+  company_birthdays: "home"
+});
+
+const MODULE_SAMPLE_LIMIT = 120;
+const moduleStats = new Map();
+
+function moduleBucket(moduleId) {
+  let bucket = moduleStats.get(moduleId);
+  if (!bucket) {
+    bucket = { requests: 0, errors4xx: 0, errors5xx: 0, latencies: [], users: new Map() };
+    moduleStats.set(moduleId, bucket);
+  }
+  return bucket;
+}
+
+function promLabel(value) {
+  return String(value || "").replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+}
+
+export function resolveModule(req) {
+  const header = String(req?.headers?.["x-humana-module"] || "").trim().toLowerCase();
+  if (MODULE_IDS.has(header)) return header;
+  const path = requestPath(req);
+  if (!path || path === "/api/health" || path === "/api/metrics" || path.startsWith("/api/auth")) return "";
+  if (path.startsWith("/api/sftp")) return "admin";
+  if (path.startsWith("/api/ibi")) return "bank";
+  if (path.startsWith("/api/storage/")) {
+    if (path.includes("event-posters")) return "events";
+    return "documents";
+  }
+  const table = String(req?.body?.table || "");
+  if (TABLE_MODULE[table]) return TABLE_MODULE[table];
+  if (path === "/api/db" || path.startsWith("/api/rpc/")) return "autre";
+  return "";
+}
+
+function noteModule(moduleId, status, ms, userId) {
+  if (!MODULE_IDS.has(moduleId)) return;
+  const bucket = moduleBucket(moduleId);
+  bucket.requests += 1;
+  const code = Number(status);
+  if (code >= 500) bucket.errors5xx += 1;
+  else if (code >= 400) bucket.errors4xx += 1;
+  if (Number.isFinite(ms)) {
+    bucket.latencies.push(Math.max(0, Math.round(ms)));
+    if (bucket.latencies.length > MODULE_SAMPLE_LIMIT) bucket.latencies.shift();
+  }
+  const id = String(userId || "");
+  if (!id) return;
+  bucket.users.delete(id);
+  bucket.users.set(id, Date.now());
+  if (bucket.users.size > 20000) {
+    const oldest = bucket.users.keys().next().value;
+    bucket.users.delete(oldest);
+  }
+}
+
+function moduleUsersSnapshot(bucket, now = Date.now()) {
+  const counts = Object.fromEntries(Object.keys(ACTIVE_WINDOWS_MS).map((key) => [key, 0]));
+  if (!bucket) return counts;
+  for (const [id, seenAt] of bucket.users) {
+    const age = now - seenAt;
+    if (age > ACTIVE_RETENTION_MS) {
+      bucket.users.delete(id);
+      continue;
+    }
+    for (const [key, windowMs] of Object.entries(ACTIVE_WINDOWS_MS)) {
+      if (age <= windowMs) counts[key] += 1;
+    }
+  }
+  return counts;
+}
+
+export function noteRequest(status, ms, meta = {}) {
   stats.requests += 1;
   if (Number(status) >= 500) stats.errors5xx += 1;
   if (Number.isFinite(ms)) pushLatency(Math.max(0, Math.round(ms)));
+  if (meta?.module) noteModule(meta.module, status, ms, meta.userId);
 }
 
 /* ---------- Utilisateurs connectés (activité récente, en mémoire) ---------- */
@@ -100,8 +219,32 @@ export function prometheusMetrics() {
     `humana_api_latence_ms{quantile="0.5"} ${snap.latencyMs.p50}`,
     `humana_api_latence_ms{quantile="0.95"} ${snap.latencyMs.p95}`,
     "# TYPE humana_api_uptime_seconds gauge",
-    `humana_api_uptime_seconds ${snap.uptimeSec}`
+    `humana_api_uptime_seconds ${snap.uptimeSec}`,
+    "# HELP humana_module_requetes_total Requêtes API rattachées à un module Daylyx.",
+    "# TYPE humana_module_requetes_total counter",
+    "# HELP humana_module_erreurs_4xx_total Réponses 4xx par module.",
+    "# TYPE humana_module_erreurs_4xx_total counter",
+    "# HELP humana_module_erreurs_5xx_total Réponses 5xx par module.",
+    "# TYPE humana_module_erreurs_5xx_total counter",
+    "# HELP humana_module_latence_ms Latence récente par module.",
+    "# TYPE humana_module_latence_ms gauge",
+    "# HELP humana_module_utilisateurs_actifs Utilisateurs distincts actifs sur le module.",
+    "# TYPE humana_module_utilisateurs_actifs gauge"
   ];
+  const now = Date.now();
+  Object.keys(MODULE_LABELS).forEach((moduleId) => {
+    const bucket = moduleStats.get(moduleId);
+    const labels = `module="${promLabel(moduleId)}",libelle="${promLabel(MODULE_LABELS[moduleId])}"`;
+    const users = moduleUsersSnapshot(bucket, now);
+    lines.push(`humana_module_requetes_total{${labels}} ${bucket?.requests || 0}`);
+    lines.push(`humana_module_erreurs_4xx_total{${labels}} ${bucket?.errors4xx || 0}`);
+    lines.push(`humana_module_erreurs_5xx_total{${labels}} ${bucket?.errors5xx || 0}`);
+    lines.push(`humana_module_latence_ms{${labels},quantile="0.5"} ${percentile(bucket?.latencies || [], 50)}`);
+    lines.push(`humana_module_latence_ms{${labels},quantile="0.95"} ${percentile(bucket?.latencies || [], 95)}`);
+    Object.entries(users).forEach(([window, n]) => {
+      lines.push(`humana_module_utilisateurs_actifs{${labels},fenetre="${window}"} ${n}`);
+    });
+  });
   return `${lines.join("\n")}\n`;
 }
 
@@ -130,13 +273,15 @@ export function requestLogger(req, res, next) {
   res.on("finish", () => {
     const ms = Date.now() - t0;
     const status = res.statusCode;
-    noteRequest(status, ms);
+    const moduleId = resolveModule(req);
+    noteRequest(status, ms, { module: moduleId, userId: req.user?.sub || req.user?.id || "" });
     if (shouldSkipAccessLog(req, status)) return;
     logJson(status >= 500 ? "error" : "info", "http", {
       method: req.method,
       path: requestPath(req),
       status,
-      ms
+      ms,
+      module: moduleId || undefined
     });
   });
   next();

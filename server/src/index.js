@@ -85,7 +85,8 @@ app.use(cors({
     if (!origin) return callback(null, false);
     callback(null, origins.has(String(origin).replace(/\/$/, "")));
   },
-  credentials: true
+  credentials: true,
+  allowedHeaders: ["Accept", "Content-Type", "X-CSRF-Token", "X-Humana-Module"]
 }));
 
 function sameOrigin(req, res, next) {

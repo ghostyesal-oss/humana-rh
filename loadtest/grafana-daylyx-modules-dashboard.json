@@ -1,0 +1,529 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Daylyx HR — supervision des modules. Source: /api/metrics (séries humana_module_*).",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "type": "row",
+      "title": "Vue modules",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 1,
+      "title": "Modules actifs (15m)",
+      "description": "Modules ayant reçu au moins une requête sur 15 minutes.",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(sum by (module) (increase(humana_module_requetes_total{job=~\"$job\",module=~\"$module\"}[15m])) > 0)",
+          "legendFormat": "modules"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Req/s modules",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "yellow", "value": 40 },
+              { "color": "orange", "value": 80 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(humana_module_requetes_total{job=~\"$job\",module=~\"$module\"}[1m]))",
+          "legendFormat": "req/s"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "5xx/s modules",
+      "description": "Doit rester proche de 0.",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.05 },
+              { "color": "red", "value": 0.2 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(humana_module_erreurs_5xx_total{job=~\"$job\",module=~\"$module\"}[1m]))",
+          "legendFormat": "5xx/s"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "p95 le plus lent",
+      "description": "Plus haute latence p95 parmi les modules filtrés.",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1500 },
+              { "color": "orange", "value": 2500 },
+              { "color": "red", "value": 5000 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(humana_module_latence_ms{quantile=\"0.95\",job=~\"$job\",module=~\"$module\"})",
+          "legendFormat": "p95 max"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Charge par module",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 },
+      "id": 101,
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 10,
+      "title": "Requêtes par module",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 12,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (libelle) (rate(humana_module_requetes_total{job=~\"$job\",module=~\"$module\"}[1m]))",
+          "legendFormat": "{{libelle}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Latence p95 par module",
+      "description": "Orange = 2,5 s. Rouge = 5 s.",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 2500 },
+              { "color": "red", "value": 5000 }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "thresholdsStyle": { "mode": "line" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (libelle) (humana_module_latence_ms{quantile=\"0.95\",job=~\"$job\",module=~\"$module\"})",
+          "legendFormat": "{{libelle}}"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Utilisateurs actifs par module (5m)",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 15,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (libelle) (humana_module_utilisateurs_actifs{fenetre=\"5m\",job=~\"$job\",module=~\"$module\"})",
+          "legendFormat": "{{libelle}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Erreurs par module",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": ".*5xx.*" },
+            "properties": [
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (libelle) (rate(humana_module_erreurs_5xx_total{job=~\"$job\",module=~\"$module\"}[5m]))",
+          "legendFormat": "{{libelle}} 5xx"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (libelle) (rate(humana_module_erreurs_4xx_total{job=~\"$job\",module=~\"$module\"}[5m]))",
+          "legendFormat": "{{libelle}} 4xx"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Tableau de supervision",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 25 },
+      "id": 102,
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 20,
+      "title": "État des modules (15 min)",
+      "description": "Une ligne par module. Requêtes et erreurs = volume sur 15 min. p95 = latence récente.",
+      "type": "table",
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 26 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "align": "auto", "filterable": true },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "p95 ms" },
+            "properties": [
+              { "id": "unit", "value": "ms" },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "orange", "value": 2500 },
+                    { "color": "red", "value": 5000 }
+                  ]
+                }
+              },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "5xx" },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "red", "value": 1 }
+                  ]
+                }
+              },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": { "show": false, "reducer": ["sum"], "fields": "" },
+        "sortBy": [{ "displayName": "Requêtes 15m", "desc": true }]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (libelle) (increase(humana_module_requetes_total{job=~\"$job\",module=~\"$module\"}[15m]))",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "Requêtes 15m"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (libelle) (increase(humana_module_erreurs_5xx_total{job=~\"$job\",module=~\"$module\"}[15m]))",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "5xx"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (libelle) (increase(humana_module_erreurs_4xx_total{job=~\"$job\",module=~\"$module\"}[15m]))",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "4xx"
+        },
+        {
+          "refId": "D",
+          "expr": "max by (libelle) (humana_module_latence_ms{quantile=\"0.95\",job=~\"$job\",module=~\"$module\"})",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "p95 ms"
+        },
+        {
+          "refId": "E",
+          "expr": "sum by (libelle) (humana_module_utilisateurs_actifs{fenetre=\"5m\",job=~\"$job\",module=~\"$module\"})",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "Users 5m"
+        }
+      ],
+      "transformations": [
+        { "id": "merge", "options": {} },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true, "Time 1": true, "Time 2": true, "Time 3": true, "Time 4": true, "Time 5": true },
+            "renameByName": {
+              "libelle": "Module",
+              "Value #A": "Requêtes 15m",
+              "Value #B": "5xx",
+              "Value #C": "4xx",
+              "Value #D": "p95 ms",
+              "Value #E": "Users 5m",
+              "Value": "Valeur"
+            },
+            "indexByName": {
+              "Module": 0,
+              "Requêtes 15m": 1,
+              "Users 5m": 2,
+              "p95 ms": 3,
+              "4xx": 4,
+              "5xx": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "title": "Lecture du dashboard modules",
+      "type": "text",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 38 },
+      "options": {
+        "mode": "markdown",
+        "content": "### Supervision modules\nChaque appel API est rattaché au module ouvert (Planning, Congés, Demande RH, etc.).\n\n### À surveiller\n- **p95** d’un module au-dessus de 2,5 s\n- **5xx** qui apparaissent sur un module alors que les autres restent stables\n- un module dont les **users 5m** montent avec une latence qui suit\n\n### Prérequis\nDéployer l’API et `js/humana-client.js`, puis laisser Prometheus scraper `/api/metrics`. Les séries commencent par `humana_module_`.\nLe filtre **Module** en haut limite les courbes et le tableau."
+      }
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": ["daylyx", "humana", "modules", "sre"],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false
+      },
+      {
+        "name": "job",
+        "label": "Job",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(humana_module_requetes_total, job)",
+        "query": {
+          "query": "label_values(humana_module_requetes_total, job)",
+          "refId": "StandardVariableQuery"
+        },
+        "current": { "selected": true, "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "skipUrlSync": false
+      },
+      {
+        "name": "module",
+        "label": "Module",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(humana_module_requetes_total{job=~\"$job\"}, module)",
+        "query": {
+          "query": "label_values(humana_module_requetes_total{job=~\"$job\"}, module)",
+          "refId": "StandardVariableQuery"
+        },
+        "current": { "selected": true, "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Daylyx — Supervision modules",
+  "uid": "daylyx-supervision-modules",
+  "version": 1,
+  "weekStart": ""
+}
