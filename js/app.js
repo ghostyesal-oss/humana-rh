@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h84";
+const PAGE_MODULE_REV = "h86";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -370,6 +370,7 @@ let appData = {
   teamPunches: [],
   journalPunches: [],
   auditLog: [],
+  journalAuditError: "",
   journalMetaMissing: false,
   teamLeaveRequests: [],
   leaveRequests: [],
@@ -1318,6 +1319,102 @@ function resolveShiftPreset(code) {
   };
 }
 
+const VACATION_CODES = ["cs", "ces", "rnd", "adm"];
+
+function normalizeVacationCodes(value, fallback = "cs") {
+  const raw = Array.isArray(value)
+    ? value
+    : String(value || "").split(/[,;\s]+/);
+  const codes = [...new Set(raw
+    .map((item) => String(item || "").trim().toLowerCase())
+    .filter((code) => VACATION_CODES.includes(code)))];
+  if (codes.length) return codes;
+  const next = String(fallback || "cs").trim().toLowerCase();
+  return [VACATION_CODES.includes(next) ? next : "cs"];
+}
+
+function profileVacationCodes(profile) {
+  return normalizeVacationCodes(profile?.vacation_codes, profile?.shift_code || planningDeptOf(profile || {}));
+}
+
+function profileUsesMultiVacation(profile, role = profile?.role) {
+  const nextRole = String(role || "").toLowerCase();
+  return nextRole === "manager" || nextRole === "traffic" || isResourceManagerProfile(profile);
+}
+
+function primaryVacationCode(codes, current) {
+  const list = normalizeVacationCodes(codes, current);
+  const keep = String(current || "").trim().toLowerCase();
+  return list.includes(keep) ? keep : list[0];
+}
+
+function vacationCodesLabel(profile) {
+  return profileVacationCodes(profile).map((code) => adminShiftLabel(code)).join(" · ");
+}
+
+function renderVacationPills(profile) {
+  return profileVacationCodes(profile).map((code) => (
+    `<span class="admin-shift-pill admin-shift-pill--${escapeHtml(code)}">${escapeHtml(adminShiftLabel(code))}</span>`
+  )).join(" ");
+}
+
+function renderAdminVacationFields(editing) {
+  const codes = profileVacationCodes(editing || { shift_code: "cs" });
+  const multi = profileUsesMultiVacation(editing || {});
+  return `
+    <div data-vacation-single${multi ? " hidden" : ""}>
+      <label>
+        Vacation
+        <select name="shift_code"${multi ? " disabled" : ""}>
+          ${shiftSelectOptions(codes[0] || "cs")}
+        </select>
+      </label>
+    </div>
+    <div data-vacation-multi${multi ? "" : " hidden"}>
+      <p class="admin-vacation-label">Vacation</p>
+      <div class="vacation-multi" role="group" aria-label="Vacations">
+        ${SHIFT_DEPT_META.map(({ code, name }) => `
+          <label class="vacation-multi__item">
+            <input type="checkbox" name="vacation_codes" value="${code}"${codes.includes(code) ? " checked" : ""}>
+            ${escapeHtml(name)}
+          </label>`).join("")}
+      </div>
+      <p class="hierarchy-meta">Cochez plusieurs vacations si ce manager, traffic manager ou resource manager couvre par exemple CS et CES.</p>
+    </div>`;
+}
+
+function syncAdminVacationFields(form) {
+  if (!form) return;
+  const role = String(form.querySelector("[name='role']")?.value || "");
+  const profileId = String(form.querySelector("[name='profile_id']")?.value || "");
+  const inviteId = String(form.querySelector("[name='invite_id']")?.value || "");
+  const profile = (appData.orgProfiles || []).find((item) => item.id === profileId)
+    || (appData.pendingInvites || []).find((item) => item.id === inviteId)
+    || {};
+  const multi = profileUsesMultiVacation(profile, role);
+  const single = form.querySelector("[data-vacation-single]");
+  const group = form.querySelector("[data-vacation-multi]");
+  const select = form.querySelector("[name='shift_code']");
+  if (single) single.hidden = multi;
+  if (group) group.hidden = !multi;
+  if (select) select.disabled = multi;
+}
+
+function readAdminVacationPayload(data, role, existing) {
+  const multi = profileUsesMultiVacation(existing || { role }, role);
+  const selected = multi
+    ? normalizeVacationCodes(data.getAll("vacation_codes"), existing?.shift_code || "cs")
+    : normalizeVacationCodes([data.get("shift_code")], existing?.shift_code || "cs");
+  if (multi && !data.getAll("vacation_codes").length) {
+    throw new Error("Cochez au moins une vacation.");
+  }
+  const shift = primaryVacationCode(selected, existing?.shift_code);
+  return {
+    shift_code: shift,
+    vacation_codes: multi ? selected : [shift]
+  };
+}
+
 function shiftSelectOptions(selected) {
   const current = String(selected || "cs").toLowerCase();
   return SHIFT_DEPT_META.map(({ code }) => {
@@ -2058,6 +2155,11 @@ function normalizeGlobalDept(value) {
   const locked = trafficVacationDept();
   if (locked) return locked;
   const id = String(value || "all").toLowerCase();
+  const allowed = trafficVacationDepts();
+  if (allowed.length > 1) {
+    if (id === "all" || allowed.includes(id)) return id;
+    return "all";
+  }
   if (id === "all" || PLANNING_DEPTS.some((item) => item.id === id)) return id;
   return "all";
 }
@@ -2075,8 +2177,8 @@ function getGlobalPoolProfiles() {
   let profiles = hasOrgWideAccess()
     ? [...(appData.orgProfiles || [])]
     : getDescendantProfiles();
-  const locked = trafficVacationDept();
-  if (locked) profiles = profiles.filter((profile) => planningDeptOf(profile) === locked);
+  const locked = trafficVacationDepts();
+  if (locked.length) profiles = profiles.filter((profile) => locked.includes(planningDeptOf(profile)));
   const dept = getGlobalDept();
   if (dept !== "all") profiles = profiles.filter((profile) => planningDeptOf(profile) === dept);
   profiles = profiles.filter((profile) => profileVisibleInRange(profile, range));
@@ -2133,9 +2235,9 @@ function getTeamPunchProfiles(scope = getTeamPunchScope()) {
   let profiles = scope === "team"
     ? getDescendantProfiles()
     : appData.orgProfiles;
-  const dept = trafficVacationDept();
-  if (dept && scope !== "team") {
-    profiles = profiles.filter((profile) => planningDeptOf(profile) === dept);
+  const depts = trafficVacationDepts();
+  if (depts.length && scope !== "team") {
+    profiles = profiles.filter((profile) => depts.includes(planningDeptOf(profile)));
   }
   // Même règle que le planning : démissionnaire visible seulement tant que la période couvre left_at.
   const range = teamPunchFilters?.start && teamPunchFilters?.end
@@ -2288,7 +2390,7 @@ async function insertTimePunch(payload) {
 }
 
 const LEAVE_GTA_FIELDS = ["unit", "half_day", "hours", "motif", "attachment_name", "workflow_step"];
-const PROFILE_GTA_FIELDS = ["hired_at", "shift_code", "leave_grade", "holiday_calendar", "telework_days"];
+const PROFILE_GTA_FIELDS = ["hired_at", "shift_code", "vacation_codes", "leave_grade", "holiday_calendar", "telework_days"];
 const PROFILE_DIRECTORY_FIELDS = [
   "id",
   "email",
@@ -2302,6 +2404,7 @@ const PROFILE_DIRECTORY_FIELDS = [
   "role",
   "manager_id",
   "shift_code",
+  "vacation_codes",
   "leave_grade",
   "holiday_calendar",
   "telework_days",
@@ -3523,6 +3626,9 @@ function canLoadPlanningPunches() {
 function currentPlanningLoadKey() {
   const forced = trafficVacationDept();
   if (forced) planningState.dept = forced;
+  else if (trafficVacationDepts().length > 1 && planningState.dept !== "all" && !trafficVacationDepts().includes(planningState.dept)) {
+    planningState.dept = "all";
+  }
   else if (planningOwnView()) planningState.dept = planningDeptOf(appData.profile || {});
   const range = planningMonthRange();
   const dept = planningOwnView() ? "own" : (planningState.dept || "cs");
@@ -4730,8 +4836,13 @@ function parseUserAccountForm(data) {
       }),
       role,
       manager_id: String(data.get("manager_id") || "") || null,
-      shift_code: String(data.get("shift_code") || "cs"),
-      holiday_calendar: normalizeHolidayCalendar(data.get("holiday_calendar"), data.get("shift_code")),
+      ...readAdminVacationPayload(data, role, existing),
+      holiday_calendar: normalizeHolidayCalendar(data.get("holiday_calendar"), primaryVacationCode(
+        profileUsesMultiVacation(existing || { role }, role)
+          ? data.getAll("vacation_codes")
+          : [data.get("shift_code")],
+        existing?.shift_code
+      )),
       telework_days: normalizeTeleworkDays(data.get("telework_days")),
       module_access: moduleAccess,
       tabs_unlocked: moduleAccessOpensTabs(moduleAccess)
@@ -4769,7 +4880,7 @@ async function persistUserAccount({ email, profileId, inviteId, payload }) {
       const detail = auditProfileDetail(profile || {}, payload);
       if (profile) Object.assign(profile, next, { email: email || profile.email });
       if (appData.profile?.id === profileId) Object.assign(appData.profile, next);
-      if (detail) recordLocalAudit("account.update", detail, profile?.full_name || email);
+      recordLocalAudit("account.update", detail || "Profil", profile?.full_name || email);
       return;
     }
     if (inviteId) {
@@ -4909,7 +5020,7 @@ function getFilteredAdminProfiles() {
     list = list.filter((profile) => getHolidayCalendar(profile) === adminUserFilters.holidayCalendar);
   }
   if (adminUserFilters.shiftCode) {
-    list = list.filter((profile) => String(profile.shift_code || "cs").toLowerCase() === adminUserFilters.shiftCode);
+    list = list.filter((profile) => profileVacationCodes(profile).includes(adminUserFilters.shiftCode));
   }
   if (adminUserFilters.situation) {
     list = list.filter((profile) => (profile.employment_status || "active") === adminUserFilters.situation);
@@ -4994,7 +5105,7 @@ function renderAdminUserRows(profiles, emptyLabel) {
     <tr>
       <td><strong>${escapeHtml(profile.full_name)}</strong><br><small>${escapeHtml(profile.job_title || "")}${profile.matricule ? ` · ${escapeHtml(profile.matricule)}` : ""}</small>${departureLabel(profile) ? `<br><small>${escapeHtml(departureLabel(profile))}</small>` : ""}</td>
       <td>${escapeHtml(profile.division_name || "—")}</td>
-      <td><span class="admin-shift-pill admin-shift-pill--${escapeHtml(String(profile.shift_code || "cs").toLowerCase())}">${escapeHtml(adminShiftLabel(profile.shift_code))}</span></td>
+      <td>${renderVacationPills(profile)}</td>
       <td>${badge(roleLabels[profile.role] || profile.role)}${profile.tabs_unlocked === false ? `<br><small>Première connexion — Accueil et Mon Quotidien Atlas</small>` : ""}</td>
       <td>${escapeHtml(managerName(profile.manager_id))}</td>
       <td class="admin-row-actions">
@@ -5069,12 +5180,7 @@ function renderUserAccountSection() {
             </label>
           </div>
           <div class="form-row">
-            <label>
-              Vacation
-              <select name="shift_code">
-                ${shiftSelectOptions(editing?.shift_code || "cs")}
-              </select>
-            </label>
+            ${renderAdminVacationFields(editing)}
             <label>
               Jours fériés
               <select name="holiday_calendar">
@@ -5321,7 +5427,7 @@ function adminAssignScopeKey(profile, scope = adminAssignScope) {
   if (scope === "division") return String(profile.division_name || "").trim() || "__none__";
   if (scope === "manager") return profile.manager_id || "__none__";
   if (scope === "person") return profile.id || "";
-  if (scope === "shift") return String(profile.shift_code || "cs").toLowerCase();
+  if (scope === "shift") return profileVacationCodes(profile)[0] || "cs";
   return "";
 }
 
@@ -5337,9 +5443,16 @@ function adminAssignVisibleChoices() {
   return choices.filter((choice) => foldPlanningToken(`${choice.label || ""} ${choice.detail || ""}`).includes(query));
 }
 
+function profileMatchesAssignScope(profile) {
+  if (adminAssignScope === "shift") {
+    return profileVacationCodes(profile).some((code) => adminAssignScopeValues.has(code));
+  }
+  return adminAssignScopeValues.has(adminAssignScopeKey(profile));
+}
+
 function profilesMatchingAssignScope() {
   if (!adminAssignScope || !adminAssignScopeValues.size) return [];
-  return (appData.orgProfiles || []).filter((profile) => adminAssignScopeValues.has(adminAssignScopeKey(profile)));
+  return (appData.orgProfiles || []).filter((profile) => profileMatchesAssignScope(profile));
 }
 
 function adminAssignPreviewText() {
@@ -5359,8 +5472,8 @@ function renderAdminScopeResults() {
   if (!choices.length) return `<p class="hierarchy-meta">Aucun résultat pour cette recherche.</p>`;
   const counts = new Map();
   (appData.orgProfiles || []).forEach((profile) => {
-    const key = adminAssignScopeKey(profile);
-    counts.set(key, (counts.get(key) || 0) + 1);
+    const keys = adminAssignScope === "shift" ? profileVacationCodes(profile) : [adminAssignScopeKey(profile)];
+    keys.forEach((key) => counts.set(key, (counts.get(key) || 0) + 1));
   });
   return `
     <div class="admin-scope-tools">
@@ -5473,6 +5586,7 @@ function parseAdminAssignPatch(data) {
   const shift = String(data.get("shift_code") || "").toLowerCase();
   if (["cs", "ces", "rnd", "adm"].includes(shift)) {
     patch.shift_code = shift;
+    patch.vacation_codes = [shift];
     if (!patch.holiday_calendar) patch.holiday_calendar = defaultHolidayCalendarForShift(shift);
   }
   return patch;
@@ -5860,6 +5974,18 @@ function bindUserAccountSection() {
       holidaySelect.value = defaultHolidayCalendarForShift(shiftSelect.value);
     });
   }
+  userForm?.querySelectorAll("[name='vacation_codes']").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (!holidaySelect) return;
+      const selected = [...userForm.querySelectorAll("[name='vacation_codes']:checked")].map((item) => item.value);
+      if (!selected.length) {
+        input.checked = true;
+        return;
+      }
+      holidaySelect.value = defaultHolidayCalendarForShift(primaryVacationCode(selected, shiftSelect?.value));
+    });
+  });
+  syncAdminVacationFields(userForm);
   adminModuleAccessCustomized = false;
   const applyRoleAccess = (role) => {
     const profileId = String(userForm?.querySelector("[name='profile_id']")?.value || "");
@@ -5869,9 +5995,11 @@ function bindUserAccountSection() {
   };
   userForm?.querySelector("[name='role']")?.addEventListener("change", (event) => {
     applyRoleAccess(event.currentTarget.value);
+    syncAdminVacationFields(userForm);
   });
   userForm?.querySelector("[name='role']")?.addEventListener("input", (event) => {
     applyRoleAccess(event.currentTarget.value);
+    syncAdminVacationFields(userForm);
   });
   userForm?.addEventListener("change", (event) => {
     const target = event.target;
@@ -5906,7 +6034,13 @@ function bindUserAccountSection() {
   document.querySelector("#admin-user-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const form = event.currentTarget;
-    const parsed = parseUserAccountForm(new FormData(form));
+    let parsed;
+    try {
+      parsed = parseUserAccountForm(new FormData(form));
+    } catch (error) {
+      alert(error.message || "Impossible d'enregistrer ce compte.");
+      return;
+    }
 
     if (!parsed.email) {
       alert("L'adresse e-mail est obligatoire.");
@@ -9285,6 +9419,7 @@ function auditProfileDetail(before, payload) {
     role: "Rôle",
     manager_id: "Manager",
     shift_code: "Vacation",
+    vacation_codes: "Vacations",
     holiday_calendar: "Jours fériés",
     telework_days: "Télétravail",
     module_access: "Droits des onglets"
@@ -9309,6 +9444,24 @@ function auditProfileDetail(before, payload) {
   return changes.join(", ");
 }
 
+function loadDemoAuditLog() {
+  try {
+    const raw = localStorage.getItem("humana_org_auditLog");
+    const shared = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(shared) && shared.length) return shared;
+  } catch (_) { /* ignore */ }
+  const local = loadStore("auditLog", []);
+  if (local.length) {
+    try { localStorage.setItem("humana_org_auditLog", JSON.stringify(local)); } catch (_) { /* ignore */ }
+  }
+  return local;
+}
+
+function saveDemoAuditLog(rows) {
+  localStorage.setItem("humana_org_auditLog", JSON.stringify(rows));
+  saveStore("auditLog", rows);
+}
+
 function recordLocalAudit(action, detail, target = "") {
   if (usesDatabase()) return;
   const rows = [{
@@ -9317,9 +9470,25 @@ function recordLocalAudit(action, detail, target = "") {
     actor_email: session?.user?.email || getUserName(),
     action,
     meta: { detail, target }
-  }, ...loadStore("auditLog", [])].slice(0, 200);
-  saveStore("auditLog", rows);
+  }, ...loadDemoAuditLog()].slice(0, 200);
+  saveDemoAuditLog(rows);
   appData.auditLog = rows;
+}
+
+function journalAuditDay(value) {
+  if (!value) return "";
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (!Number.isNaN(parsed.getTime())) return companyDateKey(parsed);
+  return String(value).slice(0, 10);
+}
+
+function journalAuditBound(day, endOfDay) {
+  const offset = getCompanyOffsetMinutes();
+  const sign = offset >= 0 ? "+" : "-";
+  const abs = Math.abs(offset);
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return `${day}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}${sign}${hh}:${mm}`;
 }
 
 const AUDIT_PLACE = {
@@ -9374,9 +9543,9 @@ function auditTargetText(row) {
 
 function getJournalAuditRows() {
   const range = journalFilters.start && journalFilters.end ? journalFilters : getDefaultTeamPunchRange();
-  const source = usesDatabase() ? (appData.auditLog || []) : loadStore("auditLog", []);
+  const source = usesDatabase() ? (appData.auditLog || []) : loadDemoAuditLog();
   return source.filter((row) => {
-    const day = String(row.at || "").slice(0, 10);
+    const day = journalAuditDay(row.at);
     if (range.start && day && day < range.start) return false;
     if (range.end && day && day > range.end) return false;
     return !String(row.action || "").endsWith(".read");
@@ -9398,6 +9567,7 @@ function renderJournalAuditCard() {
         <span class="hierarchy-result-count">${rows.length} ligne${rows.length > 1 ? "s" : ""}</span>
       </div>
       <p class="hierarchy-meta">Qui a modifié un profil, un rôle, le planning, les onglets, le Studio créateur ou l'accès Canva.</p>
+      ${appData.journalAuditError ? `<p class="data-note">${escapeHtml(appData.journalAuditError)}</p>` : ""}
       ${tableSearchBar("journal-audit", "Nom, prénom, matricule", "journal-audit")}
       <div class="table-wrap">
         <table>
@@ -9412,7 +9582,7 @@ function renderJournalAuditCard() {
                   <td>${escapeHtml(AUDIT_PLACE[row.action] || "Modification")}</td>
                   <td>${escapeHtml(auditDetailText(row))}</td>
                 </tr>`).join("")
-              : `<tr><td colspan="5" class="empty-cell">${searchMissText("journal-audit", "Aucune modification sur cette période.")}</td></tr>`}
+              : `<tr><td colspan="5" class="empty-cell">${searchMissText("journal-audit", appData.journalAuditError || "Aucune modification sur cette période.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -9427,14 +9597,16 @@ async function loadJournalAudit() {
     const { data, error } = await supabaseClient
       .from("audit_log")
       .select("id, at, actor_email, action, target_table, target_user_id, meta")
-      .gte("at", `${range.start}T00:00:00`)
-      .lte("at", `${range.end}T23:59:59`)
+      .gte("at", journalAuditBound(range.start, false))
+      .lte("at", journalAuditBound(range.end, true))
       .order("at", { ascending: false })
       .limit(200);
     if (error) throw error;
-    appData.auditLog = data || [];
-  } catch (_) {
+    appData.auditLog = Array.isArray(data) ? data : [];
+    appData.journalAuditError = "";
+  } catch (error) {
     appData.auditLog = appData.auditLog || [];
+    appData.journalAuditError = formatAppError(error) || "Impossible de charger les modifications.";
   }
 }
 
@@ -12297,15 +12469,21 @@ function planningDeptOf(profile) {
   return "cs";
 }
 
+function trafficVacationDepts() {
+  if (!isPlanningVacationLead()) return [];
+  return profileVacationCodes(appData.profile || {});
+}
+
 function trafficVacationDept() {
-  if (String(appData.profile?.role || "").toLowerCase() !== "traffic") return "";
-  return planningDeptOf(appData.profile || {});
+  const depts = trafficVacationDepts();
+  return depts.length === 1 ? depts[0] : "";
 }
 
 function planningDeptOptions() {
-  const dept = trafficVacationDept();
-  if (!dept) return PLANNING_DEPTS;
-  return PLANNING_DEPTS.filter((item) => item.id === dept);
+  const depts = trafficVacationDepts();
+  if (!depts.length) return PLANNING_DEPTS;
+  if (depts.length === 1) return PLANNING_DEPTS.filter((item) => item.id === depts[0]);
+  return PLANNING_DEPTS.filter((item) => item.id === "all" || depts.includes(item.id));
 }
 
 function planningAssignCibleOptions() {
@@ -12324,9 +12502,9 @@ function planningRosterProfiles() {
   const pool = hasOrgWideAccess() || isPlanningVacationLead()
     ? appData.orgProfiles.filter(Boolean)
     : getReportProfiles();
-  const dept = trafficVacationDept();
-  if (!dept) return pool;
-  return pool.filter((profile) => planningDeptOf(profile) === dept);
+  const depts = trafficVacationDepts();
+  if (!depts.length) return pool;
+  return pool.filter((profile) => depts.includes(planningDeptOf(profile)));
 }
 
 function getPlanningProfiles(dept = planningState.dept) {
@@ -12954,6 +13132,9 @@ function planningOwnView() {
 function buildPlanningModel() {
   const forcedDept = trafficVacationDept();
   if (forcedDept) planningState.dept = forcedDept;
+  else if (trafficVacationDepts().length > 1 && planningState.dept !== "all" && !trafficVacationDepts().includes(planningState.dept)) {
+    planningState.dept = "all";
+  }
   else if (planningOwnView()) planningState.dept = planningDeptOf(appData.profile || {});
   const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}`;
   if (planningModelMemo.key === memoKey && planningModelMemo.model) return planningModelMemo.model;
@@ -15680,7 +15861,7 @@ async function fetchOrgDirectoryRows() {
     .from("profiles_directory")
     .select(fields.join(","))
     .order("full_name");
-  for (const optional of ["holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile"]) {
+  for (const optional of ["holiday_calendar", "vacation_codes", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile"]) {
     if (directoryRes.error && errorMentionsAny(directoryRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
     directoryRes = await supabaseClient
@@ -15887,7 +16068,7 @@ async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
   let fields = PROFILE_ADMIN_FIELDS.slice();
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["module_access", "holiday_calendar", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name", "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"]) {
+  for (const optional of ["module_access", "holiday_calendar", "vacation_codes", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name", "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
@@ -16322,6 +16503,7 @@ async function signOutUser({ expired = false } = {}) {
     teamPunches: [],
     journalPunches: [],
     auditLog: [],
+    journalAuditError: "",
     journalMetaMissing: false,
     teamLeaveRequests: [],
     leaveRequests: [],

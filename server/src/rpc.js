@@ -52,7 +52,8 @@ async function applyPendingInvite(user, args) {
            shift_code = coalesce(nullif($7, ''), shift_code),
            leave_grade = coalesce(nullif($8, ''), leave_grade),
            hired_at = coalesce($9, hired_at),
-           holiday_calendar = coalesce(nullif($10, ''), holiday_calendar)
+           holiday_calendar = coalesce(nullif($10, ''), holiday_calendar),
+           vacation_codes = coalesce($11, vacation_codes)
        where id = $1`,
       [
         userId,
@@ -64,7 +65,8 @@ async function applyPendingInvite(user, args) {
         row.shift_code || "",
         row.leave_grade || "",
         row.hired_at || null,
-        row.holiday_calendar || ""
+        row.holiday_calendar || "",
+        Array.isArray(row.vacation_codes) && row.vacation_codes.length ? row.vacation_codes : null
       ]
     );
     await adminQuery("delete from public.pending_invites where id = $1", [row.id]);

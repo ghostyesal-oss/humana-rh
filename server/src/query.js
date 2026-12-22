@@ -37,6 +37,7 @@ const COLUMN_SQL = Object.freeze({
   manager_id: '"manager_id"',
   matricule: '"matricule"',
   shift_code: '"shift_code"',
+  vacation_codes: '"vacation_codes"',
   hired_at: '"hired_at"',
   left_at: '"left_at"',
   employment_status: '"employment_status"',
@@ -182,7 +183,7 @@ const COLUMN_SQL = Object.freeze({
 const DIRECTORY_COLUMNS = [
   "id", "email", "full_name", "job_title", "department", "division_name", "subdivision_name",
   "job_family", "job_profile", "role", "manager_id",
-  "matricule", "shift_code", "hired_at", "leave_grade", "holiday_calendar", "telework_days",
+  "matricule", "shift_code", "vacation_codes", "hired_at", "leave_grade", "holiday_calendar", "telework_days",
   "tabs_unlocked", "left_at", "employment_status", "left_reason"
 ];
 
@@ -1371,7 +1372,7 @@ function auditTargetUserId(table, row) {
 
 const AUDITED_PROFILE_FIELDS = [
   "full_name", "email", "role", "job_title", "department", "division_name", "subdivision_name",
-  "matricule", "manager_id", "shift_code", "holiday_calendar", "telework_days", "module_access",
+  "matricule", "manager_id", "shift_code", "vacation_codes", "holiday_calendar", "telework_days", "module_access",
   "tabs_unlocked", "hired_at", "left_at", "employment_status", "phone", "personal_email"
 ];
 const AUDITED_PROFILE_LABELS = {
@@ -1385,6 +1386,7 @@ const AUDITED_PROFILE_LABELS = {
   matricule: "Matricule",
   manager_id: "Manager",
   shift_code: "Vacation",
+  vacation_codes: "Vacations",
   holiday_calendar: "Jours fériés",
   telework_days: "Télétravail",
   module_access: "Droits des onglets",
@@ -1398,8 +1400,19 @@ const AUDITED_PROFILE_LABELS = {
 
 function auditValue(value) {
   if (value === null || value === undefined || value === "") return "—";
+  if (Array.isArray(value)) return clipLabel(value.map((item) => String(item || "").trim()).filter(Boolean).join(", ")) || "—";
   if (typeof value === "object") return "modifié";
   return clipLabel(String(value)) || "—";
+}
+
+function auditComparable(value) {
+  if (value === "" || value === undefined || value === null) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString();
+  if (Array.isArray(value)) return [...value].map((item) => String(item ?? "").trim().toLowerCase()).filter(Boolean).sort();
+  if (typeof value === "object") return value;
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  const text = String(value).trim();
+  return text || null;
 }
 
 async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
@@ -1452,16 +1465,14 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
     if (status) meta.status = status;
     if (leaveType) meta.leaveType = leaveType;
     if (table === "profiles" && op === "update") {
-      const prior = before.find((item) => item.id === row.id) || {};
+      const prior = before.find((item) => String(item.id) === String(row.id)) || {};
       const changes = AUDITED_PROFILE_FIELDS
         .filter((key) => keys.includes(key))
-        .filter((key) => JSON.stringify(prior[key] === "" ? null : prior[key] ?? null)
-          !== JSON.stringify(row[key] === "" ? null : row[key] ?? null))
+        .filter((key) => JSON.stringify(auditComparable(prior[key])) !== JSON.stringify(auditComparable(row[key])))
         .map((key) => key === "module_access" || key === "manager_id"
           ? AUDITED_PROFILE_LABELS[key]
           : `${AUDITED_PROFILE_LABELS[key]} ${auditValue(prior[key])} → ${auditValue(row[key])}`);
-      if (!changes.length) continue;
-      meta.fields = changes;
+      meta.fields = changes.length ? changes : ["Profil"];
       meta.name = clipLabel(row.full_name);
     }
     entries.push({
@@ -1528,7 +1539,7 @@ async function selectAuditLog(user, body) {
     if (filter?.column !== "at") continue;
     if (filter.op === "gte" || filter.op === "lte") {
       params.push(filter.value);
-      parts.push(`a.at ${filter.op === "gte" ? ">=" : "<="} $${params.length}`);
+      parts.push(`a.at ${filter.op === "gte" ? ">=" : "<="} $${params.length}::timestamptz`);
     }
   }
   const limit = Math.min(200, Math.max(1, Number(body?.limit) || 200));

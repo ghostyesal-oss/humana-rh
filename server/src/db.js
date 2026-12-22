@@ -109,6 +109,11 @@ export async function logSensitiveAccess({ actor, action, table, targetId, targe
   await logSensitiveAccessMany([{ actor, action, table, targetId, targetUserId, meta }]);
 }
 
+function auditUuid(value) {
+  const text = String(value || "").trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text) ? text : null;
+}
+
 export async function logSensitiveAccessMany(entries) {
   const rows = (entries || []).filter((entry) => entry?.action);
   if (!rows.length) return;
@@ -119,12 +124,12 @@ export async function logSensitiveAccessMany(entries) {
       const tuples = slice.map((entry) => {
         const start = values.length;
         values.push(
-          entry.actor?.sub || null,
+          auditUuid(entry.actor?.sub),
           entry.actor?.email || null,
           entry.action,
           entry.table || null,
-          entry.targetId || null,
-          entry.targetUserId || null,
+          auditUuid(entry.targetId),
+          auditUuid(entry.targetUserId),
           JSON.stringify(entry.meta || {})
         );
         return `($${start + 1}, $${start + 2}, $${start + 3}, $${start + 4}, $${start + 5}, $${start + 6}, $${start + 7}::jsonb)`;
