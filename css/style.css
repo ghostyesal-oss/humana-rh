@@ -2018,6 +2018,31 @@ button.brand:focus-visible {
   position: relative;
 }
 
+.page-content.is-busy {
+  pointer-events: none;
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+}
+
+.page-content.is-busy::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border);
+  border-top-color: var(--forest-mid);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  z-index: 5;
+}
+
+.app-shell.is-page-busy .topbar-actions,
+.app-shell.is-page-busy .planning-toolbar {
+  pointer-events: none;
+}
+
 .page-heading { margin-bottom: var(--s3); }
 
 .page-heading p {

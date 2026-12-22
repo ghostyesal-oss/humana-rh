@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h79";
+const PAGE_MODULE_REV = "h81";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -9506,6 +9506,93 @@ function refreshPageContent() {
   if (guideActive) syncFirstLoginGuide();
 }
 
+/** Collections à recharger après une action (évite force:true sur toute la page). */
+const ACTION_RELOAD_BY_PAGE = {
+  home: ["punches", "events", "hrAlerts", "planningEntries"],
+  pointeuse: ["punches", "gta", "planningEntries"],
+  leave: ["leave", "teamLeave"],
+  attestations: ["attestations", "documents"],
+  documents: ["documents"],
+  events: ["events", "birthdays"],
+  hierarchy: ["org"],
+  presence: ["org", "directorBoard"],
+  admin: ["orgFull", "invites"],
+  creator: ["settings"],
+  journal: ["journal"],
+  "team-punches": ["teamPunches", "gta", "planningEntries"],
+  reports: ["leave", "teamLeave", "teamPunches", "planningEntries", "edsPayroll"],
+  global: ["teamPunches", "planningEntries", "leave", "teamLeave"],
+  planning: ["teamPunches", "gta", "planningEntries", "teamLeave"],
+  privacy: ["punches", "leave", "attestations", "documents"],
+  bank: ["orgFull"]
+};
+
+function invalidateDataKeys(keys) {
+  (keys || []).forEach((key) => {
+    if (key) dataStamp[key] = 0;
+  });
+  if ((keys || []).some((key) => key === "teamPunches" || key === "teamLeave" || key === "planningEntries")) {
+    planningModelMemo = { key: "", model: null };
+  }
+}
+
+function resolveActionReloadKeys(reload, page = currentPage) {
+  if (reload === false) return [];
+  if (Array.isArray(reload)) return reload.filter(Boolean);
+  return (ACTION_RELOAD_BY_PAGE[page] || PAGE_COLLECTIONS[page] || []).slice();
+}
+
+function setPageBusy(on) {
+  const content = document.querySelector("#page-content");
+  const shell = document.querySelector(".app-shell");
+  content?.classList.toggle("is-busy", Boolean(on));
+  shell?.classList.toggle("is-page-busy", Boolean(on));
+  if (content) {
+    if (on) content.setAttribute("aria-busy", "true");
+    else content.removeAttribute("aria-busy");
+  }
+}
+
+function refreshNavBadges() {
+  document.querySelectorAll(".sidebar nav [data-page]").forEach((button) => {
+    const pageId = button.dataset.page;
+    const clone = button.cloneNode(true);
+    clone.querySelectorAll(".nav-badge").forEach((node) => node.remove());
+    const label = clone.textContent.trim()
+      || navigation.find((item) => item[0] === pageId)?.[1]
+      || pageId;
+    button.innerHTML = `${escapeHtml(label)}${navBadge(pageId)}`;
+  });
+}
+
+function refreshAfterAction({ full = false } = {}) {
+  if (full || !document.querySelector("#page-content") || !document.querySelector(".app-shell")) {
+    renderApp();
+    return;
+  }
+  refreshPageContent();
+  refreshNavBadges();
+}
+
+async function withSoftPageReload(task, { timeoutMs = 180000, label = "Chargement" } = {}) {
+  const soft = Boolean(document.querySelector("#page-content"));
+  try {
+    appData.error = "";
+    if (soft) setPageBusy(true);
+    else {
+      appData.loading = true;
+      renderApp();
+    }
+    await withTimeout(Promise.resolve().then(() => task()), timeoutMs, label);
+  } catch (error) {
+    appData.error = formatAppError(error);
+  } finally {
+    if (soft) setPageBusy(false);
+    appData.loading = false;
+    refreshAfterAction({ full: Boolean(appData.error) || !soft });
+  }
+}
+
 function applyJournalFullscreenUi() {
   const root = getJournalFsRoot();
   const host = document.querySelector(".journal-table-host");
@@ -15771,7 +15858,7 @@ async function loadCollection(key, { force = false } = {}) {
       && currentPage !== "planning" && planningDataScoped) {
     force = true;
   }
-  if (!force && cacheFresh(key)) return;
+  if (!force && cacheFresh(key)) return false;
   switch (key) {
     case "settings":
       await loadAppSettingsBundle();
@@ -15799,7 +15886,7 @@ async function loadCollection(key, { force = false } = {}) {
       await loadDocumentsAndPayslips();
       markLoaded("documents");
       markLoaded("payslips");
-      return;
+      return true;
     case "events":
       await loadCompanyEvents();
       break;
@@ -15885,12 +15972,13 @@ async function loadCollection(key, { force = false } = {}) {
       else appData.edsPayroll = {};
       break;
     default:
-      return;
+      return false;
   }
   markLoaded(key);
   if (key === "teamPunches" || key === "teamLeave" || key === "planningEntries") {
     dataRangeContext = rangeCtx;
   }
+  return true;
 }
 
 async function loadCoreData({ force = false } = {}) {
@@ -15913,13 +16001,20 @@ async function loadPageData(page, { force = false, skip = [] } = {}) {
   if (!keys.length) return;
   const prelude = keys.filter((key) => key === "org" || key === "orgFull" || key === "settings");
   const rest = keys.filter((key) => !prelude.includes(key));
-  if (prelude.length) await Promise.all(prelude.map((key) => loadCollection(key, { force })));
-  if (rest.length) await Promise.all(rest.map((key) => loadCollection(key, { force })));
+  const loaded = [];
+  if (prelude.length) {
+    const flags = await Promise.all(prelude.map((key) => loadCollection(key, { force })));
+    flags.forEach((didLoad, index) => { if (didLoad) loaded.push(prelude[index]); });
+  }
+  if (rest.length) {
+    const flags = await Promise.all(rest.map((key) => loadCollection(key, { force })));
+    flags.forEach((didLoad, index) => { if (didLoad) loaded.push(rest[index]); });
+  }
   if (page === "planning") {
     await loadRndBuCalendar();
     planningLoadKey = currentPlanningLoadKey();
     planningDataScoped = true;
-    planningModelMemo = { key: "", model: null };
+    if (force || loaded.length) planningModelMemo = { key: "", model: null };
   } else if (planningDataScoped && keys.some((key) => key === "teamPunches" || key === "teamLeave" || key === "planningEntries")) {
     planningDataScoped = false;
     planningLoadKey = "";
@@ -17608,18 +17703,44 @@ function bindCompanyEventsPage() {
   });
 }
 
-async function withAction(handler, timeoutMs = 15000) {
+/**
+ * Exécute une action UI sans tout recharger.
+ * options: { timeoutMs, soft=true, reload: string[]|false, fullRender=false }
+ * 2e arg numérique encore accepté (= timeoutMs) pour compatibilité.
+ */
+async function withAction(handler, options = {}) {
+  const opts = typeof options === "number" ? { timeoutMs: options } : (options || {});
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 15000;
+  const soft = opts.soft !== false;
+  const fullRender = Boolean(opts.fullRender);
+  const pageBefore = currentPage;
+  let usedSoftBusy = false;
   try {
-    appData.loading = true;
-    renderApp();
-    await withTimeout(handler(), timeoutMs, "Action");
-    if (usesDatabase()) await loadPageData(currentPage, { force: true });
+    if (soft && document.querySelector("#page-content")) {
+      setPageBusy(true);
+      usedSoftBusy = true;
+    } else {
+      appData.loading = true;
+      renderApp();
+    }
+    await withTimeout(Promise.resolve().then(() => handler()), timeoutMs, "Action");
+    if (usesDatabase()) {
+      const keys = resolveActionReloadKeys(opts.reload, currentPage);
+      if (keys.length) {
+        invalidateDataKeys(keys);
+        await loadPageData(currentPage, { force: false });
+      }
+    }
     appData.error = "";
   } catch (error) {
     appData.error = formatAppError(error);
   } finally {
+    if (usedSoftBusy) setPageBusy(false);
     appData.loading = false;
-    renderApp();
+    const pageChanged = currentPage !== pageBefore;
+    refreshAfterAction({
+      full: fullRender || pageChanged || Boolean(appData.error) || !usedSoftBusy
+    });
   }
 }
 
@@ -18246,17 +18367,10 @@ function bindPageEvents() {
     resetTablePage("planning-detail");
     resetTablePage("planning-detail-status");
     if (!usesDatabase() || planningLoadKey === currentPlanningLoadKey()) {
-      renderApp();
+      refreshAfterAction();
       return;
     }
-    appData.loading = true;
-    renderApp();
-    reloadPlanningData()
-      .catch((error) => { appData.error = formatAppError(error); })
-      .finally(() => {
-        appData.loading = false;
-        renderApp();
-      });
+    withSoftPageReload(() => reloadPlanningData(), { label: "Planning" });
   });
   document.querySelector("#planning-prev")?.addEventListener("click", () => {
     const cursor = getPlanningCursor();
@@ -18268,16 +18382,9 @@ function bindPageEvents() {
     resetTablePage("planning-log");
     if (usesDatabase() && (canViewTeamPunches() || canLoadPlanningPunches())) {
       teamPunchesInitialLoadDone = false;
-      appData.loading = true;
-      renderApp();
-      reloadPlanningData()
-        .catch((error) => { appData.error = formatAppError(error); })
-        .finally(() => {
-          appData.loading = false;
-          renderApp();
-        });
+      withSoftPageReload(() => reloadPlanningData(), { label: "Planning" });
     } else {
-      renderApp();
+      refreshAfterAction();
     }
   });
   document.querySelector("#planning-next")?.addEventListener("click", () => {
@@ -18290,33 +18397,19 @@ function bindPageEvents() {
     resetTablePage("planning-log");
     if (usesDatabase() && (canViewTeamPunches() || canLoadPlanningPunches())) {
       teamPunchesInitialLoadDone = false;
-      appData.loading = true;
-      renderApp();
-      reloadPlanningData()
-        .catch((error) => { appData.error = formatAppError(error); })
-        .finally(() => {
-          appData.loading = false;
-          renderApp();
-        });
+      withSoftPageReload(() => reloadPlanningData(), { label: "Planning" });
     } else {
-      renderApp();
+      refreshAfterAction();
     }
   });
   document.querySelector("#planning-tt-rotate")?.addEventListener("click", () => {
-    (async () => {
-      appData.loading = true;
-      appData.error = "";
-      renderApp();
-      try {
-        await withTimeout(applyTtRotationMonth(), 180000, "Rotation TT");
-        if (usesDatabase()) await loadPageData(currentPage, { force: true });
-      } catch (error) {
-        appData.error = formatAppError(error);
-      } finally {
-        appData.loading = false;
-        renderApp();
+    withSoftPageReload(async () => {
+      await applyTtRotationMonth();
+      if (usesDatabase()) {
+        invalidateDataKeys(["planningEntries", "teamPunches", "teamLeave"]);
+        await loadPageData(currentPage, { force: false });
       }
-    })();
+    }, { timeoutMs: 180000, label: "Rotation TT" });
   });
   const assignForm = document.querySelector("#planning-assign-form");
   const snapshotAssign = () => {
@@ -18398,20 +18491,13 @@ function bindPageEvents() {
     snapshotAssign();
     planningState.assignOpen = true;
     const payload = new FormData(event.currentTarget);
-    (async () => {
-      appData.loading = true;
-      appData.error = "";
-      renderApp();
-      try {
-        await withTimeout(applyMassPlanning(payload), 180000, "Affectation planning");
-        if (usesDatabase()) await loadPageData(currentPage, { force: true });
-      } catch (error) {
-        appData.error = formatAppError(error);
-      } finally {
-        appData.loading = false;
-        renderApp();
+    withSoftPageReload(async () => {
+      await applyMassPlanning(payload);
+      if (usesDatabase()) {
+        invalidateDataKeys(["planningEntries", "teamPunches", "teamLeave"]);
+        await loadPageData(currentPage, { force: false });
       }
-    })();
+    }, { timeoutMs: 180000, label: "Affectation planning" });
   });
   refreshAssignPreview();
 
