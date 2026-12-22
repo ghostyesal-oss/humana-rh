@@ -82,11 +82,13 @@ function headerKey(raw, seen) {
   if (text === "first name" || text === "nombre") return "firstName";
   if (text === "full name" || text === "nombre completo") return "fullName";
   if (
-    text === "e-mail address" || text === "email" || text === "email address"
-    || text === "correo electronico" || text.startsWith("correo elect")
-    || text === "professional email" || text === "professional e mail" || text === "professional e-mail"
+    text === "professional email" || text === "professional e mail" || text === "professional e-mail"
     || compact === "professionalemail" || text === "email professionnel" || compact === "emailprofessionnel"
     || text === "work email" || compact === "workemail"
+  ) return "professionalEmail";
+  if (
+    text === "e-mail address" || text === "email" || text === "email address"
+    || text === "correo electronico" || text.startsWith("correo elect")
   ) return "email";
   if (text === "job name" || text === "nombre de puesto") return "jobTitle";
   if (text === "department" || text === "departamento") return "department";
@@ -243,14 +245,14 @@ export function employeeFromCells(cells, keys, today) {
     raw[key] = value;
   });
   const matricule = personMatricule(raw);
-  if (!matricule && !raw.email && !raw.lastName && !raw.fullName) return null;
+  if (!matricule && !raw.email && !raw.professionalEmail && !raw.lastName && !raw.fullName) return null;
   const fromParts = [raw.firstName, raw.lastName].filter(Boolean).join(" ").trim();
   const departure = departureOf(raw, today);
   return {
     matricule,
     hr_id: cleanId(raw.coreId),
     full_name: fromParts || raw.fullName || "",
-    email: usableEmail(raw.email),
+    email: usableEmail(raw.professionalEmail) || usableEmail(raw.email),
     job_title: raw.jobTitle || "",
     department: raw.department || "",
     division_name: raw.divisionName || "",
@@ -359,7 +361,6 @@ export function identityChange(existing, incoming) {
   WATCHED.forEach((field) => {
     const next = incoming[field];
     if (next == null || next === "") return;
-    if (field === "email" && hasRealEmail(existing) && !sameText(existing.email, next)) return;
     if (!sameStored(field, existing[field], next)) changed[field] = next;
   });
   if (incoming.matricule && !sameText(existing.matricule, incoming.matricule)) changed.matricule = incoming.matricule;
