@@ -15,6 +15,7 @@ import {
   actorCanWriteStored
 } from "./module-access.js";
 import { notifyWriteMovements } from "./notify.js";
+import { redactProfileForReader } from "./profile-redact.js";
 
 const tx = new AsyncLocalStorage();
 
@@ -231,14 +232,6 @@ const HR_REQUEST_TABLES = new Set([
 const STATUS_FIELDS = new Set(["status", "workflow_step"]);
 
 const EMPLOYEE_PROFILE_FIELDS = new Set(["id", "email", "full_name", "avatar_url", "phone"]);
-const HR_ONLY_PROFILE_FIELDS = [
-  "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place",
-  "nationality", "marital_status", "gender", "identification_no", "identification_expires_at",
-  "document_type", "cin_number", "address", "city", "address_country", "personal_email",
-  "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary",
-  "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name",
-  "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"
-];
 const PUBLIC_APP_SETTING_KEYS = ["nav_visibility", "company_timezone", "gta_shifts", "plateau_plan", "rnd_bu_calendar"];
 // ibi_operators stays off this list: only an admin reads the addresses. Others get a yes/no from ibi_access.
 const EDS_PAYROLL_SETTING_KEY = "eds_payroll";
@@ -1402,7 +1395,7 @@ function selectColumns(table, parsed) {
   return columnsFromList(parsed.columns);
 }
 
-async function embedProfiles(rows, embed) {
+async function embedProfiles(rows, embed, user) {
   if (!embed || embed.table !== "profiles" || !rows.length) return rows;
   const ids = [...new Set(rows.map((row) => row.user_id).filter(Boolean))];
   if (!ids.length) return rows.map((row) => ({ ...row, profiles: null }));
@@ -1413,7 +1406,8 @@ async function embedProfiles(rows, embed) {
     `select ${cols} from public.profiles where id = any($1)`,
     [ids]
   );
-  const map = new Map(profiles.map((item) => [item.id, item]));
+  const hrReader = isHr(user);
+  const map = new Map(profiles.map((item) => [item.id, redactProfileForReader(item, user, hrReader)]));
   return rows.map((row) => ({ ...row, profiles: map.get(row.user_id) || null }));
 }
 
@@ -1667,14 +1661,10 @@ async function executeQuery(user, body) {
     }
     const adminDirectory = isHr(user) && (table === "profiles" || table === "profiles_directory");
     const result = adminDirectory ? await adminQuery(text, params) : await dbQuery(text, params);
-    const data = await embedProfiles(result.rows, parsed.embed);
+    const data = await embedProfiles(result.rows, parsed.embed, user);
     if (table === "profiles" && !isHr(user)) {
-      data.forEach((row) => {
-        if (!row || String(row.id || "") === String(user.sub || "")) return;
-        delete row.module_access;
-        HR_ONLY_PROFILE_FIELDS.forEach((key) => {
-          delete row[key];
-        });
+      data.forEach((row, index) => {
+        data[index] = redactProfileForReader(row, user, false);
       });
     }
     await auditRead(user, table, data);

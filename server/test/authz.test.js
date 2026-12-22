@@ -333,6 +333,44 @@ test("authz: salarié, manager, admin", async (t) => {
     });
   });
 
+  await t.test("API: un manager ne lit pas le salaire via le profil imbriqué", async () => {
+    await adminQuery(
+      "update public.profiles set salary = 42000, cin_number = 'AB123456', fixed_gross_salary = 42000 where id = $1",
+      [A]
+    );
+    const nested = await runQuery(mgr, {
+      table: "time_punches",
+      op: "select",
+      select: "id, user_id, profiles(full_name, email, salary, cin_number, fixed_gross_salary, birth_date)",
+      filters: [{ op: "eq", column: "id", value: PUNCH_A }]
+    });
+    const embedded = nested.data?.[0]?.profiles;
+    assert.equal(embedded?.full_name, "Employe A");
+    assert.equal(embedded?.salary, undefined);
+    assert.equal(embedded?.cin_number, undefined);
+    assert.equal(embedded?.fixed_gross_salary, undefined);
+    assert.equal(embedded?.birth_date, undefined);
+
+    const direct = await runQuery(mgr, {
+      table: "profiles",
+      op: "select",
+      select: "id, full_name, salary, cin_number, fixed_gross_salary",
+      filters: [{ op: "eq", column: "id", value: A }]
+    });
+    assert.equal(direct.data?.[0]?.full_name, "Employe A");
+    assert.equal(direct.data?.[0]?.salary, undefined);
+    assert.equal(direct.data?.[0]?.cin_number, undefined);
+
+    const asHr = await runQuery(admin, {
+      table: "time_punches",
+      op: "select",
+      select: "id, profiles(salary, cin_number)",
+      filters: [{ op: "eq", column: "id", value: PUNCH_A }]
+    });
+    assert.equal(Number(asHr.data?.[0]?.profiles?.salary), 42000);
+    assert.equal(asHr.data?.[0]?.profiles?.cin_number, "AB123456");
+  });
+
   await t.test("API+RLS: un manager ne modifie pas le profil RH de son N-1", async () => {
     await assert.rejects(
       () => runQuery(mgr, {
