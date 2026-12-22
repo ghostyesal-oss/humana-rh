@@ -1369,14 +1369,31 @@ function auditTargetUserId(table, row) {
   return row.user_id || null;
 }
 
-const AUDITED_PROFILE_FIELDS = ["manager_id", "shift_code", "holiday_calendar", "telework_days", "module_access", "tabs_unlocked"];
+const AUDITED_PROFILE_FIELDS = [
+  "full_name", "email", "role", "job_title", "department", "division_name", "subdivision_name",
+  "matricule", "manager_id", "shift_code", "holiday_calendar", "telework_days", "module_access",
+  "tabs_unlocked", "hired_at", "left_at", "employment_status", "phone", "personal_email"
+];
 const AUDITED_PROFILE_LABELS = {
+  full_name: "Nom",
+  email: "E-mail",
+  role: "Rôle",
+  job_title: "Poste",
+  department: "Département",
+  division_name: "BU",
+  subdivision_name: "Sous-BU",
+  matricule: "Matricule",
   manager_id: "Manager",
   shift_code: "Vacation",
   holiday_calendar: "Jours fériés",
   telework_days: "Télétravail",
   module_access: "Droits des onglets",
-  tabs_unlocked: "Ouverture des onglets"
+  tabs_unlocked: "Ouverture des onglets",
+  hired_at: "Entrée",
+  left_at: "Sortie",
+  employment_status: "Statut",
+  phone: "Téléphone",
+  personal_email: "E-mail personnel"
 };
 
 function auditValue(value) {
@@ -1389,9 +1406,6 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
   const list = (rows || []).filter((row) => row && typeof row === "object");
   if (!list.length) return;
   const keys = payload && typeof payload === "object" && !Array.isArray(payload) ? Object.keys(payload) : [];
-  if (table === "profiles" && op === "update" && keys.length && keys.every((key) => key === "role" || key === "updated_at")) {
-    return;
-  }
   if (table === "time_punches" && op === "insert") return;
 
   if (table === "app_settings") {

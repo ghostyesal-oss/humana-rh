@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h81";
+const PAGE_MODULE_REV = "h84";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -119,7 +119,7 @@ function navigateToPage(nextPage, options = {}) {
   currentPage = target;
   syncPageUrl(target);
   return ensurePageModule(target)
-    .then(() => loadPageData(target))
+    .then(() => loadPageData(target, { force: target === "journal" }))
     .then(() => ensureAnimations())
     .then(() => {
       if (options.render !== false) renderApp();
@@ -141,7 +141,7 @@ if (typeof window !== "undefined" && !window.__humanaPopstateBound) {
     const target = pageFromPath();
     currentPage = target;
     ensurePageModule(target)
-      .then(() => loadPageData(target))
+      .then(() => loadPageData(target, { force: target === "journal" }))
       .then(() => ensureAnimations())
       .then(() => renderApp())
       .catch(() => {
@@ -420,7 +420,7 @@ const roleLabels = {
   creator: "Créateur"
 };
 
-const ASSIGNABLE_ROLES = ["employee", "talent_acquisition", "charge_com", "manager", "traffic", "assistant_rh", "admin", "admin_auto"];
+const ASSIGNABLE_ROLES = ["employee", "talent_acquisition", "charge_com", "support", "manager", "traffic", "assistant_rh", "admin", "admin_auto"];
 
 const SHOW_DEFERRED_ADMIN_CARDS = false;
 
@@ -13028,6 +13028,8 @@ function buildPlanningModel() {
           codes.push(item.kind);
         });
         notes.push(`Prévu ${plannedHours}h`);
+        const departTime = planningDepartTimeFromSlots(slots);
+        if (departTime) notes.push(`Départ ${departTime}`);
         const importedMatricule = slots.map((item) => item.matricule).find(Boolean);
         if (importedMatricule) notes.push(`Matricule ${importedMatricule}`);
       }
@@ -13273,6 +13275,81 @@ function planningAssignNeedsDepart(dataOrAssign) {
   return String(assign.kind || "PR").toUpperCase() === "DP";
 }
 
+function planningDepartTimeFromNote(value) {
+  const text = String(value || "");
+  const match = text.match(/d[ée]part\s*(?:anticip[ée]\s*[àa]\s*)?(\d{1,2}:\d{2})/i);
+  if (!match) return "";
+  return normalizeHhmm(match[1], "");
+}
+
+function planningDepartTimeFromSlots(slots) {
+  for (const item of slots || []) {
+    const found = planningDepartTimeFromNote(item.note);
+    if (found) return found;
+  }
+  return "";
+}
+
+function planningUserNoteFromSlots(slots) {
+  const raw = (slots || []).map((item) => item.note).find(Boolean) || "";
+  return String(raw)
+    .replace(/^Affectation masse\s*·\s*/i, "")
+    .replace(/^d[ée]part\s+\d{1,2}:\d{2}(?:\s*·\s*)?/i, "")
+    .replace(/^Affectation masse$/i, "")
+    .trim();
+}
+
+function planningComposeDayNote({ kind, departTime, note }) {
+  const comment = String(note || "").trim().slice(0, 240);
+  if (String(kind || "").toUpperCase() !== "DP") return comment;
+  const stamp = `Départ ${normalizeHhmm(departTime, "16:00")}`;
+  if (!comment) return stamp;
+  if (/d[ée]part\s*\d{1,2}:\d{2}/i.test(comment)) return comment;
+  return `${stamp} · ${comment}`.slice(0, 240);
+}
+
+function planningCoverageHours(coverage, profile) {
+  const planned = Number(getProfileShift(profile)?.plannedHours || 8);
+  const hours = coverage === "morning" || coverage === "afternoon" ? planned / 2 : planned;
+  return Math.max(0, Math.min(12, Math.round(hours * 100) / 100));
+}
+
+function planningDayCoverage(slots) {
+  if (slots.length === 1 && Number(slots[0].slot) === 2) return "afternoon";
+  if (slots.length === 1 && Number(slots[0].hours) > 0 && Number(slots[0].hours) <= 4) return "morning";
+  return "day";
+}
+
+function planningDaySlotSummary(slots) {
+  if (!slots.length) return "Aucun créneau saisi (la case peut afficher un congé ou des horaires).";
+  return slots
+    .slice()
+    .sort((left, right) => left.slot - right.slot)
+    .map((item) => {
+      const coverage = planningDayCoverage(slots);
+      const period = slots.length > 1
+        ? (Number(item.slot) === 2 ? "Après-midi" : "Matin")
+        : (coverage === "afternoon" ? "Après-midi" : (coverage === "morning" ? "Matin" : "Journée"));
+      if (String(item.kind || "").toUpperCase() === "DP") {
+        const depart = planningDepartTimeFromNote(item.note);
+        return depart ? `${period} : DP (départ ${depart})` : `${period} : DP`;
+      }
+      return `${period} : ${item.kind}`;
+    })
+    .join(" · ");
+}
+
+function syncPlanningDayDialogFields(overlay) {
+  const kind = String(overlay.querySelector("[name='kind']")?.value || "PR").toUpperCase();
+  const isDp = kind === "DP";
+  overlay.querySelectorAll("[data-planning-coverage-fields]").forEach((node) => {
+    node.hidden = isDp;
+  });
+  overlay.querySelectorAll("[data-planning-depart-fields]").forEach((node) => {
+    node.hidden = !isDp;
+  });
+}
+
 function planningHoursUntilEnd(endHhmm, shift) {
   const startMin = minutesFromHhmm(shift?.start || "08:00");
   const endMin = minutesFromHhmm(endHhmm);
@@ -13351,6 +13428,8 @@ async function savePlanningEntries(entries, { replaceFrom, replaceTo, replaceDat
       `Planning du ${replaceFrom || "—"} au ${replaceTo || "—"}`,
       touched.length === 1 ? (profileById(touched[0])?.full_name || "") : (touched.length ? `${touched.length} profils` : "")
     );
+    invalidateDataKeys(["planningEntries"]);
+    dataStamp.planningEntries = Date.now();
     return { imported: entries.length };
   }
   const send = async (rows, { clearScope }) => {
@@ -13372,7 +13451,8 @@ async function savePlanningEntries(entries, { replaceFrom, replaceTo, replaceDat
       await send(chunks[i], { clearScope: i === 0 });
     }
   }
-  dataStamp.planningEntries = 0;
+  invalidateDataKeys(["planningEntries"]);
+  dataStamp.planningEntries = Date.now();
   if (reload) await loadPlanningEntries();
   return { imported: entries.length };
 }
@@ -14454,19 +14534,10 @@ function openPlanningDayDialog(userId, dayKey) {
   const editor = planningSlotsEditor(slots);
   const canEdit = canImportPlanning();
   const kind = planningDayKindDefault(slots, []);
-  const hours = slots.length
-    ? slots.reduce((total, item) => total + Number(item.hours || 0), 0)
-    : (PLANNING_ABSENCE_CODES.has(kind) ? 0 : 8);
-  const coverage = slots.length === 1 && Number(slots[0].slot) === 2
-    ? "afternoon"
-    : (slots.length === 1 && Number(slots[0].hours) > 0 && Number(slots[0].hours) <= 4 ? "morning" : "day");
-  const current = slots.length
-    ? slots
-      .slice()
-      .sort((left, right) => left.slot - right.slot)
-      .map((item) => `${Number(item.slot) === 2 ? "Après-midi" : (slots.length > 1 ? "Matin" : "Journée")} : ${item.kind} (${item.hours}h)`)
-      .join(" · ")
-    : "Aucun créneau saisi (la case peut afficher un congé ou des horaires).";
+  const coverage = planningDayCoverage(slots);
+  const departTime = planningDepartTimeFromSlots(slots) || "16:00";
+  const current = planningDaySlotSummary(slots);
+  const userNote = planningUserNoteFromSlots(slots);
   const overlay = document.createElement("div");
   overlay.id = "planning-day-overlay";
   overlay.className = "punch-rectify-overlay";
@@ -14489,23 +14560,21 @@ function openPlanningDayDialog(userId, dayKey) {
           ${PLANNING_MANUAL_CODES.map((item) => `<option value="${item.code}"${item.code === kind ? " selected" : ""}>${item.code} · ${escapeHtml(item.label)}</option>`).join("")}
         </select>
       </label>
-      <div class="form-row" data-planning-plain-fields>
-        <label>
-          Période
-          <select name="coverage">
-            <option value="day"${coverage === "day" ? " selected" : ""}>Journée entière</option>
-            <option value="morning"${coverage === "morning" ? " selected" : ""}>Matin</option>
-            <option value="afternoon"${coverage === "afternoon" ? " selected" : ""}>Après-midi</option>
-          </select>
-        </label>
-        <label>
-          Heures
-          <input type="number" name="hours" min="0" max="12" step="0.5" value="${escapeHtml(String(hours))}">
-        </label>
-      </div>
+      <label data-planning-coverage-fields${kind === "DP" ? " hidden" : ""}>
+        Période
+        <select name="coverage">
+          <option value="day"${coverage === "day" ? " selected" : ""}>Journée entière</option>
+          <option value="morning"${coverage === "morning" ? " selected" : ""}>Matin</option>
+          <option value="afternoon"${coverage === "afternoon" ? " selected" : ""}>Après-midi</option>
+        </select>
+      </label>
+      <label data-planning-depart-fields${kind === "DP" ? "" : " hidden"}>
+        Heure de départ
+        <input type="time" name="depart_time" step="900" value="${escapeHtml(departTime)}">
+      </label>
       <label class="popup-comment-field" data-planning-plain-fields>
         Commentaire
-        <textarea name="note" rows="5" maxlength="240" placeholder="Optionnel">${escapeHtml(slots.map((item) => item.note).find(Boolean) || "")}</textarea>
+        <textarea name="note" rows="5" maxlength="240" placeholder="Optionnel">${escapeHtml(userNote)}</textarea>
       </label>
       <input type="hidden" name="userId" value="${escapeHtml(userId)}">
       <input type="hidden" name="dayKey" value="${escapeHtml(dayKey)}">
@@ -14525,13 +14594,10 @@ function openPlanningDayDialog(userId, dayKey) {
   });
   overlay.querySelector("[data-planning-day-close]")?.addEventListener("click", close);
   bindManualDelayBlock(overlay, userId, dayKey, closePlanningDayDialog);
-  overlay.querySelector("[name='kind']")?.addEventListener("change", (event) => {
-    const hoursInput = overlay.querySelector("[name='hours']");
-    if (!hoursInput) return;
-    const next = String(event.currentTarget.value || "").toUpperCase();
-    if (PLANNING_ABSENCE_CODES.has(next) && Number(hoursInput.value) > 0) hoursInput.value = "0";
-    if (!PLANNING_ABSENCE_CODES.has(next) && Number(hoursInput.value) === 0) hoursInput.value = "8";
+  overlay.querySelector("[name='kind']")?.addEventListener("change", () => {
+    syncPlanningDayDialogFields(overlay);
   });
+  syncPlanningDayDialogFields(overlay);
   overlay.querySelector("[data-planning-day-clear]")?.addEventListener("click", () => {
     if (!window.confirm("Effacer le planning saisi pour cette journée ?")) return;
     withAction(async () => {
@@ -14547,13 +14613,22 @@ function openPlanningDayDialog(userId, dayKey) {
       submitManualDelay(overlay, userId, dayKey, closePlanningDayDialog);
       return;
     }
+    const nextKind = String(data.get("kind") || "PR").toUpperCase();
+    const departRaw = String(data.get("depart_time") || "").trim();
+    const departMatch = departRaw.match(/^(\d{1,2}:\d{2})(?::\d{2})?$/);
+    const departTime = departMatch ? normalizeHhmm(departMatch[1], "") : "";
+    if (nextKind === "DP" && !departTime) {
+      alert("Indiquez l'heure de départ.");
+      overlay.querySelector("[name='depart_time']")?.focus();
+      return;
+    }
     withAction(async () => {
       await applyPlanningDayChange({
         userId: String(data.get("userId") || ""),
         dayKey: String(data.get("dayKey") || ""),
-        kind: String(data.get("kind") || "PR"),
-        hours: data.get("hours"),
-        coverage: String(data.get("coverage") || "day"),
+        kind: nextKind,
+        coverage: nextKind === "DP" ? "day" : String(data.get("coverage") || "day"),
+        departTime,
         note: String(data.get("note") || "")
       });
       closePlanningDayDialog();
@@ -14564,7 +14639,7 @@ function openPlanningDayDialog(userId, dayKey) {
   document.addEventListener("keydown", onPlanningDayKeydown);
 }
 
-async function applyPlanningDayChange({ userId, dayKey, kind, hours, coverage, note, clear }) {
+async function applyPlanningDayChange({ userId, dayKey, kind, coverage, departTime, note, clear }) {
   if (!canImportPlanning()) throw new Error("Seul un manager, un traffic manager ou un administrateur peut modifier une journée.");
   if (!userId || !/^\d{4}-\d{2}-\d{2}$/.test(String(dayKey || ""))) {
     throw new Error("Journée invalide.");
@@ -14578,9 +14653,15 @@ async function applyPlanningDayChange({ userId, dayKey, kind, hours, coverage, n
   if (!clear) {
     const allowed = Object.fromEntries(PLANNING_MANUAL_CODES.map((item) => [item.code, true]));
     const nextKind = allowed[String(kind || "PR").toUpperCase()] ? String(kind).toUpperCase() : "PR";
-    const nextHours = Math.max(0, Math.min(12, Number(hours)));
-    const slotHours = Number.isFinite(nextHours) ? nextHours : 0;
-    const keepSlot = coverage === "morning" ? 2 : (coverage === "afternoon" ? 1 : 0);
+    const shift = getActiveShift(profile, dayKey);
+    const endTime = nextKind === "DP" ? planningAssignEndHhmm(departTime) : "";
+    const slotHours = nextKind === "DP"
+      ? planningHoursUntilEnd(endTime, shift)
+      : planningCoverageHours(coverage, profile);
+    if (nextKind === "DP" && !(slotHours > 0)) {
+      throw new Error("L'heure de départ doit être après le début de la vacation.");
+    }
+    const keepSlot = nextKind === "DP" ? 0 : (coverage === "morning" ? 2 : (coverage === "afternoon" ? 1 : 0));
     const writeSlot = coverage === "afternoon" ? 2 : 1;
     const kept = keepSlot
       ? existing.filter((row) => Number(row.slot) === keepSlot).map((row) => ({
@@ -14608,7 +14689,7 @@ async function applyPlanningDayChange({ userId, dayKey, kind, hours, coverage, n
         department: profile.department || "",
         structure: "",
         location: nextKind === "TT" ? "Télétravail" : "",
-        note: String(note || "").trim().slice(0, 240),
+        note: planningComposeDayNote({ kind: nextKind, departTime: endTime, note }),
         source: "manual",
         matricule: profile.matricule || ""
       }
@@ -14617,7 +14698,9 @@ async function applyPlanningDayChange({ userId, dayKey, kind, hours, coverage, n
   await savePlanningEntries(entries, { replaceFrom: dayKey, replaceTo: dayKey, userIds: [userId] });
   planningState.importNotice = clear
     ? `Planning effacé pour ${profile.full_name} le ${formatDate(dayKey)}.`
-    : `Planning modifié pour ${profile.full_name} le ${formatDate(dayKey)} (${entries[entries.length - 1]?.kind || ""}).`;
+    : (entries[entries.length - 1]?.kind === "DP"
+      ? `Départ anticipé enregistré pour ${profile.full_name} le ${formatDate(dayKey)} à ${planningDepartTimeFromSlots(entries) || "—"}.`
+      : `Planning modifié pour ${profile.full_name} le ${formatDate(dayKey)} (${entries[entries.length - 1]?.kind || ""}).`);
 }
 
 function renderPlanningLog(model) {
@@ -17726,8 +17809,8 @@ async function withAction(handler, options = {}) {
     await withTimeout(Promise.resolve().then(() => handler()), timeoutMs, "Action");
     if (usesDatabase()) {
       const keys = resolveActionReloadKeys(opts.reload, currentPage);
+      invalidateDataKeys([...keys, "journal"]);
       if (keys.length) {
-        invalidateDataKeys(keys);
         await loadPageData(currentPage, { force: false });
       }
     }
@@ -18614,7 +18697,10 @@ function bindPageEvents() {
       resetTablePage("journal");
       journalPunchesInitialLoadDone = true;
       if (usesDatabase()) {
-        withAction(() => loadJournalPunches());
+        withAction(async () => {
+          await loadJournalPunches();
+          await loadJournalAudit();
+        }, { reload: ["journal"] });
       } else {
         renderApp();
       }
@@ -18623,7 +18709,7 @@ function bindPageEvents() {
 
   if (currentPage === "journal" && canViewJournal() && usesDatabase() && !journalPunchesInitialLoadDone) {
     journalPunchesInitialLoadDone = true;
-    loadJournalPunches()
+    Promise.all([loadJournalPunches(), loadJournalAudit()])
       .then(() => {
         if (currentPage !== "journal") return;
         refreshPageContent();

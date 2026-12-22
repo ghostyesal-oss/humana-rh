@@ -5148,7 +5148,9 @@ tbody tr:hover td { background: var(--surface-2); }
 [data-planning-delay-error][hidden],
 [data-manual-delay][hidden],
 [data-delay-break-start][hidden],
-[data-planning-plain-fields][hidden] {
+[data-planning-plain-fields][hidden],
+[data-planning-coverage-fields][hidden],
+[data-planning-depart-fields][hidden] {
   display: none;
 }
 
