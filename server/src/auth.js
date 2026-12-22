@@ -4,7 +4,7 @@ import { adminQuery, withAdmin, withUser } from "./db.js";
 import { companyDayKey, companyOffsetFromSetting } from "./auto-clock-out-rules.js";
 import { profileAccessClosed } from "./departure-access.js";
 import { assertJwtSecret } from "./jwt-secret.js";
-import { noteActiveUser } from "./obs.js";
+import { noteActiveUser, resolveModule } from "./obs.js";
 import {
   jwtMaxAgeMs,
   jwtTtl,
@@ -365,7 +365,7 @@ export function requireAuth(req, res, next) {
           email: profile.email || payload.email,
           epoch: Number(profile.session_epoch) || 1
         };
-        noteActiveUser(payload.sub);
+        noteActiveUser(payload.sub, resolveModule(req));
         next();
       }).catch((error) => next(error));
     })

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  activeUsersList,
   buildHealth,
+  noteActiveUser,
   noteRequest,
   percentile,
   prometheusMetrics,
@@ -48,6 +50,18 @@ test("les métriques module restent bornées aux modules connus", () => {
   assert.match(text, /humana_module_requetes_total\{module="planning",libelle="Planning"\} /);
   assert.match(text, /humana_module_erreurs_5xx_total\{module="planning",libelle="Planning"\} /);
   assert.doesNotMatch(text, /module="pas-un-module"/);
+});
+
+test("la liste des connectés garde le module et la fenêtre 5 min", () => {
+  noteActiveUser("user-planning", "planning");
+  const rows = activeUsersList();
+  const found = rows.find((row) => row.id === "user-planning");
+  assert.equal(found?.module, "planning");
+  assert.equal(found?.moduleLabel, "Planning");
+  assert.equal(
+    activeUsersList(5 * 60_000, Date.now() + 6 * 60_000).some((row) => row.id === "user-planning"),
+    false
+  );
 });
 
 test("health : db ok vs timeout", async () => {

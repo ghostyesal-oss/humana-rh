@@ -32,14 +32,16 @@ import { publicErrorMessage } from "./public-error.js";
 import { listBankAccounts, readBankAccount, saveBankAccount } from "./bank-accounts.js";
 import { ensureBankSchema } from "./bank-db.js";
 import { runMigrations } from "./migrate.js";
-import { logSensitiveAccess, purgeAuditLog, query } from "./db.js";
+import { adminQuery, logSensitiveAccess, purgeAuditLog, query } from "./db.js";
 import {
   buildHealth,
   installProcessHandlers,
   logJson,
+  activeUsersList,
   noteActiveUser,
   prometheusMetrics,
-  requestLogger
+  requestLogger,
+  resolveModule
 } from "./obs.js";
 import { publicSftpStatus, runEmployeeSync, startEmployeeSchedule } from "./sftp-sync.js";
 import { startAutoClockOutSchedule } from "./auto-clock-out.js";
@@ -86,7 +88,7 @@ app.use(cors({
     callback(null, origins.has(String(origin).replace(/\/$/, "")));
   },
   credentials: true,
-  allowedHeaders: ["Accept", "Content-Type", "X-CSRF-Token", "X-Humana-Module"]
+  allowedHeaders: ["Accept", "Content-Type", "X-CSRF-Token", "X-Humana-Module", "X-Connected-Users-Password"]
 }));
 
 function sameOrigin(req, res, next) {
@@ -207,6 +209,77 @@ app.get("/api/metrics", (req, res) => {
   res.type("text/plain; version=0.0.4; charset=utf-8").send(prometheusMetrics());
 });
 
+const CONNECTED_ROLE_LABELS = Object.freeze({
+  employee: "Collaborateur",
+  talent_acquisition: "Talent acquisition",
+  charge_com: "Chargé de com",
+  support: "Support",
+  manager: "Manager",
+  traffic: "Traffic manager",
+  rh: "RH",
+  assistant_rh: "Assistant RH",
+  admin: "Administrateur",
+  admin_auto: "Administrateur",
+  creator: "Créateur"
+});
+
+function connectedPasswordMatches(req) {
+  const expected = String(process.env.CONNECTED_USERS_PASSWORD || "");
+  if (expected.length < 12) return false;
+  const given = String(req.headers["x-connected-users-password"] || "");
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+const PROFILE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+app.get("/api/connected-users", async (req, res) => {
+  const metricsToken = String(process.env.METRICS_TOKEN || "");
+  const password = String(process.env.CONNECTED_USERS_PASSWORD || "");
+  if (metricsToken.length < 24 || password.length < 12) return res.status(404).json({ error: "Not found" });
+  if (!metricsTokenMatches(req) || !connectedPasswordMatches(req)) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  try {
+    const active = activeUsersList();
+    const ids = active.map((row) => row.id).filter((id) => PROFILE_ID_RE.test(id));
+    let profiles = [];
+    if (ids.length) {
+      const result = await adminQuery(
+        `select id, email, full_name, role, matricule, department
+         from public.profiles
+         where id = any($1::uuid[])`,
+        [ids]
+      );
+      profiles = result.rows || [];
+    }
+    const byId = new Map(profiles.map((row) => [String(row.id), row]));
+    const users = active.map((row) => {
+      const profile = byId.get(String(row.id)) || {};
+      const role = String(profile.role || "");
+      return {
+        nom: profile.full_name || "Collaborateur",
+        email: profile.email || "",
+        matricule: profile.matricule || "",
+        departement: profile.department || "",
+        role: CONNECTED_ROLE_LABELS[role] || role || "—",
+        derniere_activite: new Date(row.seenAt).toISOString(),
+        module: row.moduleLabel
+      };
+    });
+    res.set("Cache-Control", "no-store");
+    res.json({
+      fenetre: "5m",
+      count: users.length,
+      users
+    });
+  } catch (error) {
+    logJson("error", "connected-users", { err: error });
+    res.status(500).json({ error: "Unavailable" });
+  }
+});
+
 app.get("/api/auth/microsoft", authLimiter, startMicrosoftLogin);
 app.get("/api/auth/microsoft/callback", authLimiter, finishMicrosoftLogin);
 
@@ -231,7 +304,7 @@ app.get("/api/auth/session", async (req, res) => {
     clearSessionCookie(res);
     return res.json({ data: { session: null }, error: null });
   }
-  noteActiveUser(user.sub);
+  noteActiveUser(user.sub, resolveModule(req));
   res.json({ data: { session: sessionPayload(user, profile) }, error: null });
 });
 

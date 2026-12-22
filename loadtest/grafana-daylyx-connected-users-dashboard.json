@@ -1,0 +1,181 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Daylyx HR — comptes connectés sur 5 minutes. Réservé aux administrateurs Grafana. Mot de passe requis. Source: /api/connected-users.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "type": "row",
+      "title": "Comptes connectés",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 1,
+      "title": "Connectés (5 min)",
+      "description": "Comptes authentifiés ayant appelé Daylyx dans les 5 dernières minutes.",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 1 },
+      "datasource": { "type": "yesoreyeram-infinity-datasource", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "url": "https://daylyx.com/api/connected-users",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "headers": [
+              { "key": "X-Connected-Users-Password", "value": "${password}" }
+            ]
+          },
+          "root_selector": "",
+          "columns": [
+            { "selector": "count", "text": "Connectés", "type": "number" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Comptes connectés",
+      "description": "Nom, e-mail, matricule, département, rôle, dernière activité et module ouvert.",
+      "type": "table",
+      "gridPos": { "h": 16, "w": 24, "x": 0, "y": 6 },
+      "datasource": { "type": "yesoreyeram-infinity-datasource", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "align": "auto", "filterable": true, "inspect": false },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Dernière activité" },
+            "properties": [{ "id": "unit", "value": "dateTimeAsLocal" }]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": { "show": false, "reducer": ["sum"], "fields": "" },
+        "sortBy": [{ "displayName": "Dernière activité", "desc": true }]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "url": "https://daylyx.com/api/connected-users",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "headers": [
+              { "key": "X-Connected-Users-Password", "value": "${password}" }
+            ]
+          },
+          "root_selector": "users",
+          "columns": [
+            { "selector": "nom", "text": "Nom", "type": "string" },
+            { "selector": "email", "text": "E-mail", "type": "string" },
+            { "selector": "matricule", "text": "Matricule", "type": "string" },
+            { "selector": "departement", "text": "Département", "type": "string" },
+            { "selector": "role", "text": "Rôle", "type": "string" },
+            { "selector": "derniere_activite", "text": "Dernière activité", "type": "timestamp" },
+            { "selector": "module", "text": "Module", "type": "string" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "title": "Accès administrateur",
+      "type": "text",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 22 },
+      "options": {
+        "mode": "markdown",
+        "content": "### Accès\nCe dashboard est réservé aux **administrateurs Grafana**. Dans les permissions du dossier ou du dashboard, laisse uniquement le rôle Admin.\n\nPour afficher les comptes, saisis le **mot de passe** en haut du dashboard. Il doit correspondre à `CONNECTED_USERS_PASSWORD`.\n\nLa datasource Infinity doit envoyer `Authorization: Bearer <METRICS_TOKEN>`.\n\n### Colonnes\nNom, e-mail, matricule, département, rôle, dernière activité, module.\n\n### Connecté\nUn compte est connecté s’il a été vu authentifié dans les **5 dernières minutes**.\n\nAprès déploiement, ajoute `CONNECTED_USERS_PASSWORD` dans `/opt/humana/.env` (12 caractères minimum), puis redémarre l’API."
+      }
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": ["daylyx", "humana", "connected-users", "admin"],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "JSON Daylyx",
+        "type": "datasource",
+        "query": "yesoreyeram-infinity-datasource",
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false
+      },
+      {
+        "name": "password",
+        "label": "Mot de passe",
+        "type": "textbox",
+        "query": "",
+        "current": { "selected": false, "text": "", "value": "" },
+        "hide": 0,
+        "skipUrlSync": true
+      }
+    ]
+  },
+  "time": { "from": "now-15m", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Daylyx — Comptes connectés",
+  "uid": "daylyx-comptes-connectes",
+  "version": 1,
+  "weekStart": ""
+}

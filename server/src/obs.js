@@ -173,12 +173,20 @@ const ACTIVE_RETENTION_MS = 15 * 60_000;
 const MAX_TRACKED_USERS = 20_000;
 const activeUsers = new Map();
 
-/** Enregistre qu'un utilisateur authentifié vient d'être actif (id uniquement, aucune donnée perso). */
-export function noteActiveUser(userId) {
+function activeSeenAt(info) {
+  if (typeof info === "number") return info;
+  return Number(info?.seenAt) || 0;
+}
+
+/** Enregistre qu'un utilisateur authentifié vient d'être actif. */
+export function noteActiveUser(userId, moduleId = "") {
   const id = String(userId || "");
   if (!id) return;
+  const previous = activeUsers.get(id);
+  const previousModule = typeof previous === "object" ? String(previous?.module || "") : "";
+  const nextModule = MODULE_IDS.has(moduleId) ? moduleId : previousModule;
   activeUsers.delete(id);
-  activeUsers.set(id, Date.now());
+  activeUsers.set(id, { seenAt: Date.now(), module: nextModule });
   if (activeUsers.size > MAX_TRACKED_USERS) {
     const oldest = activeUsers.keys().next().value;
     activeUsers.delete(oldest);
@@ -187,8 +195,8 @@ export function noteActiveUser(userId) {
 
 export function activeUsersSnapshot(now = Date.now()) {
   const counts = Object.fromEntries(Object.keys(ACTIVE_WINDOWS_MS).map((key) => [key, 0]));
-  for (const [id, seenAt] of activeUsers) {
-    const age = now - seenAt;
+  for (const [id, info] of activeUsers) {
+    const age = now - activeSeenAt(info);
     if (age > ACTIVE_RETENTION_MS) {
       activeUsers.delete(id);
       continue;
@@ -198,6 +206,29 @@ export function activeUsersSnapshot(now = Date.now()) {
     }
   }
   return counts;
+}
+
+export function activeUsersList(windowMs = ACTIVE_WINDOWS_MS["5m"], now = Date.now()) {
+  const rows = [];
+  for (const [id, info] of activeUsers) {
+    const seenAt = activeSeenAt(info);
+    const age = now - seenAt;
+    if (age > ACTIVE_RETENTION_MS) {
+      activeUsers.delete(id);
+      continue;
+    }
+    if (age <= windowMs) {
+      const moduleId = typeof info === "object" ? String(info?.module || "") : "";
+      rows.push({
+        id,
+        seenAt,
+        module: moduleId,
+        moduleLabel: MODULE_LABELS[moduleId] || moduleId || "—"
+      });
+    }
+  }
+  rows.sort((a, b) => b.seenAt - a.seenAt);
+  return rows;
 }
 
 /** Format texte Prometheus. */
