@@ -481,12 +481,15 @@ test("authz: salarié, manager, admin", async (t) => {
     const result = await runQuery(empA, { table: "profiles_directory", op: "select" });
     const ids = (result.data || []).map((row) => row.id);
     assert.ok(ids.includes(A));
+    assert.ok(ids.includes(M));
+    assert.ok(ids.includes(AD));
     assert.equal(ids.includes(B), false);
-    assert.equal(ids.includes(AD), false);
     await withUser(empA, async (client) => {
       const { rows } = await client.query("select id from public.profiles_directory");
       const viewIds = rows.map((row) => row.id);
       assert.ok(viewIds.includes(A));
+      assert.ok(viewIds.includes(M));
+      assert.ok(viewIds.includes(AD));
       assert.equal(viewIds.includes(B), false);
     });
   });

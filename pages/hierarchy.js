@@ -6,14 +6,6 @@
 
   function chainStepLabel(profile, index, total) {
     if (index === total - 1) return "Vous";
-    if (index === 0 && total > 1) {
-      const title = String(profile?.job_title || "").toLowerCase();
-      if (/\bhead\b|ceo|pdg|président|president|directeur général|directrice générale|\bdg\b/.test(title)) {
-        return "Head";
-      }
-      if (/directeur|directrice|director|codir/.test(title)) return "Direction";
-    }
-    if (index === total - 2) return "Manager";
     return `N+${total - 1 - index}`;
   }
 
@@ -26,8 +18,10 @@
       return `<article class="card"><p class="empty-state">Connectez-vous avec Microsoft pour afficher l'organigramme de l'entreprise.</p></article>`;
     }
 
-    const profiles = H.hierarchyOrgProfiles();
-    const chain = H.getManagerChain(profiles, H.session.user.id);
+    const profiles = typeof H.hierarchyVisibleProfiles === "function"
+      ? H.hierarchyVisibleProfiles()
+      : H.hierarchyOrgProfiles();
+    const chain = H.getManagerChain(profiles, H.session.user.id).slice(-3);
     const tree = H.buildOrgTree(profiles);
     const manager = chain.length > 1 ? chain[chain.length - 2] : null;
     const directReports = H.hierarchyDirectReports(H.appData.orgProfiles, H.session.user.id);
@@ -94,7 +88,7 @@
           <button type="button" class="outline-button" id="org-expand-level">Développer un niveau</button>
           <button type="button" class="outline-button" id="org-collapse-all">Tout réduire</button>
         </div>
-        <p class="hierarchy-meta" id="hierarchy-tree-hint">${searching ? "La recherche montre les managers au-dessus et toute l'équipe en dessous." : "L'arborescence part du sommet (Head, puis directeurs, puis managers). Développez une vignette pour afficher son équipe."}</p>
+        <p class="hierarchy-meta" id="hierarchy-tree-hint">${searching ? "La recherche montre les managers au-dessus et toute l'équipe en dessous." : H.hasOrgWideAccess() ? "L'arborescence part du sommet (Head, puis directeurs, puis managers). Développez une vignette pour afficher son équipe." : "L'arborescence montre votre N+2, votre N+1 et votre équipe. Développez une vignette pour afficher son équipe."}</p>
         <div class="org-tree" id="org-tree">
           ${displayTree.length
             ? displayTree.map((node) => H.renderOrgNode(node)).join("")

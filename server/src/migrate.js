@@ -298,18 +298,22 @@ export async function ensureEmployeeDirectory() {
   try {
     try {
       await adminQuery(`
-        create or replace view public.profiles_directory
-        with (security_invoker = true) as
+        create or replace view public.profiles_directory as
         select ${selectList}
         from public.profiles
+        where public.humana_in_team(id)
+           or public.humana_same_vacation(id)
+           or id = any ((select public.humana_hierarchy_ids())::uuid[])
       `);
     } catch (_) {
       await adminQuery("drop view if exists public.profiles_directory");
       await adminQuery(`
-        create view public.profiles_directory
-        with (security_invoker = true) as
+        create view public.profiles_directory as
         select ${selectList}
         from public.profiles
+        where public.humana_in_team(id)
+           or public.humana_same_vacation(id)
+           or id = any ((select public.humana_hierarchy_ids())::uuid[])
       `);
     }
     await adminQuery("grant select on public.profiles_directory to humana_app");

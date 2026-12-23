@@ -264,7 +264,7 @@ function canManageEdsPayroll(user) {
  * time_punches             | soi / équipe / admin           | salarié : punched_at = now()  | manager d'équipe (pas soi)          | admin
  * profiles                 | salarié : soi ; manager :      | upsert soi / admin            | soi : champs personnels             | admin
  *                          |   équipe ; admin : tout        |                               | admin : tout                       |
- * profiles_directory       | même périmètre que profiles    | —                             | —                                   | —
+ * profiles_directory       | soi, N+1, N+2 et équipe        | —                             | —                                   | —
  * payslips                 | soi / admin                    | admin                         | admin                               | admin
  * hr_documents             | visibilité all/managers/admins | RH / administration           | RH / administration                 | RH / administration
  * pending_invites          | admin                          | admin                         | admin                               | admin
@@ -614,6 +614,24 @@ async function teamScopeIds(user) {
   return [user.sub, ...(await descendantIds(user.sub))];
 }
 
+async function hierarchyScopeIds(user) {
+  const ids = new Set(await teamScopeIds(user));
+  const { rows } = await adminQuery(
+    `with recursive chain(id, manager_id, depth) as (
+       select id, manager_id, 0 from public.profiles where id = $1
+       union all
+       select p.id, p.manager_id, chain.depth + 1
+       from public.profiles p
+       join chain on p.id = chain.manager_id
+       where chain.depth < 2
+     )
+     select id from chain`,
+    [user.sub]
+  );
+  rows.forEach((row) => ids.add(row.id));
+  return [...ids];
+}
+
 async function applyReadScope(table, user, filters) {
   if (table === "director_presence" || table === "director_presence_log" || table === "director_directory") {
     if (!(await callerPresenceAccess(user)).read) throw denied("Droit de lecture manquant sur Présence direction.");
@@ -650,7 +668,11 @@ async function applyReadScope(table, user, filters) {
     if (!admin) throw denied("Accès refusé.");
     return filters;
   }
-  if (table === "profiles" || table === "profiles_directory") {
+  if (table === "profiles_directory") {
+    if (hr || await isVacationLead(user)) return filters;
+    return [...filters, { op: "in", column: "id", value: await hierarchyScopeIds(user) }];
+  }
+  if (table === "profiles") {
     if (hr || await isVacationLead(user)) return filters;
     if (isManager(user)) {
       return [...filters, { op: "in", column: "id", value: await teamScopeIds(user) }];
