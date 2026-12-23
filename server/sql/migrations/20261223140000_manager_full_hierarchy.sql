@@ -73,7 +73,7 @@ create policy time_punches_select on public.time_punches
       user_id = auth.uid()
       or (select public.humana_is_admin())
       or ((select public.humana_is_hr()) and user_id is distinct from auth.uid())
-      or user_id = any ((select public.humana_team_ids()))
+      or user_id = any ((select public.humana_team_ids())::uuid[])
       or public.humana_same_vacation(user_id)
     )
     and (
@@ -92,7 +92,7 @@ create policy planning_entries_select on public.planning_entries
     (
       (select public.humana_is_admin())
       or user_id = auth.uid()
-      or user_id = any ((select public.humana_team_ids()))
+      or user_id = any ((select public.humana_team_ids())::uuid[])
       or public.humana_same_vacation(user_id)
     )
     and (
