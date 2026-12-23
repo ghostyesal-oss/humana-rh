@@ -46,7 +46,11 @@
       ${H.planningState.tab === "gaps" ? "" : H.tableSearchBar("planning", "Nom, prénom, matricule", "planning,planning-log")}
       ${H.planningState.tab === "log" ? H.renderPlanningLog(model)
         : H.planningState.tab === "gaps" ? H.renderPlanningGaps(model)
-        : `${H.renderPlanningGrid(model)}${H.renderRndOnsiteCalendar(model)}`}`;
+        : `<div class="planning-export-bar" style="display:flex;justify-content:flex-end;margin:12px 0">
+            <button type="button" id="planning-export" class="outline-button">Exporter le planning</button>
+          </div>
+          ${H.renderPlanningGrid(model)}
+          ${H.renderRndOnsiteCalendar(model)}`}`;
   }
 
   (H.pages = H.pages || {})["planning"] = planningPage;

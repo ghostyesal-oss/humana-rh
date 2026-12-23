@@ -9,7 +9,7 @@ function rpcMissing(name) {
   return { data: null, error: { message: `Could not find the function public.${name}` } };
 }
 
-const PERSONAL_EXPORTS = new Set(["export.eds", "export.absences", "export.delays", "export.team"]);
+const PERSONAL_EXPORTS = new Set(["export.eds", "export.absences", "export.delays", "export.team", "export.planning"]);
 
 async function auditPersonalExport(user, args) {
   const action = String(args.action || "");

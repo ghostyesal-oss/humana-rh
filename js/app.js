@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h99";
+const PAGE_MODULE_REV = "h102";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -153,7 +153,7 @@ let bootstrapInFlight = null;
 let hierarchySearch = "";
 const expandedOrgNodes = new Set();
 let teamPunchFilters = { start: "", end: "", userId: "", scope: "all", detailView: "punches" };
-let globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "" };
+let globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "" };
 let dataRangeContext = "";
 let edsFilters = { start: "", end: "" };
 let teamPunchesInitialLoadDone = false;
@@ -2181,6 +2181,7 @@ function ensureGlobalFilters() {
   globalFilters.dept = normalizeGlobalDept(globalFilters.dept);
   globalFilters.personId = String(globalFilters.personId || "");
   globalFilters.managerId = String(globalFilters.managerId || "");
+  globalFilters.role = String(globalFilters.role || "").toLowerCase();
   return globalFilters;
 }
 
@@ -2188,6 +2189,7 @@ function normalizeGlobalScope(value) {
   const id = String(value || "all").toLowerCase();
   if (id === "person" || id === "collaborateur") return "person";
   if (id === "team" || id === "equipe" || id === "équipe") return "team";
+  if (id === "role" || id === "rôle") return "role";
   return "all";
 }
 
@@ -2269,6 +2271,10 @@ function getGlobalDashboardProfiles() {
     const manager = pool.find((profile) => profile.id === managerId);
     return manager ? [manager, ...reports.filter((profile) => profile.id !== managerId)] : reports;
   }
+  if (scope === "role") {
+    const role = ensureGlobalFilters().role;
+    return role ? pool.filter((profile) => globalProfileRole(profile) === role) : [];
+  }
   return pool;
 }
 
@@ -2282,7 +2288,30 @@ function globalScopeLabel() {
     const name = profileById(ensureGlobalFilters().managerId)?.full_name;
     return name ? `équipe de ${name}` : "équipe";
   }
+  if (scope === "role") {
+    const role = ensureGlobalFilters().role;
+    return role ? `rôle · ${globalRoleLabel(role)}` : "rôle";
+  }
   return "vue globale";
+}
+
+function globalProfileRole(profile) {
+  return String(profile?.role || "employee").toLowerCase();
+}
+
+function globalRoleLabel(role) {
+  return roleLabels[role] || role;
+}
+
+function globalRoleOptions() {
+  const counts = new Map();
+  getGlobalPoolProfiles().forEach((profile) => {
+    const role = globalProfileRole(profile);
+    counts.set(role, (counts.get(role) || 0) + 1);
+  });
+  return [...counts.entries()]
+    .map(([id, count]) => ({ id, label: globalRoleLabel(id), count }))
+    .sort((a, b) => a.label.localeCompare(b.label, "fr"));
 }
 
 function getTeamPunchProfiles(scope = getTeamPunchScope()) {
@@ -3614,7 +3643,7 @@ function downloadCsv(filename, headers, rows) {
   const CSV_FORMULA_TRIGGERS = /^[=+\-@\t\r]/;
   const escapeCell = (value) => {
     let text = String(value ?? "");
-    if (CSV_FORMULA_TRIGGERS.test(text)) text = `'${text}`;
+    if (CSV_FORMULA_TRIGGERS.test(text) && !/^-\d+(?:[.,]\d+)?$/.test(text)) text = `'${text}`;
     return `"${text.replace(/"/g, '""')}"`;
   };
   const lines = [
@@ -13704,12 +13733,13 @@ function planningOwnView() {
   return !hasOrgWideAccess() && !hasDirectReports() && !isPlanningVacationLead();
 }
 
-function buildPlanningModel() {
+function buildPlanningModel(options = {}) {
   syncPlanningDeptFilter();
+  const allRows = Boolean(options.allRows);
   const searchQuery = tableSearchQuery("planning").trim();
   const gridPageNumber = Number(tablePageState[tablePageKey("planning")]) || 1;
   const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}|${planningState.tab}|${searchQuery}|${gridPageNumber}|${planningPunchesPending ? 1 : 0}`;
-  if (planningModelMemo.key === memoKey && planningModelMemo.model) return planningModelMemo.model;
+  if (!allRows && planningModelMemo.key === memoKey && planningModelMemo.model) return planningModelMemo.model;
   const cursor = getPlanningCursor();
   const range = planningMonthRange(cursor);
   const days = planningDaysOfMonth(cursor);
@@ -13718,7 +13748,7 @@ function buildPlanningModel() {
   const matchedProfiles = searchQuery
     ? profiles.filter((profile) => rowMatchesSearch(searchQuery, profileSearchText(profile)))
     : profiles;
-  const gridPage = planningState.tab === "grid"
+  const gridPage = !allRows && planningState.tab === "grid"
     ? paginateList("planning", matchedProfiles, PLANNING_GRID_PAGE_SIZE)
     : null;
   const rowProfiles = gridPage ? gridPage.items : matchedProfiles;
@@ -13881,8 +13911,78 @@ function buildPlanningModel() {
 
   logs.sort((a, b) => String(b.dayKey).localeCompare(String(a.dayKey)) || String(a.name).localeCompare(String(b.name), "fr"));
   const model = { cursor, range, days, dept, flexible, profiles, rows, logs, gapAgents, gridPage: gridPage ? { ...gridPage, items: rows } : null };
-  planningModelMemo = { key: memoKey, model };
+  if (!allRows) planningModelMemo = { key: memoKey, model };
   return model;
+}
+
+function planningExportHours(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "";
+  return (Math.round(number * 100) / 100).toFixed(2).replace(".", ",");
+}
+
+function exportPlanningCsv() {
+  const model = buildPlanningModel({ allRows: true });
+  if (!model.rows.length) {
+    alert("Aucun collaborateur à exporter pour ce planning.");
+    return;
+  }
+  const labels = new Map(PLANNING_CODES.map((item) => [item.code, item.label]));
+  const imported = planningSlotsByUserDay();
+  const dailyByKey = new Map();
+  summarizeTeamPunchesByDay(getReportPunches(), model.range.start, model.range.end)
+    .forEach((row) => dailyByKey.set(`${row.userId}|${row.dayKey}`, row));
+  const leaves = getMergedLeaveRequests();
+  const headers = [
+    "Matricule", "Nom", "Département", "Vacation", "Date", "Jour",
+    "Codes planning", "Libellés", "Heures prévues", "Arrivée", "Départ",
+    "Heures réalisées", "Retard (min)", "Départ anticipé (min)", "Écart heures (réalisé - prévu)",
+    "Absence / congé", "Statut absence / congé", "Observations"
+  ];
+  const rows = [];
+  model.rows.forEach(({ profile, cells }) => {
+    const userLeaves = leaves.filter((item) => (item.userId || item.user_id) === profile.id);
+    model.days.forEach((dayKey) => {
+      const cell = cells[dayKey] || { codes: [], title: "" };
+      const date = parseLocalDate(dayKey);
+      const slots = imported.get(`${profile.id}|${dayKey}`);
+      const dayRow = dailyByKey.get(`${profile.id}|${dayKey}`) || null;
+      const stats = dayRow ? analyzeWorkedDay(dayRow, profile) : null;
+      const plannedHours = cell.departed
+        ? null
+        : slots
+          ? slots.reduce((total, item) => total + Number(item.hours || 0), 0)
+          : (cell.off ? 0 : Number(getActiveShift(profile, dayKey).plannedHours || 0));
+      const realizedHours = stats ? stats.realizedMs / 3600000 : null;
+      const early = dayRow && !model.flexible ? earlyLeaveMinutes(dayRow, profile) : 0;
+      const dayLeaves = userLeaves.filter((item) => leaveCoversPlanningDay(item, dayKey));
+      const codes = cell.codes || [];
+      rows.push([
+        getProfileMatricule(profile.id) || profile.matricule || "",
+        profile.full_name || "",
+        profile.department || "",
+        planningDeptOf(profile).toUpperCase(),
+        dayKey.split("-").reverse().join("/"),
+        date.toLocaleDateString("fr-FR", { weekday: "long" }),
+        codes.join(" + "),
+        codes.map((code) => labels.get(code) || code).join(" + "),
+        plannedHours == null ? "" : planningExportHours(plannedHours),
+        dayRow?.startTime ? formatTime(dayRow.startTime) : "",
+        dayRow?.endTime ? formatTime(dayRow.endTime) : "",
+        realizedHours == null ? "" : planningExportHours(realizedHours),
+        stats?.delayMin ? String(stats.delayMin) : "",
+        early > 0 ? String(early) : "",
+        realizedHours != null && plannedHours ? planningExportHours(realizedHours - plannedHours) : "",
+        dayLeaves.map((item) => item.type || item.leave_type || "").filter(Boolean).join(" + "),
+        dayLeaves.map((item) => item.status || "").filter(Boolean).join(" + "),
+        cell.title || ""
+      ]);
+    });
+  });
+  const monthKey = model.range.start.slice(0, 7);
+  const dept = model.dept && model.dept !== "all" ? `-${model.dept}` : "";
+  downloadCsv(`planning-${monthKey}${dept}.csv`, headers, rows);
+  auditReportExport("export.planning", model.range, rows.length);
 }
 
 /* planningPage() moved to pages/planning.js */
@@ -17119,7 +17219,7 @@ async function signOutUser({ expired = false } = {}) {
   journalOpenColumn = "";
   leaveCalendarMonth = null;
   edsFilters = { start: "", end: "" };
-  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "" };
+  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "" };
   dataRangeContext = "";
   appData = {
     loading: false,
@@ -19296,7 +19396,8 @@ function bindPageEvents() {
         scope: normalizeGlobalScope(data.get("scope") || globalFilters.scope),
         dept: normalizeGlobalDept(data.get("dept") || globalFilters.dept),
         personId: String(data.get("personId") || globalFilters.personId || ""),
-        managerId: String(data.get("managerId") || globalFilters.managerId || "")
+        managerId: String(data.get("managerId") || globalFilters.managerId || ""),
+        role: String(data.get("role") || globalFilters.role || "").toLowerCase()
       };
       resetTablePage("global-abs");
       if (usesDatabase()) {
@@ -19338,10 +19439,20 @@ function bindPageEvents() {
     resetTablePage("global-abs");
     renderApp();
   });
+  document.querySelector("#global-role")?.addEventListener("change", (event) => {
+    globalFilters.role = String(event.currentTarget.value || "").toLowerCase();
+    globalFilters.scope = "role";
+    resetTablePage("global-abs");
+    renderApp();
+  });
   document.querySelector("#planning-dept")?.addEventListener("change", (event) => {
     planningState.dept = planningDeptSelectionKey(event.currentTarget.value || "cs");
     applyPlanningDeptFilter();
   });
+  document.querySelector("#planning-export")?.addEventListener("click", () => {
+    exportPlanningCsv();
+  });
+
   document.querySelector("#planning-prev")?.addEventListener("click", () => {
     const cursor = getPlanningCursor();
     planningState.cursor = new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1);
@@ -20762,7 +20873,7 @@ function hydrateDemoWorkspace() {
   appData.ibiOperators = normalizeIbiOperators(loadStore("ibiOperators", []));
   appData.ibiAllowed = false;
   teamPunchFilters = { start: "", end: "", userId: "", scope: "team", detailView: "punches" };
-  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "" };
+  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "" };
   dataRangeContext = "";
   appData.companyTimezone = loadStore("companyTimezone", "GMT+1") === "GMT" ? "GMT" : "GMT+1";
   const lea = profiles.find((profile) => profile.id === "u-lea");
@@ -21138,6 +21249,7 @@ window.humanaStartDemo = function (persona) {
     globalDeptLabel,
     globalCollaboratorOptions,
     globalTeamManagerOptions,
+    globalRoleOptions,
     globalScopeLabel,
     getGlobalFilterRange,
     getGlobalScope,

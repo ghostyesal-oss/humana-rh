@@ -21,6 +21,8 @@
     const scopeLabel = typeof H.globalScopeLabel === "function" ? H.globalScopeLabel() : "vue globale";
     const personId = H.globalFilters.personId || "";
     const managerId = H.globalFilters.managerId || "";
+    const roles = typeof H.globalRoleOptions === "function" ? H.globalRoleOptions() : [];
+    const role = H.globalFilters.role || "";
 
     return `
       <p class="data-note">Vacation : ${H.escapeHtml(data.deptLabel || "Tous")} · Périmètre : ${H.escapeHtml(scopeLabel)} · ${data.profiles.length} collaborateur${data.profiles.length > 1 ? "s" : ""} · Du ${H.formatDate(data.range.start)} au ${H.formatDate(data.range.end)}.</p>
@@ -40,8 +42,20 @@
                 <option value="all"${scope === "all" ? " selected" : ""}>Vue globale</option>
                 <option value="person"${scope === "person" ? " selected" : ""}>Collaborateur</option>
                 <option value="team"${scope === "team" ? " selected" : ""}>Équipe</option>
+                <option value="role"${scope === "role" ? " selected" : ""}>Rôle</option>
               </select>
             </label>
+            ${scope === "role" ? `
+            <label>
+              Rôle
+              <select id="global-role" name="role">
+                <option value="">Choisir un rôle</option>
+                ${roles.length
+                  ? roles.map((item) => `
+                  <option value="${H.escapeHtml(item.id)}"${item.id === role ? " selected" : ""}>${H.escapeHtml(item.label)} (${item.count})</option>`).join("")
+                  : `<option value="" disabled>Aucun rôle dans cette vacation</option>`}
+              </select>
+            </label>` : ""}
             ${scope === "person" ? `
             <label>
               Collaborateur
@@ -80,7 +94,9 @@
         ? `<article class="card"><p class="empty-state">Choisissez un collaborateur pour afficher ses indicateurs.</p></article>`
         : scope === "team" && !managerId
           ? `<article class="card"><p class="empty-state">Choisissez un manager pour afficher le taux de son équipe.</p></article>`
-          : `${H.renderGlobalKpiCards(data)}
+          : scope === "role" && !role
+            ? `<article class="card"><p class="empty-state">Choisissez un rôle pour afficher ses indicateurs.</p></article>`
+            : `${H.renderGlobalKpiCards(data)}
       <div class="global-charts-grid" data-guide="global-charts">
         ${H.renderGlobalDailyChart(data)}
         ${H.renderGlobalDonut(data)}
