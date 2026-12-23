@@ -751,7 +751,7 @@ const pages = {
   presence: ["Présence direction", "Qui est présent, et sous quel statut."],
   plateau: ["Plateau", "Plan des étages et affectation des places."],
   bank: ["Informations bancaires", ""],
-  "team-punches": ["Mon équipe", "Admin : tous les collaborateurs. Manager : sa ligne, N-1 et N-2."],
+  "team-punches": ["Mon équipe", "Admin : tous les collaborateurs. Manager : toute sa hiérarchie (N-1, N-2, N-3…)."],
   reports: ["Rapports EDS", "Temps, absences, retards et export paie du 21 au 20."],
   admin: ["Administration", "Gestion des comptes et des accès."],
   creator: ["Studio créateur", "Contrôlez la visibilité des onglets par profil."],

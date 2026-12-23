@@ -3,6 +3,7 @@ import { salaryAdvanceQuotaFor } from "./salary-advance.js";
 import { processForgottenClockOuts } from "./auto-clock-out.js";
 import { actorCanRead } from "./module-access.js";
 import { notifyPlanningChanges } from "./notify.js";
+import { logJson } from "./obs.js";
 
 function rpcMissing(name) {
   return { data: null, error: { message: `Could not find the function public.${name}` } };
@@ -223,6 +224,8 @@ async function importPlanningEntries(user, args) {
     ...entries.map((row) => row.user_id),
     ...replaceIds
   ]);
+  const uniqueTargets = [...new Set(targetIds)];
+  const targetUserId = uniqueTargets.length === 1 ? uniqueTargets[0] : null;
   return withUser(user, async (client) => {
     const scopeSql = role === "traffic" ? "public.humana_same_vacation(id)" : "public.humana_in_team(id)";
     const allowed = await client.query(
@@ -236,8 +239,6 @@ async function importPlanningEntries(user, args) {
     if (deniedIds.length) {
       denied("Import refusé : des agents sont hors de votre périmètre.");
     }
-    const uniqueTargets = [...new Set(targetIds)];
-    const targetUserId = uniqueTargets.length === 1 ? uniqueTargets[0] : null;
     let replaced = 0;
     if (replaceIds.length && replaceDates.length) {
       const deleted = await client.query(
@@ -296,10 +297,14 @@ async function importPlanningEntries(user, args) {
     return { data: { imported: entries.length, replaced }, error: null };
   }).then(async (result) => {
     if (!result?.error) {
-      await notifyPlanningChanges(user, uniqueTargets, {
-        from: replaceFrom || replaceDates[0] || "",
-        to: replaceTo || replaceDates[replaceDates.length - 1] || ""
-      });
+      try {
+        await notifyPlanningChanges(user, uniqueTargets, {
+          from: replaceFrom || replaceDates[0] || "",
+          to: replaceTo || replaceDates[replaceDates.length - 1] || ""
+        });
+      } catch (error) {
+        logJson("warn", "planning-notify", { err: error });
+      }
     }
     return result;
   });

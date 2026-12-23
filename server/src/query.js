@@ -501,6 +501,8 @@ async function isVacationLead(user) {
   return row?.role === "traffic" || profileIsResourceManager(row);
 }
 
+const VACATION_PUNCH_TABLES = new Set(["time_punches", "punch_corrections", "delay_reviews"]);
+
 async function isReadOnlyPunchReviewer(user) {
   if (user?.role !== "manager") return false;
   return !(await isVacationLead(user));
@@ -754,7 +756,8 @@ async function prepareWriteRows(table, user, rows) {
     if (table === "time_punches") {
       redactPunchTelemetry(row);
       const owner = row.user_id || user.sub;
-      if (!(await canApproveTarget(user, owner))) {
+      const vacationRectify = owner !== user.sub && await isVacationLead(user);
+      if (!vacationRectify && !(await canApproveTarget(user, owner))) {
         if (row.user_id && row.user_id !== user.sub) {
           throw denied("Impossible de pointer pour un autre collaborateur.");
         }
@@ -1211,6 +1214,7 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
     for (const row of rows) {
       if (!row) continue;
       const owner = row.user_id || user.sub;
+      if (owner !== user.sub && await isVacationLead(user)) continue;
       requireModuleWrite(actor, owner === user.sub ? "pointeuse" : "team-punches");
     }
   }
@@ -1251,14 +1255,14 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
   if (PERSONAL_TABLES.has(table) && !isAdmin(user) && (op === "insert" || op === "upsert")) {
     for (const row of rows) {
       if (!row) continue;
-      if (!isManager(user) && !(table === "punch_corrections" && await isVacationLead(user))) {
+      if (!isManager(user) && !(VACATION_PUNCH_TABLES.has(table) && await isVacationLead(user))) {
         if (row[ownerCol] && row[ownerCol] !== user.sub) throw denied("Accès refusé.");
         row[ownerCol] = user.sub;
       } else if (row[ownerCol] && row[ownerCol] !== user.sub) {
         const allowed = HR_REQUEST_TABLES.has(table)
           ? await canApproveHrTarget(user, row[ownerCol])
           : await canApproveTarget(user, row[ownerCol])
-            || (table === "punch_corrections" && await isVacationLead(user));
+            || (VACATION_PUNCH_TABLES.has(table) && await isVacationLead(user));
         if (!allowed) throw denied("Accès refusé.");
       } else if (!row[ownerCol]) {
         row[ownerCol] = user.sub;
@@ -1268,7 +1272,9 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
 
   if (table === "punch_corrections") {
     const forSomeoneElse = rows.some((row) => row?.user_id && row.user_id !== user.sub);
-    requireModuleWrite(actor, op === "update" || forSomeoneElse ? "team-punches" : "pointeuse");
+    if (!((op === "update" || forSomeoneElse) && await isVacationLead(user))) {
+      requireModuleWrite(actor, op === "update" || forSomeoneElse ? "team-punches" : "pointeuse");
+    }
   }
   if (table === "leave_requests") requireModuleWrite(actor, "leave");
   if (table === "attestation_requests" || table === "salary_advance_requests") {
