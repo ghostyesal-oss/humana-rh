@@ -38,14 +38,26 @@ import {
   installProcessHandlers,
   logJson,
   activeUsersList,
+  companyDayKey,
+  dailyActiveCount,
   noteActiveUser,
   prometheusMetrics,
   requestLogger,
-  resolveModule
+  resolveModule,
+  setDailyActiveRecorder
 } from "./obs.js";
 import { publicSftpStatus, runEmployeeSync, startEmployeeSchedule } from "./sftp-sync.js";
 import { startAutoClockOutSchedule } from "./auto-clock-out.js";
 installProcessHandlers();
+setDailyActiveRecorder(async (userId, day) => {
+  if (!PROFILE_ID_RE.test(userId)) return;
+  await adminQuery(
+    `insert into public.daily_active_users (day, user_id)
+     values ($1::date, $2::uuid)
+     on conflict (day, user_id) do nothing`,
+    [day, userId]
+  );
+});
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
@@ -234,6 +246,20 @@ function connectedPasswordMatches(req) {
 
 const PROFILE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+async function countDailyActiveUsers() {
+  const memory = dailyActiveCount();
+  try {
+    const { rows } = await adminQuery(
+      "select count(*)::int as total from public.daily_active_users where day = $1::date",
+      [companyDayKey()]
+    );
+    return Math.max(Number(rows[0]?.total || 0), memory);
+  } catch (error) {
+    if (!/daily_active_users/i.test(String(error?.message || ""))) throw error;
+    return memory;
+  }
+}
+
 app.get("/api/connected-users", async (req, res) => {
   const metricsToken = String(process.env.METRICS_TOKEN || "");
   const password = String(process.env.CONNECTED_USERS_PASSWORD || "");
@@ -272,6 +298,8 @@ app.get("/api/connected-users", async (req, res) => {
     res.json({
       fenetre: "5m",
       count: users.length,
+      jour: companyDayKey(),
+      aujourdhui: await countDailyActiveUsers(),
       users
     });
   } catch (error) {

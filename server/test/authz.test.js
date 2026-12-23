@@ -180,17 +180,19 @@ test("authz: salarié, manager, admin", async (t) => {
     );
   });
 
-  await t.test("API: le manager rectifie l'heure d'un N-1", async () => {
-    const iso = "2026-09-15T07:00:00.000Z";
-    const ok = await runQuery(mgr, {
-      table: "time_punches",
-      op: "update",
-      filters: [{ op: "eq", column: "id", value: PUNCH_A }],
-      payload: { punched_at: iso }
-    });
-    assert.ok(ok.data?.[0]);
+  await t.test("API: le manager ne rectifie pas l'heure d'un N-1", async () => {
+    const before = await adminQuery("select punched_at from public.time_punches where id = $1", [PUNCH_A]);
+    await assert.rejects(
+      () => runQuery(mgr, {
+        table: "time_punches",
+        op: "update",
+        filters: [{ op: "eq", column: "id", value: PUNCH_A }],
+        payload: { punched_at: "2026-09-15T07:00:00.000Z" }
+      }),
+      (error) => error.status === 403
+    );
     const { rows } = await adminQuery("select punched_at from public.time_punches where id = $1", [PUNCH_A]);
-    assert.equal(new Date(rows[0].punched_at).toISOString(), iso);
+    assert.equal(new Date(rows[0].punched_at).toISOString(), new Date(before.rows[0].punched_at).toISOString());
   });
 
   await t.test("API: un salarié ne lit pas les pointages d'un autre", async () => {
@@ -624,20 +626,28 @@ test("authz: salarié, manager, admin", async (t) => {
     await adminQuery("delete from public.profiles where matricule = any($1::text[])", [["20999", "21001", "21002"]]);
   });
 
-  await t.test("API: le manager confirme le retard d'un N-1, pas le sien", async () => {
-    const ok = await runQuery(mgr, {
+  await t.test("API: le manager consulte les retards sans les valider", async () => {
+    await assert.rejects(
+      () => runQuery(mgr, {
+        table: "delay_reviews",
+        op: "upsert",
+        onConflict: "user_id,work_date",
+        payload: {
+          user_id: A,
+          work_date: "2026-09-15",
+          delay_min: 12,
+          status: "Confirme"
+        }
+      }),
+      (error) => error.status === 403
+    );
+
+    const seen = await runQuery(mgr, {
       table: "delay_reviews",
-      op: "upsert",
-      onConflict: "user_id,work_date",
-      payload: {
-        user_id: A,
-        work_date: "2026-09-15",
-        delay_min: 12,
-        status: "Confirme"
-      }
+      op: "select",
+      filters: [{ op: "eq", column: "user_id", value: A }]
     });
-    assert.equal(ok.data?.[0]?.status, "Confirme");
-    assert.equal(ok.data?.[0]?.delay_min, 12);
+    assert.equal(seen.error, null);
 
     await assert.rejects(
       () => runQuery(empA, {

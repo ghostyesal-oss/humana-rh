@@ -3,7 +3,10 @@ import test from "node:test";
 import {
   activeUsersList,
   buildHealth,
+  companyDayKey,
+  dailyActiveCount,
   noteActiveUser,
+  setDailyActiveRecorder,
   noteRequest,
   percentile,
   prometheusMetrics,
@@ -62,6 +65,20 @@ test("la liste des connectés garde le module et la fenêtre 5 min", () => {
     activeUsersList(5 * 60_000, Date.now() + 6 * 60_000).some((row) => row.id === "user-planning"),
     false
   );
+});
+
+test("le total du jour compte chaque compte une seule fois", async () => {
+  const recorded = [];
+  setDailyActiveRecorder((id, day) => recorded.push([id, day]));
+  const before = dailyActiveCount();
+  noteActiveUser("user-jour-a", "planning");
+  noteActiveUser("user-jour-a", "journal");
+  noteActiveUser("user-jour-b");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(dailyActiveCount(), before + 2);
+  assert.deepEqual(recorded, [["user-jour-a", companyDayKey()], ["user-jour-b", companyDayKey()]]);
+  assert.equal(dailyActiveCount(Date.now() + 2 * 24 * 3600_000), 0);
+  setDailyActiveRecorder(null);
 });
 
 test("health : db ok vs timeout", async () => {

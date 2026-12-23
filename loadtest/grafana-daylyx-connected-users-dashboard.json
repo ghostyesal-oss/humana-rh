@@ -76,6 +76,53 @@
       ]
     },
     {
+      "id": 3,
+      "title": "Connectés aujourd'hui",
+      "description": "Nombre total de comptes distincts connectés depuis minuit (heure du Maroc).",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 1 },
+      "datasource": { "type": "yesoreyeram-infinity-datasource", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "purple", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "url": "https://daylyx.com/api/connected-users",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "headers": [
+              { "key": "X-Connected-Users-Password", "value": "${password}" }
+            ]
+          },
+          "root_selector": "",
+          "columns": [
+            { "selector": "aujourdhui", "text": "Aujourd'hui", "type": "number" }
+          ]
+        }
+      ]
+    },
+    {
       "id": 2,
       "title": "Comptes connectés",
       "description": "Nom, e-mail, matricule, département, rôle, dernière activité et module ouvert.",
@@ -137,7 +184,7 @@
       "gridPos": { "h": 9, "w": 24, "x": 0, "y": 22 },
       "options": {
         "mode": "markdown",
-        "content": "### Accès\nCe dashboard est réservé aux **administrateurs Grafana**. Dans les permissions du dossier ou du dashboard, laisse uniquement le rôle Admin.\n\nPour afficher les comptes, saisis le **mot de passe** en haut du dashboard. Il doit correspondre à `CONNECTED_USERS_PASSWORD`.\n\nLa datasource Infinity doit envoyer `Authorization: Bearer <METRICS_TOKEN>`.\n\n### Colonnes\nNom, e-mail, matricule, département, rôle, dernière activité, module.\n\n### Connecté\nUn compte est connecté s’il a été vu authentifié dans les **5 dernières minutes**.\n\nAprès déploiement, ajoute `CONNECTED_USERS_PASSWORD` dans `/opt/humana/.env` (12 caractères minimum), puis redémarre l’API."
+        "content": "### Accès\nCe dashboard est réservé aux **administrateurs Grafana**. Dans les permissions du dossier ou du dashboard, laisse uniquement le rôle Admin.\n\nPour afficher les comptes, saisis le **mot de passe** en haut du dashboard. Il doit correspondre à `CONNECTED_USERS_PASSWORD`.\n\nLa datasource Infinity doit envoyer `Authorization: Bearer <METRICS_TOKEN>`.\n\n### Colonnes\nNom, e-mail, matricule, département, rôle, dernière activité, module.\n\n### Connecté\nUn compte est connecté s’il a été vu authentifié dans les **5 dernières minutes**.\n\n### Connectés aujourd'hui\nNombre de comptes distincts vus authentifiés depuis minuit (heure du Maroc). Le compteur repart à zéro chaque jour.\n\nAprès déploiement, ajoute `CONNECTED_USERS_PASSWORD` dans `/opt/humana/.env` (12 caractères minimum), puis redémarre l’API."
       }
     }
   ],

@@ -501,6 +501,11 @@ async function isVacationLead(user) {
   return row?.role === "traffic" || profileIsResourceManager(row);
 }
 
+async function isReadOnlyPunchReviewer(user) {
+  if (user?.role !== "manager") return false;
+  return !(await isVacationLead(user));
+}
+
 function isJustifiedLeaveType(type) {
   const text = String(type || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   return text.includes("justifi") || text.includes("maladie");
@@ -1150,6 +1155,23 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
 
   if (table === "planning_entries" && op !== "select") {
     throw denied("Utilisez l'import planning.");
+  }
+
+  if (op !== "select" && await isReadOnlyPunchReviewer(user)) {
+    if (table === "delay_reviews") {
+      throw denied("Un manager consulte les rectifications sans les valider ni les rectifier.");
+    }
+    if (table === "time_punches" || table === "punch_corrections") {
+      const touched = op === "insert"
+        ? rows
+        : op === "upsert"
+          ? [...rows, ...upsertExisting]
+          : await loadScopedRows(fromSql, filters);
+      const others = touched.some((row) => row?.user_id && row.user_id !== user.sub);
+      if (others || (table === "time_punches" && op === "update") || (table === "punch_corrections" && payloadHasStatus(payload))) {
+        throw denied("Un manager consulte les rectifications sans les valider ni les rectifier.");
+      }
+    }
   }
 
   if (table === "delay_reviews" && op !== "select") {

@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h98";
+const PAGE_MODULE_REV = "h99";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -486,7 +486,7 @@ function getDefaultNavVisibility() {
     events: { admin: true, manager: true, employee: true },
     hierarchy: { admin: true, manager: true, employee: true },
     presence: { admin: true, manager: false, employee: false },
-    journal: { admin: true, manager: false, employee: false },
+    journal: { admin: true, manager: false, traffic: true, employee: false },
     admin: { admin: true, manager: false, employee: false },
     creator: { admin: false, manager: false, employee: false }
   };
@@ -1676,7 +1676,9 @@ function normalizeNavVisibility(raw) {
     base[id] = {};
     NAV_VISIBILITY_AUDIENCES.forEach(({ id: key }) => {
       const parent = NAV_ROLE_FALLBACK[key];
+      const ownDefault = Object.prototype.hasOwnProperty.call(defaults[id] || {}, key);
       if (typeof stored[key] === "boolean") base[id][key] = stored[key];
+      else if (ownDefault) base[id][key] = defaults[id][key] !== false;
       else if (parent && typeof stored[parent] === "boolean") base[id][key] = stored[parent];
       else base[id][key] = defaults[id]?.[parent || key] !== false;
     });
@@ -1944,6 +1946,10 @@ function canViewJournal() {
   return Boolean(session?.user) && isNavPageVisible("journal");
 }
 
+function canViewJournalAudit() {
+  return isAdmin() && canViewJournal();
+}
+
 function normalizeIbiOperators(value) {
   const source = Array.isArray(value) ? value : [];
   const emails = [];
@@ -2046,7 +2052,11 @@ function canViewGlobal() {
   if (explicit) return Boolean(explicit.global?.visible && explicit.global?.read);
   return isNavPageVisible("global")
     && (demoMode || usesDatabase())
-    && (hasOrgWideAccess() || hasDirectReports());
+    && (hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead());
+}
+
+function canLoadGlobalPunches() {
+  return currentPage === "global" && canViewGlobal();
 }
 
 function canViewReports() {
@@ -2211,13 +2221,18 @@ function globalDeptLabel(dept = getGlobalDept()) {
   return PLANNING_DEPTS.find((item) => item.id === dept)?.label || "Tous";
 }
 
-function getGlobalPoolProfiles() {
-  const range = getGlobalFilterRange();
-  let profiles = hasOrgWideAccess()
+function getGlobalBaseProfiles() {
+  let profiles = hasOrgWideAccess() || isPlanningVacationLead()
     ? [...(appData.orgProfiles || [])]
     : getDescendantProfiles();
   const locked = trafficVacationDepts();
   if (locked.length) profiles = profiles.filter((profile) => locked.includes(planningDeptOf(profile)));
+  return profiles;
+}
+
+function getGlobalPoolProfiles() {
+  const range = getGlobalFilterRange();
+  let profiles = getGlobalBaseProfiles();
   const dept = getGlobalDept();
   if (dept !== "all") profiles = profiles.filter((profile) => planningDeptOf(profile) === dept);
   profiles = profiles.filter((profile) => profileVisibleInRange(profile, range));
@@ -2577,7 +2592,18 @@ function gtaItemCreated(item) {
   return item?.created || item?.created_at || "";
 }
 
+function isPunchReviewReadOnly() {
+  const role = String(appData.profile?.role || "").toLowerCase();
+  return role === "manager" && !isPlanningVacationLead() && !hasOrgWideAccess();
+}
+
+function canSeeTeamPunchReview(userId) {
+  if (!userId || userId === session?.user?.id) return false;
+  return getDescendantProfiles().some((profile) => profile.id === userId);
+}
+
 function canManageGtaItem(item) {
+  if (isPunchReviewReadOnly()) return false;
   const userId = gtaItemUserId(item);
   if (!userId) return false;
   if (userId === session?.user?.id && !isAdmin()) return false;
@@ -2856,8 +2882,10 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
   const range = options.range || (teamPunchFilters.start && teamPunchFilters.end
     ? teamPunchFilters
     : getDefaultTeamPunchRange());
-  const canReview = options.canReview || canRectifyCollaboratorPunches;
+  const readOnly = isPunchReviewReadOnly();
+  const canReview = readOnly ? canSeeTeamPunchReview : (options.canReview || canRectifyCollaboratorPunches);
   let pending = collectDelayInboxItems(dailyRows, range, canReview);
+  if (readOnly) pending = pending.filter((item) => item.request);
   if (options.userIds) pending = pending.filter((item) => options.userIds.has(item.row.userId));
   const filtered = filterTableRows("delay-inbox", pending, (item) => [
     item.row?.name,
@@ -2867,9 +2895,12 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
   ].join(" "));
   const page = paginateList("delay-inbox", filtered);
   const delayCount = `${filtered.length} retard${filtered.length > 1 ? "s" : ""}`;
+  const inboxTitle = readOnly ? "Demandes de rectification" : "Retards à valider";
   const delayBody = `
       ${tableSearchBar("delay-inbox", "Nom, prénom, matricule")}
-      <p class="hierarchy-meta">${options.intro || "Une demande de rectification de l'entrée est un retard à rectifier. Validez-le s'il est réel, ou rectifiez l'heure d'arrivée."}</p>
+      <p class="hierarchy-meta">${readOnly
+        ? "Consultation : retards de votre équipe ayant fait l'objet d'une demande de rectification. La validation et la rectification sont faites par le traffic manager, le resource manager ou les RH."
+        : options.intro || "Une demande de rectification de l'entrée est un retard à rectifier. Validez-le s'il est réel, ou rectifiez l'heure d'arrivée."}</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -2883,7 +2914,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
               <th>Retard</th>
               <th>Demande de correction</th>
               <th>Statut</th>
-              <th></th>
+              ${readOnly ? "" : "<th></th>"}
             </tr>
           </thead>
           <tbody>
@@ -2904,13 +2935,13 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
                   <td><strong>${stats.delayMin} min</strong></td>
                   <td>${request ? `Oui ${badge(request.status || "A valider")}` : "Non"}</td>
                   <td>${badge(request?.status || "A valider")}</td>
-                  <td class="delay-review-actions">
+                  ${readOnly ? "" : `<td class="delay-review-actions">
                     <button type="button" class="primary" data-delay-confirm data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}" data-delay-min="${stats.delayMin}">Valider</button>
                     <button type="button" class="outline-button punch-rectify-btn" data-punch-rectify data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}">Rectifier</button>
-                  </td>
+                  </td>`}
                 </tr>`;
               }).join("")
-              : `<tr><td colspan="10" class="empty-cell">${searchMissText("delay-inbox", "Aucun retard à valider sur cette période.")}</td></tr>`}
+              : `<tr><td colspan="${readOnly ? 9 : 10}" class="empty-cell">${searchMissText("delay-inbox", readOnly ? "Aucune demande de rectification sur cette période." : "Aucun retard à valider sur cette période.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -2918,14 +2949,14 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
   if (options.fold) {
     return `
     <details class="planning-fold" data-planning-fold="delays" data-guide="${options.guide || "planning-delays"}"${planningState.delaysOpen ? " open" : ""}>
-      <summary>Retards à valider <span class="hierarchy-result-count">${delayCount}</span></summary>
+      <summary>${inboxTitle} <span class="hierarchy-result-count">${delayCount}</span></summary>
       <div class="planning-fold-body">${delayBody}</div>
     </details>`;
   }
   return `
     <article class="card table-card page-spacer" data-guide="${options.guide || "team-delays"}">
       <div class="toolbar">
-        <h3>Retards à valider</h3>
+        <h3>${inboxTitle}</h3>
         <span class="hierarchy-result-count">${delayCount}</span>
       </div>
       ${delayBody}
@@ -3906,20 +3937,26 @@ async function loadTeamPunches(filters) {
     return loadPlanningPunches();
   }
   const planningWide = currentPage === "planning" && canLoadPlanningPunches();
-  if (!canViewTeamPunches() && !planningWide) {
+  const globalPage = (!filters || filters === globalFilters) && canLoadGlobalPunches();
+  if (!canViewTeamPunches() && !planningWide && !globalPage) {
     appData.teamPunches = [];
     return [];
   }
 
   const resolved = filters || (currentPage === "global" ? ensureGlobalFilters() : teamPunchFilters);
-  const scope = resolved.scope === "team"
-    ? "team"
-    : resolved.scope === "vacation"
-      ? "vacation"
-      : (isAdmin() || (currentPage === "planning" && (hasOrgWideAccess() || isPlanningVacationLead())) ? "all" : "team");
-  const profiles = scope === "vacation"
-    ? getPlanningProfiles("all")
-    : getTeamPunchProfiles(scope === "all" ? "all" : "team");
+  const globalBase = globalPage && !isAdmin();
+  const scope = globalBase
+    ? "vacation"
+    : resolved.scope === "team"
+      ? "team"
+      : resolved.scope === "vacation"
+        ? "vacation"
+        : (isAdmin() || (currentPage === "planning" && (hasOrgWideAccess() || isPlanningVacationLead())) ? "all" : "team");
+  const profiles = globalBase
+    ? getGlobalBaseProfiles()
+    : scope === "vacation"
+      ? getPlanningProfiles("all")
+      : getTeamPunchProfiles(scope === "all" ? "all" : "team");
   const userIds = resolved.userId
     ? [resolved.userId]
     : profiles.map((profile) => profile.id);
@@ -9583,10 +9620,12 @@ function canViewJournalTeam() {
 
 function getJournalProfiles() {
   if (hasOrgWideAccess()) return getTeamPunchProfiles("all");
-  if (hasDirectReports()) {
+  const vacationLead = isPlanningVacationLead();
+  if (vacationLead || hasDirectReports()) {
     const self = profileById(session?.user?.id);
     const seen = new Set();
-    return [self, ...getDescendantProfiles()].filter((profile) => {
+    const vacation = vacationLead ? getTeamPunchProfiles("all") : [];
+    return [self, ...vacation, ...getDescendantProfiles()].filter((profile) => {
       if (!profile?.id || seen.has(profile.id)) return false;
       seen.add(profile.id);
       return true;
@@ -9949,6 +9988,7 @@ function getJournalAuditRows() {
 }
 
 function renderJournalAuditCard() {
+  if (!canViewJournalAudit()) return "";
   const rows = filterTableRows("journal-audit", getJournalAuditRows(), (row) => [
     row.actor_email,
     auditTargetText(row),
@@ -9987,7 +10027,12 @@ function renderJournalAuditCard() {
 }
 
 async function loadJournalAudit() {
-  if (!canViewJournal() || !usesDatabase()) return;
+  if (!canViewJournalAudit()) {
+    appData.auditLog = [];
+    appData.journalAuditError = "";
+    return;
+  }
+  if (!usesDatabase()) return;
   const range = journalFilters.start && journalFilters.end ? journalFilters : getDefaultTeamPunchRange();
   try {
     const { data, error } = await supabaseClient
@@ -15615,14 +15660,20 @@ function isFrenchHolidayKey(dayKey) {
 function isAbsenceRateExcludedLeave(type) {
   const key = leaveTypeKey(type);
   const folded = foldAbsenceText(type);
-  if (key === "cp" || key === "recup" || key === "unpaid" || key === "suspension" || key === "maternity" || key === "paternity" || key === "travel") return true;
-  if (folded.includes("maladie") || folded.includes("sick")) return true;
+  if (key === "cp" || key === "recup" || key === "unpaid" || key === "suspension" || key === "maternity" || key === "travel") return true;
+  if ((folded.includes("maladie") || folded.includes("sick")) && (folded.includes("paye") || folded.includes("paid"))) return true;
   if (folded.includes("atrav") || folded.includes("accident")) return true;
   if (folded.includes("deplacement") || folded.includes("travel")) return true;
   if (folded.includes("deces") || folded.includes("death") || folded.includes("circoncision")) return true;
   if (folded.includes("operation conjoint") || folded.includes("operation du conjoint") || folded.includes("operation enfant")) return true;
   if (folded.includes("direction") && (folded.includes("paye") || folded.includes("conge"))) return true;
   return false;
+}
+
+function absenceRateCountsDay(profile, dayKey) {
+  if (isFrenchHolidayKey(dayKey)) return false;
+  if (!isWeekendDate(parseLocalDate(dayKey))) return true;
+  return Number(importedPlannedHours(profile?.id, dayKey)) > 0;
 }
 
 function absenceRatePlannedHours(profile, dayKey) {
@@ -15681,9 +15732,7 @@ function slotHoursOfKind(slots, kind) {
 
 function absenceRateDayContribution(profile, dayKey, dayLeaves, dayRow) {
   if (!profileActiveOnDay(profile, dayKey)) return { plannedHours: 0, absHours: 0 };
-  if (isWeekendDate(parseLocalDate(dayKey)) || isFrenchHolidayKey(dayKey)) {
-    return { plannedHours: 0, absHours: 0 };
-  }
+  if (!absenceRateCountsDay(profile, dayKey)) return { plannedHours: 0, absHours: 0 };
   const hours = absenceRatePlannedHours(profile, dayKey);
   if (hours <= 0) return { plannedHours: 0, absHours: 0 };
   const skipPlanned = dayLeaves.some((item) => isAbsenceRateExcludedLeave(item.type));
@@ -15772,7 +15821,7 @@ function buildGlobalAbsenceRows(profiles, range) {
     while (cursor <= end) {
       const dayKey = toDateKey(cursor);
       cursor.setDate(cursor.getDate() + 1);
-      if (isWeekendDate(parseLocalDate(dayKey)) || isFrenchHolidayKey(dayKey)) continue;
+      if (!absenceRateCountsDay(profile, dayKey)) continue;
       if (!profileActiveOnDay(profile, dayKey)) continue;
       const inPeriod = dayKey >= span.period.start && dayKey <= span.period.end;
       const inPrev = dayKey >= span.prev.start && dayKey <= span.prev.end;
@@ -16745,7 +16794,9 @@ async function loadCollection(key, { force = false } = {}) {
                 const ids = getPlanningProfiles("all").map((profile) => profile.id);
                 return ids.length ? ids : null;
               })()))
-            : undefined
+            : currentPage === "global" && !hasOrgWideAccess()
+              ? getGlobalBaseProfiles().map((profile) => profile.id)
+              : undefined
         );
       } else appData.teamLeaveRequests = [];
       break;
@@ -16768,7 +16819,7 @@ async function loadCollection(key, { force = false } = {}) {
           end: range.end
         };
       }
-      if (canViewTeamPunches() || (currentPage === "planning" && canLoadPlanningPunches())) {
+      if (canViewTeamPunches() || (currentPage === "planning" && canLoadPlanningPunches()) || canLoadGlobalPunches()) {
         await loadTeamPunches();
         teamPunchesInitialLoadDone = true;
     } else {
@@ -19206,7 +19257,7 @@ function bindPageEvents() {
     };
   }
 
-  if ((currentPage === "team-punches" || currentPage === "reports" || currentPage === "global" || currentPage === "planning") && canViewTeamPunches() && usesDatabase() && !teamPunchesInitialLoadDone) {
+  if ((currentPage === "team-punches" || currentPage === "reports" || currentPage === "global" || currentPage === "planning") && (canViewTeamPunches() || canLoadGlobalPunches()) && usesDatabase() && !teamPunchesInitialLoadDone) {
     teamPunchesInitialLoadDone = true;
     loadTeamPunches()
       .then(() => {

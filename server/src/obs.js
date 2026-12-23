@@ -178,10 +178,42 @@ function activeSeenAt(info) {
   return Number(info?.seenAt) || 0;
 }
 
+const COMPANY_TIME_ZONE = "Africa/Casablanca";
+const dailySeen = { day: "", ids: new Set() };
+let dailyRecorder = null;
+
+export function companyDayKey(now = Date.now()) {
+  return new Date(now).toLocaleDateString("en-CA", { timeZone: COMPANY_TIME_ZONE });
+}
+
+/** Appelé une fois par compte et par jour (fuseau société) pour persister le total du jour. */
+export function setDailyActiveRecorder(fn) {
+  dailyRecorder = typeof fn === "function" ? fn : null;
+}
+
+export function dailyActiveCount(now = Date.now()) {
+  return dailySeen.day === companyDayKey(now) ? dailySeen.ids.size : 0;
+}
+
+function noteDailyActive(id) {
+  const day = companyDayKey();
+  if (dailySeen.day !== day) {
+    dailySeen.day = day;
+    dailySeen.ids = new Set();
+  }
+  if (dailySeen.ids.has(id) || dailySeen.ids.size >= MAX_TRACKED_USERS) return;
+  dailySeen.ids.add(id);
+  if (!dailyRecorder) return;
+  Promise.resolve()
+    .then(() => dailyRecorder(id, day))
+    .catch((error) => logJson("warn", "daily-active-users", { err: error }));
+}
+
 /** Enregistre qu'un utilisateur authentifié vient d'être actif. */
 export function noteActiveUser(userId, moduleId = "") {
   const id = String(userId || "");
   if (!id) return;
+  noteDailyActive(id);
   const previous = activeUsers.get(id);
   const previousModule = typeof previous === "object" ? String(previous?.module || "") : "";
   const nextModule = MODULE_IDS.has(moduleId) ? moduleId : previousModule;
