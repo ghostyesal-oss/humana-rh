@@ -402,7 +402,7 @@ const IMPORTED_PROFILE_FIELDS = [
 async function loadProfiles() {
   const { rows } = await adminQuery(
     `select id, email, full_name, job_title, department, division_name, subdivision_name,
-            job_family, job_profile, matricule, hr_id, hired_at, manager_id,
+            job_family, job_profile, matricule, hr_id, hired_at, manager_id, manager_locked,
             left_at, employment_status, left_reason, phone, birth_date, birth_country,
             birth_region, birth_town_id, birth_place, nationality, marital_status, gender,
             identification_no, identification_expires_at, document_type, cin_number,
@@ -576,7 +576,7 @@ async function applyPlan(plan, existing) {
     if (!personId || !managerId || personId === managerId || String(personId).startsWith("new:")) continue;
     await adminQuery(
       `update public.profiles set manager_id = $1, updated_at = now()
-       where id = $2 and manager_id is distinct from $1`,
+       where id = $2 and manager_id is distinct from $1 and not manager_locked`,
       [managerId, personId]
     );
   }
@@ -651,7 +651,7 @@ async function doRun(trigger) {
       for (const item of plan.planned) {
         await adminQuery(
           `update public.profiles set manager_id = $1, updated_at = now()
-           where id = $2 and manager_id is distinct from $1`,
+           where id = $2 and manager_id is distinct from $1 and not manager_locked`,
           [item.managerId, item.id]
         );
       }

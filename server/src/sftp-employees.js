@@ -527,7 +527,7 @@ export function planEmployeeSync(incomingRows, existingRows, today = new Date().
     const person = byMatricule.get(String(item.matricule || "").toLowerCase());
     const manager = byMatricule.get(item.managerMatricule.toLowerCase());
     if (!person || !manager || manager.id === person.id) return;
-    if (person.manager_id === manager.id) return;
+    if (person.manager_id === manager.id || person.manager_locked) return;
     item.managerId = manager.id;
     if (item.action === "skip") {
       item.action = "update";
@@ -967,7 +967,7 @@ export function planManagerLinks(links, existingRows) {
       summary.unknown += 1;
       return;
     }
-    if (person.manager_id === manager.id) {
+    if (person.manager_id === manager.id || person.manager_locked) {
       summary.skip += 1;
       return;
     }

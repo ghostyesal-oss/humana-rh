@@ -14302,29 +14302,58 @@ async function savePlanningEntries(entries, { replaceFrom, replaceTo, replaceDat
     dataStamp.planningEntries = Date.now();
     return { imported: entries.length };
   }
-  const send = async (rows, { clearScope }) => {
+  const send = async (rows, replaceIds) => {
     const { data, error } = await supabaseClient.rpc("import_planning_entries", {
       entries: rows,
-      replace_from: clearScope ? replaceFrom : "",
-      replace_to: clearScope ? replaceTo : "",
-      replace_dates: clearScope ? dates : [],
-      replace_user_ids: clearScope ? ids : []
+      replace_from: replaceIds.length ? replaceFrom : "",
+      replace_to: replaceIds.length ? replaceTo : "",
+      replace_dates: replaceIds.length ? dates : [],
+      replace_user_ids: replaceIds
     });
     if (error) throw error;
     if (data && data.error) throw new Error(data.error.message || "Affectation planning refusée.");
   };
-  if (!entries.length) {
-    await send([], { clearScope: true });
-  } else {
-    const chunks = chunkPlanningEntries(entries, 1500);
-    for (let i = 0; i < chunks.length; i += 1) {
-      await send(chunks[i], { clearScope: i === 0 });
+  const batches = planningSaveBatches(entries, ids);
+  const failures = [];
+  let savedUsers = 0;
+  for (const batch of batches) {
+    try {
+      await send(batch.rows, batch.replaceIds);
+      savedUsers += batch.userIds.length;
+    } catch (error) {
+      failures.push({ count: batch.userIds.length, message: formatAppError(error) });
     }
   }
   invalidateDataKeys(["planningEntries"]);
   dataStamp.planningEntries = Date.now();
   if (reload) await loadPlanningEntries();
+  if (failures.length) {
+    const failedUsers = failures.reduce((total, item) => total + item.count, 0);
+    throw new Error(`Planning enregistré pour ${savedUsers} agent${savedUsers > 1 ? "s" : ""}, échec pour ${failedUsers} agent${failedUsers > 1 ? "s" : ""} (leur planning précédent est conservé) : ${failures[0].message}`);
+  }
   return { imported: entries.length };
+}
+
+function planningSaveBatches(entries, replaceIds, maxRows = 1500, maxUsers = 300) {
+  const clearIds = new Set(replaceIds);
+  const byUser = new Map(replaceIds.map((id) => [id, []]));
+  entries.forEach((row) => {
+    const uid = row.user_id || row.userId || "";
+    if (!byUser.has(uid)) byUser.set(uid, []);
+    byUser.get(uid).push(row);
+  });
+  const batches = [];
+  let current = null;
+  byUser.forEach((rows, uid) => {
+    if (!current || (current.userIds.length && (current.rows.length + rows.length > maxRows || current.userIds.length >= maxUsers))) {
+      current = { userIds: [], replaceIds: [], rows: [] };
+      batches.push(current);
+    }
+    current.userIds.push(uid);
+    if (clearIds.has(uid)) current.replaceIds.push(uid);
+    rows.forEach((row) => current.rows.push(row));
+  });
+  return batches.length ? batches : [{ userIds: [], replaceIds: [], rows: [] }];
 }
 
 async function applyMassShiftCode(profiles, shiftCode) {
@@ -19485,10 +19514,13 @@ function bindPageEvents() {
   });
   document.querySelector("#planning-tt-rotate")?.addEventListener("click", () => {
     withSoftPageReload(async () => {
-      await applyTtRotationMonth();
-      if (usesDatabase()) {
-        invalidateDataKeys(["planningEntries", "teamPunches", "teamLeave"]);
-        await loadPageData(currentPage, { force: false });
+      try {
+        await applyTtRotationMonth();
+      } finally {
+        if (usesDatabase()) {
+          invalidateDataKeys(["planningEntries", "teamPunches", "teamLeave"]);
+          await loadPageData(currentPage, { force: false });
+        }
       }
     }, { timeoutMs: 180000, label: "Rotation TT" });
   });
