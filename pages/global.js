@@ -12,19 +12,30 @@
     }
 
     H.ensureGlobalFilters();
+    const tab = H.globalReportTab === "absenteisme" ? "absenteisme" : "synthese";
+    const tabs = `
+      <div class="segmented global-report-tabs" role="tablist" aria-label="Vues du rapport">
+        <button type="button" class="planning-tab${tab === "synthese" ? " is-active" : ""}" data-global-tab="synthese" role="tab" aria-selected="${tab === "synthese" ? "true" : "false"}">Synthèse</button>
+        <button type="button" class="planning-tab${tab === "absenteisme" ? " is-active" : ""}" data-global-tab="absenteisme" role="tab" aria-selected="${tab === "absenteisme" ? "true" : "false"}">Absentéisme</button>
+      </div>`;
+
+    if (tab === "absenteisme") {
+      const data = H.buildAbsenteeismData();
+      return `
+        ${tabs}
+        <p class="data-note">Absentéisme · ${data.profiles.length} collaborateur${data.profiles.length > 1 ? "s" : ""} · Du ${H.formatDate(data.range.start)} au ${H.formatDate(data.range.end)}.</p>
+        ${H.renderAbsenteeismPanel()}`;
+    }
+
     const data = H.buildGlobalDashboardData();
     const deptOptions = typeof H.planningDeptOptions === "function" ? H.planningDeptOptions() : H.PLANNING_DEPTS;
     const dept = data.dept || H.globalFilters.dept || "all";
     const scope = H.globalFilters.scope || "all";
-    const people = typeof H.globalCollaboratorOptions === "function" ? H.globalCollaboratorOptions() : [];
-    const managers = typeof H.globalTeamManagerOptions === "function" ? H.globalTeamManagerOptions() : [];
     const scopeLabel = typeof H.globalScopeLabel === "function" ? H.globalScopeLabel() : "vue globale";
-    const personId = H.globalFilters.personId || "";
-    const managerId = H.globalFilters.managerId || "";
-    const roles = typeof H.globalRoleOptions === "function" ? H.globalRoleOptions() : [];
-    const role = H.globalFilters.role || "";
+    const scopeReady = typeof H.globalScopeHasSelection === "function" ? H.globalScopeHasSelection() : true;
 
     return `
+      ${tabs}
       <p class="data-note">Vacation : ${H.escapeHtml(data.deptLabel || "Tous")} · Périmètre : ${H.escapeHtml(scopeLabel)} · ${data.profiles.length} collaborateur${data.profiles.length > 1 ? "s" : ""} · Du ${H.formatDate(data.range.start)} au ${H.formatDate(data.range.end)}.</p>
       <details class="collapse-panel page-spacer"${H.isFilterPanelOpen("global") ? " open" : ""} data-filter-panel="global" data-guide="global-period">
         <summary>Filtres</summary>
@@ -45,37 +56,7 @@
                 <option value="role"${scope === "role" ? " selected" : ""}>Rôle</option>
               </select>
             </label>
-            ${scope === "role" ? `
-            <label>
-              Rôle
-              <select id="global-role" name="role">
-                <option value="">Choisir un rôle</option>
-                ${roles.length
-                  ? roles.map((item) => `
-                  <option value="${H.escapeHtml(item.id)}"${item.id === role ? " selected" : ""}>${H.escapeHtml(item.label)} (${item.count})</option>`).join("")
-                  : `<option value="" disabled>Aucun rôle dans cette vacation</option>`}
-              </select>
-            </label>` : ""}
-            ${scope === "person" ? `
-            <label>
-              Collaborateur
-              <select id="global-person" name="personId">
-                <option value="">Choisir un collaborateur</option>
-                ${people.map((profile) => `
-                  <option value="${profile.id}"${profile.id === personId ? " selected" : ""}>${H.escapeHtml(profile.full_name || "Sans nom")}</option>`).join("")}
-              </select>
-            </label>` : ""}
-            ${scope === "team" ? `
-            <label>
-              Manager d'équipe
-              <select id="global-manager" name="managerId">
-                <option value="">Choisir un manager</option>
-                ${managers.length
-                  ? managers.map((profile) => `
-                  <option value="${profile.id}"${profile.id === managerId ? " selected" : ""}>${H.escapeHtml(profile.full_name || "Sans nom")}</option>`).join("")
-                  : `<option value="" disabled>Aucun manager dans cette vacation</option>`}
-              </select>
-            </label>` : ""}
+            ${scope !== "all" && typeof H.renderGlobalScopeMultiFilter === "function" ? H.renderGlobalScopeMultiFilter() : ""}
             <label>
               Du
               <input type="date" name="start" value="${H.escapeHtml(data.range.start)}" required>
@@ -90,12 +71,8 @@
           </div>
         </form>
       </details>
-      ${scope === "person" && !personId
-        ? `<article class="card"><p class="empty-state">Choisissez un collaborateur pour afficher ses indicateurs.</p></article>`
-        : scope === "team" && !managerId
-          ? `<article class="card"><p class="empty-state">Choisissez un manager pour afficher le taux de son équipe.</p></article>`
-          : scope === "role" && !role
-            ? `<article class="card"><p class="empty-state">Choisissez un rôle pour afficher ses indicateurs.</p></article>`
+      ${scope !== "all" && !scopeReady
+        ? `<article class="card"><p class="empty-state">Choisissez au moins une valeur dans la liste pour afficher les indicateurs.</p></article>`
             : `${H.renderGlobalKpiCards(data)}
       <div class="global-charts-grid" data-guide="global-charts">
         ${H.renderGlobalDailyChart(data)}

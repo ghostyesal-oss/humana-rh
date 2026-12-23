@@ -6623,6 +6623,28 @@ tbody tr:hover td { background: var(--surface-2); }
   font-size: 12px;
 }
 
+.global-report-tabs {
+  margin: 0 0 var(--s4);
+}
+
+.absenteeism-kpi-grid {
+  margin-top: var(--s4);
+}
+
+.absenteeism-card .table-wrap {
+  max-height: min(72vh, 640px);
+}
+
+.absenteeism-table th,
+.absenteeism-table td {
+  white-space: nowrap;
+}
+
+.absenteeism-filter .hr-dropdown,
+#absenteeism-filter .hr-dropdown {
+  width: 100%;
+}
+
 .global-abs-table thead th {
   position: sticky;
   top: 0;
@@ -8179,6 +8201,10 @@ small { font-size: 11px; }
   padding: 0 8px;
   border-radius: 8px;
 }
+.planning-dept-dropdown .hr-dropdown__menu {
+  max-height: 280px;
+  overflow: auto;
+}
 .planning-dept-dropdown .hr-dropdown__menu label {
   display: flex;
   flex-direction: row;
@@ -8186,6 +8212,14 @@ small { font-size: 11px; }
   gap: 10px;
   font-size: 14px;
   font-weight: 500;
+}
+.planning-dept-dropdown .hr-dropdown__select-all {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--input-bg);
+  border-bottom: 1px solid var(--border);
+  font-weight: 700;
 }
 .planning-month {
   display: flex;

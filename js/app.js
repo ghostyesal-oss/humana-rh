@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h103";
+const PAGE_MODULE_REV = "h108";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -153,7 +153,9 @@ let bootstrapInFlight = null;
 let hierarchySearch = "";
 const expandedOrgNodes = new Set();
 let teamPunchFilters = { start: "", end: "", userId: "", scope: "all", detailView: "punches" };
-let globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "" };
+let globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "", personIds: [], managerIds: [], roles: [], scopeMenuOpen: false };
+let globalReportTab = "synthese";
+let absenteeismFilters = { bu: "", subBu: "", gender: "", job: "", group: "", types: [], typeMenuOpen: false, personId: "", managerId: "", role: "" };
 let dataRangeContext = "";
 let edsFilters = { start: "", end: "" };
 let teamPunchesInitialLoadDone = false;
@@ -168,7 +170,7 @@ let workStatusColumnEnabled = false;
 let journalFullscreen = false;
 let journalFullscreenListenerBound = false;
 let leaveCalendarMonth = null;
-let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false, detailOpen: false };
+let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, assignValueMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false, detailOpen: false };
 let planningLoadKey = "";
 let planningDataScoped = false;
 let planningModelMemo = { key: "", model: null };
@@ -2179,10 +2181,43 @@ function ensureGlobalFilters() {
   }
   globalFilters.scope = normalizeGlobalScope(globalFilters.scope);
   globalFilters.dept = normalizeGlobalDept(globalFilters.dept);
-  globalFilters.personId = String(globalFilters.personId || "");
-  globalFilters.managerId = String(globalFilters.managerId || "");
-  globalFilters.role = String(globalFilters.role || "").toLowerCase();
+  globalFilters.personIds = normalizeGlobalIdList(globalFilters.personIds, globalFilters.personId);
+  globalFilters.managerIds = normalizeGlobalIdList(globalFilters.managerIds, globalFilters.managerId);
+  globalFilters.roles = normalizeGlobalIdList(globalFilters.roles, globalFilters.role).map((item) => item.toLowerCase());
+  globalFilters.personId = globalFilters.personIds[0] || "";
+  globalFilters.managerId = globalFilters.managerIds[0] || "";
+  globalFilters.role = globalFilters.roles[0] || "";
+  globalFilters.scopeMenuOpen = Boolean(globalFilters.scopeMenuOpen);
   return globalFilters;
+}
+
+function normalizeGlobalIdList(list, fallback) {
+  const values = Array.isArray(list) ? list : [];
+  const normalized = [...new Set(values.map((item) => String(item || "").trim()).filter(Boolean))];
+  if (normalized.length) return normalized;
+  const single = String(fallback || "").trim();
+  return single ? [single] : [];
+}
+
+function globalScopeHasSelection() {
+  const filters = ensureGlobalFilters();
+  if (filters.scope === "person") return filters.personIds.length > 0;
+  if (filters.scope === "team") return filters.managerIds.length > 0;
+  if (filters.scope === "role") return filters.roles.length > 0;
+  return true;
+}
+
+function fillGlobalScopeSelection(scope = ensureGlobalFilters().scope) {
+  if (scope === "person") {
+    globalFilters.personIds = globalCollaboratorOptions().map((profile) => profile.id);
+  } else if (scope === "team") {
+    globalFilters.managerIds = globalTeamManagerOptions().map((profile) => profile.id);
+  } else if (scope === "role") {
+    globalFilters.roles = globalRoleOptions().map((item) => item.id);
+  }
+  globalFilters.personId = globalFilters.personIds[0] || "";
+  globalFilters.managerId = globalFilters.managerIds[0] || "";
+  globalFilters.role = globalFilters.roles[0] || "";
 }
 
 function normalizeGlobalScope(value) {
@@ -2261,19 +2296,18 @@ function getGlobalDashboardProfiles() {
   const pool = getGlobalPoolProfiles();
   const scope = getGlobalScope();
   if (scope === "person") {
-    const id = String(ensureGlobalFilters().personId || "");
-    return id ? pool.filter((profile) => profile.id === id) : [];
+    const ids = new Set(ensureGlobalFilters().personIds);
+    return ids.size ? pool.filter((profile) => ids.has(profile.id)) : [];
   }
   if (scope === "team") {
-    const managerId = String(ensureGlobalFilters().managerId || "");
-    if (!managerId) return [];
-    const reports = pool.filter((profile) => profile.manager_id === managerId);
-    const manager = pool.find((profile) => profile.id === managerId);
-    return manager ? [manager, ...reports.filter((profile) => profile.id !== managerId)] : reports;
+    const managerIds = ensureGlobalFilters().managerIds;
+    if (!managerIds.length) return [];
+    const selected = new Set(managerIds);
+    return pool.filter((profile) => selected.has(profile.id) || selected.has(profile.manager_id));
   }
   if (scope === "role") {
-    const role = ensureGlobalFilters().role;
-    return role ? pool.filter((profile) => globalProfileRole(profile) === role) : [];
+    const roles = new Set(ensureGlobalFilters().roles);
+    return roles.size ? pool.filter((profile) => roles.has(globalProfileRole(profile))) : [];
   }
   return pool;
 }
@@ -2281,18 +2315,106 @@ function getGlobalDashboardProfiles() {
 function globalScopeLabel() {
   const scope = getGlobalScope();
   if (scope === "person") {
-    const name = profileById(ensureGlobalFilters().personId)?.full_name;
-    return name ? `collaborateur · ${name}` : "collaborateur";
+    const names = ensureGlobalFilters().personIds.map((id) => profileById(id)?.full_name).filter(Boolean);
+    if (!names.length) return "collaborateur";
+    return names.length === 1 ? `collaborateur · ${names[0]}` : `${names.length} collaborateurs`;
   }
   if (scope === "team") {
-    const name = profileById(ensureGlobalFilters().managerId)?.full_name;
-    return name ? `équipe de ${name}` : "équipe";
+    const names = ensureGlobalFilters().managerIds.map((id) => profileById(id)?.full_name).filter(Boolean);
+    if (!names.length) return "équipe";
+    return names.length === 1 ? `équipe de ${names[0]}` : `${names.length} équipes`;
   }
   if (scope === "role") {
-    const role = ensureGlobalFilters().role;
-    return role ? `rôle · ${globalRoleLabel(role)}` : "rôle";
+    const roles = ensureGlobalFilters().roles;
+    if (!roles.length) return "rôle";
+    return roles.length === 1 ? `rôle · ${globalRoleLabel(roles[0])}` : `${roles.length} rôles`;
   }
   return "vue globale";
+}
+
+function globalScopeMultiLabel(scope = getGlobalScope()) {
+  const filters = ensureGlobalFilters();
+  if (scope === "person") {
+    const total = globalCollaboratorOptions().length;
+    if (!filters.personIds.length) return "Choisir des collaborateurs";
+    if (filters.personIds.length === total) return "Tous les collaborateurs";
+    if (filters.personIds.length === 1) return profileById(filters.personIds[0])?.full_name || "1 collaborateur";
+    return `${filters.personIds.length} collaborateurs`;
+  }
+  if (scope === "team") {
+    const total = globalTeamManagerOptions().length;
+    if (!filters.managerIds.length) return "Choisir des équipes";
+    if (filters.managerIds.length === total) return "Toutes les équipes";
+    if (filters.managerIds.length === 1) return profileById(filters.managerIds[0])?.full_name || "1 équipe";
+    return `${filters.managerIds.length} équipes`;
+  }
+  if (scope === "role") {
+    const total = globalRoleOptions().length;
+    if (!filters.roles.length) return "Choisir des rôles";
+    if (filters.roles.length === total) return "Tous les rôles";
+    if (filters.roles.length === 1) return globalRoleLabel(filters.roles[0]);
+    return `${filters.roles.length} rôles`;
+  }
+  return "";
+}
+
+function renderMultiSelectAll(selectedCount, total) {
+  if (!total) return "";
+  const all = selectedCount === total;
+  return `
+    <label class="hr-dropdown__select-all">
+      <input type="checkbox" data-multi-select-all${all ? " checked" : ""}>
+      <span>Tout sélectionner</span>
+    </label>`;
+}
+
+function syncMultiSelectAll(root) {
+  const box = root?.querySelector("[data-multi-select-all]");
+  if (!box) return;
+  const items = [...root.querySelectorAll('input[type="checkbox"]:not([data-multi-select-all]):not(:disabled)')];
+  const checked = items.filter((input) => input.checked).length;
+  box.checked = items.length > 0 && checked === items.length;
+  box.indeterminate = checked > 0 && checked < items.length;
+}
+
+function applyMultiSelectAllChange(root, event) {
+  const box = event.target;
+  if (!box || !box.matches?.("[data-multi-select-all]")) return false;
+  root.querySelectorAll('input[type="checkbox"]:not([data-multi-select-all]):not(:disabled)').forEach((input) => {
+    input.checked = box.checked;
+  });
+  box.indeterminate = false;
+  return true;
+}
+
+function renderGlobalScopeMultiFilter() {
+  const scope = getGlobalScope();
+  if (scope === "all") return "";
+  const open = Boolean(ensureGlobalFilters().scopeMenuOpen);
+  const title = scope === "person" ? "Collaborateur" : scope === "team" ? "Manager d'équipe" : "Rôle";
+  const name = scope === "person" ? "personIds" : scope === "team" ? "managerIds" : "roles";
+  const selected = new Set(scope === "person" ? globalFilters.personIds : scope === "team" ? globalFilters.managerIds : globalFilters.roles);
+  const options = scope === "person"
+    ? globalCollaboratorOptions().map((profile) => ({ id: profile.id, label: profile.full_name || "Sans nom" }))
+    : scope === "team"
+      ? globalTeamManagerOptions().map((profile) => ({ id: profile.id, label: profile.full_name || "Sans nom" }))
+      : globalRoleOptions().map((item) => ({ id: item.id, label: `${item.label} (${item.count})` }));
+  return `
+    <label class="planning-dept-filter">
+      ${title}
+      <div class="hr-dropdown planning-dept-dropdown${open ? " is-open" : ""}" data-global-scope-dropdown>
+        <button type="button" class="hr-dropdown__toggle" data-global-scope-toggle aria-expanded="${open ? "true" : "false"}" aria-haspopup="listbox">
+          <span>${escapeHtml(globalScopeMultiLabel(scope))}</span>
+        </button>
+        <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
+          ${options.length ? `${renderMultiSelectAll(options.filter((item) => selected.has(item.id)).length, options.length)}${options.map((item) => `
+            <label>
+              <input type="checkbox" name="${name}" value="${escapeHtml(item.id)}"${selected.has(item.id) ? " checked" : ""}>
+              <span>${escapeHtml(item.label)}</span>
+            </label>`).join("")}` : `<p class="hierarchy-meta">Aucune valeur dans cette vacation</p>`}
+        </div>
+      </div>
+    </label>`;
 }
 
 function globalProfileRole(profile) {
@@ -13140,6 +13262,7 @@ function renderPlanningDeptFilter() {
           <span data-planning-dept-summary>${escapeHtml(planningDeptFilterLabel())}</span>
         </button>
         <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
+          ${choices.length ? renderMultiSelectAll(!selected.length || selected.length === choices.length ? choices.length : selected.length, choices.length) : ""}
           ${choices.map((id) => {
             const label = PLANNING_DEPTS.find((item) => item.id === id)?.label || id.toUpperCase();
             const checked = !selected.length || selected.includes(id);
@@ -14052,33 +14175,45 @@ function planningRndBuOptions() {
 }
 
 function planningAssignShowsRndBu(scope, scopeValue) {
-  return (scope === "department" || scope === "shift") && String(scopeValue || "") === "rnd";
+  const values = Array.isArray(scopeValue) ? scopeValue : [scopeValue];
+  return (scope === "department" || scope === "shift") && values.map((item) => String(item || "")).includes("rnd");
+}
+
+function planningAssignSelectedValues(dataOrAssign) {
+  if (dataOrAssign && typeof dataOrAssign.getAll === "function") {
+    return [...new Set(dataOrAssign.getAll("scope_value").map((item) => String(item || "").trim()).filter(Boolean))];
+  }
+  const assign = dataOrAssign || {};
+  if (Array.isArray(assign.scopeValues)) {
+    return [...new Set(assign.scopeValues.map((item) => String(item || "").trim()).filter(Boolean))];
+  }
+  const single = String(assign.scopeValue || "").trim();
+  return single ? [single] : [];
 }
 
 function resolvePlanningAssignProfiles(data) {
   const all = getPlanningProfiles("all");
   const scope = String(data.get("scope") || "shift");
-  const value = String(data.get("scope_value") || "");
+  const values = planningAssignSelectedValues(data);
   const bu = String(data.get("bu") || "");
   const inRndBu = (profile) => {
-    if (!planningAssignShowsRndBu(scope, value) || !bu || bu === "all") return true;
+    if (planningDeptOf(profile) !== "rnd") return true;
+    if (!planningAssignShowsRndBu(scope, values) || !bu || bu === "all") return true;
     if (bu === "__none__") return !planningProfileBu(profile);
     return planningBuKey(planningProfileBu(profile)) === planningBuKey(bu);
   };
-  if (scope === "shift") {
-    if (!value || value === "all") return all;
-    return all.filter((profile) => planningDeptOf(profile) === value && inRndBu(profile));
-  }
-  if (scope === "department") {
-    if (!value || value === "all") return all;
-    return all.filter((profile) => planningDeptOf(profile) === value && inRndBu(profile));
+  if (!values.length) return [];
+  if (scope === "shift" || scope === "department") {
+    const selected = new Set(values);
+    return all.filter((profile) => selected.has(planningDeptOf(profile)) && inRndBu(profile));
   }
   if (scope === "manager") {
-    return all.filter((profile) => profile.manager_id === value);
+    const selected = new Set(values);
+    return all.filter((profile) => selected.has(profile.manager_id));
   }
   if (scope === "collaborator") {
-    if (!value) return [];
-    return all.filter((profile) => profile.id === value);
+    const selected = new Set(values);
+    return all.filter((profile) => selected.has(profile.id));
   }
   return all;
 }
@@ -14946,27 +15081,29 @@ function renderPlanningAssignPanel() {
   const scope = assign.scope === "shift" || !assign.scope ? "department" : assign.scope;
   const lists = planningAssignScopeLists();
   const cibles = planningAssignCibleOptions();
-  const scopeValue = assign.scopeValue || ((scope === "shift" || scope === "department") ? (trafficVacationDept() || cibles[0]?.id || "cs") : "");
-  let valueOptions = "";
-  let selectedCible = scopeValue;
-  if (scope === "shift" || scope === "department") {
-    selectedCible = cibles.some((item) => item.id === scopeValue)
-      ? scopeValue
-      : (trafficVacationDept() || cibles[0]?.id || "cs");
-    valueOptions = cibles.map((item) => `<option value="${item.id}"${item.id === selectedCible ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("");
-  } else if (scope === "collaborator") {
-    const selectedPerson = lists.people.some((item) => item.id === scopeValue)
-      ? scopeValue
-      : (lists.people[0]?.id || "");
-    valueOptions = lists.people.length
-      ? lists.people.map((item) => `<option value="${item.id}"${item.id === selectedPerson ? " selected" : ""}>${escapeHtml(item.full_name || "Collaborateur")}</option>`).join("")
-      : `<option value="">Aucun collaborateur</option>`;
-  } else {
-    valueOptions = lists.managers.length
-      ? lists.managers.map((item) => `<option value="${item.id}"${item.id === scopeValue ? " selected" : ""}>${escapeHtml(item.full_name)}</option>`).join("")
-      : `<option value="">Aucun manager</option>`;
-  }
-  const showRndBu = planningAssignShowsRndBu(scope, selectedCible);
+  const fallbackValue = (scope === "shift" || scope === "department")
+    ? (trafficVacationDept() || cibles[0]?.id || "cs")
+    : scope === "collaborator"
+      ? (lists.people[0]?.id || "")
+      : (lists.managers[0]?.id || "");
+  const selectedValues = planningAssignSelectedValues(assign);
+  const chosen = selectedValues.length ? selectedValues : (fallbackValue ? [fallbackValue] : []);
+  const selectedSet = new Set(chosen);
+  const valueChoices = (scope === "shift" || scope === "department")
+    ? cibles.map((item) => ({ id: item.id, label: item.label }))
+    : scope === "collaborator"
+      ? lists.people.map((item) => ({ id: item.id, label: item.full_name || "Collaborateur" }))
+      : lists.managers.map((item) => ({ id: item.id, label: item.full_name || "Manager" }));
+  const selectedLabels = valueChoices.filter((item) => selectedSet.has(item.id)).map((item) => item.label);
+  const valueSummary = !selectedLabels.length
+    ? "Choisir"
+    : selectedLabels.length === valueChoices.length
+      ? (scope === "collaborator" ? "Tous les collaborateurs" : scope === "manager" ? "Toutes les équipes" : "Toutes les cibles")
+      : selectedLabels.length === 1
+        ? selectedLabels[0]
+        : `${selectedLabels.length} sélection${selectedLabels.length > 1 ? "s" : ""}`;
+  const valueMenuOpen = Boolean(planningState.assignValueMenuOpen);
+  const showRndBu = planningAssignShowsRndBu(scope, chosen);
   const rndBus = showRndBu ? planningRndBuOptions() : [];
   const rndHasEmptyBu = showRndBu && getPlanningProfiles("rnd").some((profile) => !planningProfileBu(profile));
   const selectedBu = rndBus.some((name) => planningBuKey(name) === planningBuKey(assign.bu))
@@ -14991,9 +15128,20 @@ function renderPlanningAssignPanel() {
               <option value="collaborator"${scope === "collaborator" ? " selected" : ""}>Collaborateur</option>
             </select>
           </label>
-          <label>
+          <label class="planning-dept-filter">
             ${scope === "collaborator" ? "Collaborateur" : "Cible"}
-            <select name="scope_value" id="planning-assign-value">${valueOptions}</select>
+            <div class="hr-dropdown planning-dept-dropdown${valueMenuOpen ? " is-open" : ""}" data-planning-assign-dropdown>
+              <button type="button" class="hr-dropdown__toggle" data-planning-assign-toggle aria-expanded="${valueMenuOpen ? "true" : "false"}" aria-haspopup="listbox">
+                <span>${escapeHtml(valueSummary)}</span>
+              </button>
+              <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
+                ${valueChoices.length ? `${renderMultiSelectAll(selectedLabels.length, valueChoices.length)}${valueChoices.map((item) => `
+                  <label>
+                    <input type="checkbox" name="scope_value" value="${escapeHtml(item.id)}"${selectedSet.has(item.id) ? " checked" : ""}>
+                    <span>${escapeHtml(item.label)}</span>
+                  </label>`).join("")}` : `<p class="hierarchy-meta">Aucune valeur</p>`}
+              </div>
+            </div>
           </label>
         </div>
         ${showRndBu ? `
@@ -16431,6 +16579,632 @@ function renderGlobalAbsenceTable(data) {
     </article>`;
 }
 
+const ABSENCE_REPORT_GROUPS = [
+  { codes: ["ABS INJUST", "ABS INJUSTIFIER", "ABS INJUSTIFIE", "ABS INJUSTIFIEE"], group: "Other" },
+  { codes: ["ABS JUST", "ABS JUSTTIFIER", "ABS JUSTIFIER", "ABS JUSTIFIEE", "Absence justifiée"], group: "Sickness & WA" },
+  { codes: ["Circoncision"], group: "Family event" },
+  { codes: ["Conge_Maternite", "Conge Maternite", "Congé maternité"], group: "Maternity / Paternity" },
+  { codes: ["Conges_Paternite", "Conges Paternite", "Congé paternité"], group: "Maternity / Paternity" },
+  { codes: ["Congés_Payés", "Congés Payés", "Congés payés"], group: "Other" },
+  { codes: ["Congés_Payés Responsable Département", "Congés Payés Responsable Département", "Congés payés responsable département"], group: "Other" },
+  { codes: ["Congés_Payés_Management", "Congés Payés Management", "Congés payés management"], group: "Other" },
+  { codes: ["Décès 2 Jours", "Décès — 2 jours"], group: "Family event" },
+  { codes: ["Décès 3 Jours", "Décès — 3 jours"], group: "Family event" },
+  { codes: ["DEPART", "Départ anticipé"], group: "Other" },
+  { codes: ["Déplacement"], group: "Other" },
+  { codes: ["Mariage salarié", "Mariage du salarié"], group: "Family event" },
+  { codes: ["MISE A PIED", "Mise à pied"], group: "Other" },
+  { codes: ["Opération conjoint / Enfant", "Opération du conjoint / enfant"], group: "Other" },
+  { codes: ["Permission manager"], group: "Other" },
+  { codes: ["Récupération"], group: "Other" },
+  { codes: ["RETARD", "Retard"], group: "Other" },
+  { codes: ["Sans_Solde", "Sans Solde", "Congé Sans Solde", "Congé sans solde"], group: "Other" },
+  { codes: ["Télétravail"], group: "Other" },
+  { codes: ["Congé maladie payé", "Congé maladie"], group: "Sickness & WA" }
+];
+
+const ABSENCE_REPORT_TYPE_OPTIONS = [
+  { id: "CP", label: "CP · Congés payés" },
+  { id: "TT", label: "TT · Télétravail" },
+  { id: "RC", label: "RC · Récupération" },
+  { id: "AJ", label: "AJ · Absence justifiée" },
+  { id: "AI", label: "AI · Absence injustifiée" },
+  { id: "RE", label: "RE · Retard" },
+  { id: "DP", label: "DP · Départ" },
+  { id: "MA", label: "MA · Maternité" },
+  { id: "PA", label: "PA · Paternité" },
+  { id: "SS", label: "SS · Sans solde" },
+  { id: "DE", label: "DE · Déplacement" },
+  { id: "MP", label: "MP · Mise à pied" },
+  { id: "SP", label: "SP · Événement familial" }
+];
+
+const PLANNING_KIND_ABSENCE_TYPE = {
+  CP: "Congés Payés",
+  TT: "Télétravail",
+  RC: "Récupération",
+  AJ: "ABS JUSTTIFIER",
+  AI: "ABS INJUSTIFIER",
+  RE: "RETARD",
+  DP: "DEPART",
+  MA: "Conge Maternite",
+  PA: "Conges Paternite",
+  SS: "Congé Sans Solde",
+  DE: "Déplacement",
+  MP: "MISE A PIED",
+  SP: "Décès 2 Jours"
+};
+
+function foldAbsenceReportKey(value) {
+  return foldAbsenceText(value).replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function absenceReportGroup(type) {
+  const needle = foldAbsenceReportKey(type);
+  if (!needle) return "";
+  let best = null;
+  ABSENCE_REPORT_GROUPS.forEach((entry) => {
+    entry.codes.forEach((code) => {
+      const key = foldAbsenceReportKey(code);
+      if (!key) return;
+      if (needle === key || needle.includes(key)) {
+        if (!best || key.length > best.length) best = { length: key.length, group: entry.group };
+      }
+    });
+  });
+  return best?.group || "";
+}
+
+function absenceReportTypeCode(type) {
+  const folded = foldAbsenceReportKey(type);
+  if (folded.includes("permission manager")) return "AJ";
+  if (folded.includes("maladie")) return "AJ";
+  return planningLeaveCode(type) || "";
+}
+
+function absenceGenderLabel(value) {
+  const folded = String(value || "").trim().toLowerCase();
+  if (!folded) return "—";
+  if (["m", "mr", "male", "homme", "masculin", "h"].includes(folded)) return "Homme";
+  if (["f", "mme", "female", "femme", "feminin", "féminin"].includes(folded)) return "Femme";
+  return String(value).trim();
+}
+
+const ABSENCE_WORK_DAY_HOURS = 8;
+
+function absenceHoursToDays(hours) {
+  const amount = Number(hours) || 0;
+  if (!(amount > 0)) return 0;
+  return amount / ABSENCE_WORK_DAY_HOURS;
+}
+
+function absenceMinutesToDays(minutes) {
+  return absenceHoursToDays((Number(minutes) || 0) / 60);
+}
+
+function formatAbsenceDuration(value) {
+  const amount = Math.round((Number(value) || 0) * 100) / 100;
+  return String(amount);
+}
+
+function absenceMonthLabel(dayKey) {
+  const date = parseLocalDate(dayKey);
+  if (!date || Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("fr-FR", { month: "long" });
+}
+
+function ensureAbsenteeismFilters() {
+  const filters = absenteeismFilters || {};
+  absenteeismFilters = {
+    bu: String(filters.bu || ""),
+    subBu: String(filters.subBu || ""),
+    gender: String(filters.gender || ""),
+    job: String(filters.job || ""),
+    group: String(filters.group || ""),
+    types: Array.isArray(filters.types) ? filters.types.map((item) => String(item || "")).filter(Boolean) : [],
+    typeMenuOpen: Boolean(filters.typeMenuOpen),
+    personId: String(filters.personId || ""),
+    managerId: String(filters.managerId || ""),
+    role: String(filters.role || "").toLowerCase()
+  };
+  return absenteeismFilters;
+}
+
+function absenteeismPlannedHours(profile, dayKey) {
+  return absenceRatePlannedHours(profile, dayKey) || Number(getActiveShift(profile, dayKey).plannedHours || 8) || 8;
+}
+
+function absenceLeaveDurationInRange(profile, item, range) {
+  const start = leaveDateKey(item.start || item.start_date);
+  const end = leaveDateKey(item.end || item.end_date || item.start || item.start_date) || start;
+  if (!start) return 0;
+  const covered = leaveCoveredDayKeys(item, null);
+  const overlap = leaveCoveredDayKeys(item, range);
+  if (!overlap.length) return 0;
+  const unit = String(item.unit || "").toLowerCase();
+  const half = String(item.halfDay || item.half_day || "").trim();
+  if (leaveUnitIsHours(item) || absenceReportTypeCode(item.type) === "RE" || absenceReportTypeCode(item.type) === "DP") {
+    const hours = Number(item.hours) > 0 ? Number(item.hours) : edsLeaveHours(item);
+    const share = covered.length ? overlap.length / covered.length : 1;
+    return absenceHoursToDays(hours * share);
+  }
+  if (unit === "half" || half) return overlap.includes(start) || overlap.includes(end) ? 0.5 : 0;
+  const fullyInside = start >= range.start && end <= range.end;
+  if (fullyInside && Number(item.days) > 0) return Number(item.days);
+  const working = overlap.filter((dayKey) => isWorkingDayKey(dayKey, profile) && profileActiveOnDay(profile, dayKey));
+  if (working.length) return working.length;
+  return Number(item.days) > 0 ? Number(item.days) : overlap.length;
+}
+
+function leaveOverlapsRange(item, range) {
+  const start = leaveDateKey(item.start || item.start_date);
+  const end = leaveDateKey(item.end || item.end_date || item.start || item.start_date) || start;
+  return Boolean(start && end && start <= range.end && end >= range.start);
+}
+
+function absenteeismPersonFields(profile) {
+  const manager = profileById(profile.manager_id);
+  return {
+    userId: profile.id,
+    name: profile.full_name || "Collaborateur",
+    personalId: getProfileMatricule(profile.id) || profile.matricule || "—",
+    company: profile.org_unit_name || "—",
+    location: profile.city || "—",
+    bu: profile.division_name || "—",
+    subBu: profile.subdivision_name || "—",
+    job: profile.job_title || "—",
+    profile: profile.job_profile || profile.job_family || globalRoleLabel(globalProfileRole(profile)) || "—",
+    gender: absenceGenderLabel(profile.gender),
+    genderKey: String(profile.gender || "").trim(),
+    managerId: profile.manager_id || "",
+    managerName: manager?.full_name || "",
+    role: globalProfileRole(profile),
+    jobTitle: profile.job_title || ""
+  };
+}
+
+function makeAbsenteeismRow(profile, payload) {
+  const start = payload.start;
+  return {
+    ...absenteeismPersonFields(profile),
+    year: String(start || "").slice(0, 4) || "—",
+    month: absenceMonthLabel(start),
+    workedDays: 0,
+    start,
+    end: payload.end || start,
+    type: payload.type,
+    typeCode: absenceReportTypeCode(payload.type),
+    group: absenceReportGroup(payload.type) || "—",
+    duration: Math.round((Number(payload.duration) || 0) * 100) / 100,
+    source: payload.source || "leave"
+  };
+}
+
+function countAbsenteeismWorkedDays(profile, range, dailyRows) {
+  return (dailyRows || []).filter((row) => (
+    row.userId === profile.id
+    && row.dayKey >= range.start
+    && row.dayKey <= range.end
+    && row.hasStarted
+    && profileActiveOnDay(profile, row.dayKey)
+  )).length;
+}
+
+function getAbsenteeismProfiles() {
+  const filters = ensureAbsenteeismFilters();
+  const global = ensureGlobalFilters();
+  let profiles = getGlobalPoolProfiles();
+  if (filters.bu) profiles = profiles.filter((profile) => String(profile.division_name || "") === filters.bu);
+  if (filters.subBu) profiles = profiles.filter((profile) => String(profile.subdivision_name || "") === filters.subBu);
+  if (filters.role) profiles = profiles.filter((profile) => globalProfileRole(profile) === filters.role);
+  if (filters.managerId) {
+    profiles = profiles.filter((profile) => profile.id === filters.managerId || profile.manager_id === filters.managerId);
+  }
+  if (filters.personId) profiles = profiles.filter((profile) => profile.id === filters.personId);
+  if (filters.gender) {
+    profiles = profiles.filter((profile) => absenceGenderLabel(profile.gender) === filters.gender);
+  }
+  if (filters.job) profiles = profiles.filter((profile) => String(profile.job_title || "") === filters.job);
+  return profiles;
+}
+
+function absenteeismFilterOptions(profiles) {
+  const list = profiles || getGlobalPoolProfiles();
+  const unique = (values) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+  return {
+    bu: unique(list.map((profile) => profile.division_name || "")),
+    subBu: unique(list.map((profile) => profile.subdivision_name || "")),
+    jobs: unique(list.map((profile) => profile.job_title || "")),
+    genders: unique(list.map((profile) => absenceGenderLabel(profile.gender)).filter((item) => item && item !== "—")),
+    managers: globalTeamManagerOptions(),
+    people: list.slice().sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "", "fr")),
+    roles: globalRoleOptions(),
+    groups: ["Other", "Sickness & WA", "Family event", "Maternity / Paternity"]
+  };
+}
+
+function buildAbsenteeismRows(profiles, range) {
+  const leaves = collectApprovedLeaves();
+  const dailyRows = summarizeTeamPunchesByDay(appData.teamPunches || [], range.start, range.end);
+  const dailyMap = indexDailyPunches(dailyRows);
+  const rows = [];
+  const covered = new Set();
+
+  (profiles || []).forEach((profile) => {
+    leaves.forEach((item) => {
+      const userId = item.userId || item.user_id;
+      if (userId !== profile.id || !leaveOverlapsRange(item, range)) return;
+      const duration = absenceLeaveDurationInRange(profile, item, range);
+      if (!(duration > 0)) return;
+      const start = leaveDateKey(item.start || item.start_date);
+      const end = leaveDateKey(item.end || item.end_date || start) || start;
+      const clippedStart = start < range.start ? range.start : start;
+      const clippedEnd = end > range.end ? range.end : end;
+      rows.push(makeAbsenteeismRow(profile, {
+        start: clippedStart,
+        end: clippedEnd,
+        type: item.type || item.leave_type || "Absence",
+        duration,
+        source: "leave"
+      }));
+      leaveCoveredDayKeys(item, range).forEach((dayKey) => {
+        covered.add(`${profile.id}|${dayKey}|${absenceReportTypeCode(item.type) || foldAbsenceReportKey(item.type)}`);
+      });
+    });
+
+    const cursor = parseLocalDate(range.start);
+    const last = parseLocalDate(range.end);
+    if (Number.isNaN(cursor.getTime()) || Number.isNaN(last.getTime())) return;
+    while (cursor <= last) {
+      const dayKey = toDateKey(cursor);
+      cursor.setDate(cursor.getDate() + 1);
+      if (!profileActiveOnDay(profile, dayKey)) continue;
+      const dayLeaves = leavesForDay(leaves, profile.id, dayKey);
+      const dayRow = dailyMap.get(`${profile.id}|${dayKey}`) || null;
+      const slots = planningDaySlots(profile.id, dayKey);
+      const planned = absenteeismPlannedHours(profile, dayKey);
+
+      slots.forEach((slot) => {
+        const kind = String(slot.kind || "").toUpperCase();
+        const type = PLANNING_KIND_ABSENCE_TYPE[kind];
+        if (!type) return;
+        const key = `${profile.id}|${dayKey}|${kind}`;
+        if (covered.has(key)) return;
+        if (dayLeaves.some((item) => absenceReportTypeCode(item.type) === kind)) return;
+        const hours = Number(slot.hours) || ABSENCE_WORK_DAY_HOURS;
+        const duration = Math.min(1, absenceHoursToDays(hours) || 1);
+        rows.push(makeAbsenteeismRow(profile, { start: dayKey, end: dayKey, type, duration, source: "planning" }));
+        covered.add(key);
+      });
+
+      const hasRetard = dayLeaves.some((item) => absenceReportTypeCode(item.type) === "RE") || covered.has(`${profile.id}|${dayKey}|RE`);
+      const hasDepart = dayLeaves.some((item) => absenceReportTypeCode(item.type) === "DP") || covered.has(`${profile.id}|${dayKey}|DP`);
+      if (dayRow && !hasRetard) {
+        const stats = analyzeWorkedDay(dayRow, profile);
+        if (stats.delayMin > 0 && planned > 0) {
+          rows.push(makeAbsenteeismRow(profile, {
+            start: dayKey,
+            end: dayKey,
+            type: "RETARD",
+            duration: absenceMinutesToDays(stats.delayMin),
+            source: "punch"
+          }));
+        }
+      }
+      if (dayRow && !hasDepart) {
+        const earlyMin = earlyLeaveMinutes(dayRow, profile);
+        if (earlyMin > 0 && planned > 0) {
+          rows.push(makeAbsenteeismRow(profile, {
+            start: dayKey,
+            end: dayKey,
+            type: "DEPART",
+            duration: absenceMinutesToDays(earlyMin),
+            source: "punch"
+          }));
+        }
+      }
+      const hasUnjust = dayLeaves.some((item) => absenceReportTypeCode(item.type) === "AI") || covered.has(`${profile.id}|${dayKey}|AI`);
+      if (!hasUnjust && isUnjustifiedAbsenceDay(profile, dayKey, { dayRow, dayLeaves, slots })) {
+        rows.push(makeAbsenteeismRow(profile, {
+          start: dayKey,
+          end: dayKey,
+          type: "ABS INJUSTIFIER",
+          duration: 1,
+          source: "punch"
+        }));
+      }
+    }
+  });
+
+  const worked = new Map();
+  (profiles || []).forEach((profile) => {
+    worked.set(profile.id, countAbsenteeismWorkedDays(profile, range, dailyRows));
+  });
+  return rows
+    .map((row) => ({ ...row, workedDays: worked.get(row.userId) || 0 }))
+    .sort((a, b) => String(b.start).localeCompare(String(a.start)) || String(a.name).localeCompare(String(b.name), "fr"));
+}
+
+function filterAbsenteeismRows(rows) {
+  const filters = ensureAbsenteeismFilters();
+  return (rows || []).filter((row) => {
+    if (filters.group && row.group !== filters.group) return false;
+    if (filters.types.length) {
+      const hit = filters.types.includes(row.typeCode) || filters.types.includes(foldAbsenceReportKey(row.type));
+      if (!hit) return false;
+    }
+    return true;
+  });
+}
+
+function buildAbsenteeismData() {
+  const range = getGlobalFilterRange();
+  const pool = getGlobalPoolProfiles();
+  const profiles = getAbsenteeismProfiles();
+  const allRows = buildAbsenteeismRows(profiles, range);
+  const rows = filterAbsenteeismRows(allRows);
+  const duration = rows.reduce((sum, row) => sum + (Number(row.duration) || 0), 0);
+  const people = new Set(rows.map((row) => row.userId));
+  const byGroup = {
+    Other: 0,
+    "Sickness & WA": 0,
+    "Family event": 0,
+    "Maternity / Paternity": 0
+  };
+  rows.forEach((row) => {
+    if (byGroup[row.group] != null) byGroup[row.group] += Number(row.duration) || 0;
+  });
+  return {
+    range,
+    profiles,
+    rows,
+    allRows,
+    options: absenteeismFilterOptions(pool),
+    kpis: {
+      occurrences: rows.length,
+      duration,
+      people: people.size,
+      delays: rows.filter((row) => row.typeCode === "RE").length,
+      telework: rows.filter((row) => row.typeCode === "TT").length,
+      byGroup
+    }
+  };
+}
+
+function absenteeismTypeFilterLabel() {
+  const selected = ensureAbsenteeismFilters().types;
+  if (!selected.length || selected.length === ABSENCE_REPORT_TYPE_OPTIONS.length) return "Tous les types";
+  return selected.map((id) => ABSENCE_REPORT_TYPE_OPTIONS.find((item) => item.id === id)?.label || id).join(", ");
+}
+
+function absenteeismTypeChecked(id, types = ensureAbsenteeismFilters().types) {
+  return !types.length || types.includes(id);
+}
+
+function absenteeismSelectedTypes(root) {
+  const checked = [...(root?.querySelectorAll('input[name="absence-type"]:checked') || [])].map((input) => input.value);
+  if (!checked.length || checked.length === ABSENCE_REPORT_TYPE_OPTIONS.length) return [];
+  return checked;
+}
+
+function renderAbsenteeismTypeFilter() {
+  const filters = ensureAbsenteeismFilters();
+  const open = Boolean(filters.typeMenuOpen);
+  return `
+    <label class="planning-dept-filter">
+      Type d'absence
+      <div class="hr-dropdown planning-dept-dropdown${open ? " is-open" : ""}" data-abs-type-dropdown>
+        <button type="button" class="hr-dropdown__toggle" data-abs-type-toggle aria-expanded="${open ? "true" : "false"}" aria-haspopup="listbox">
+          <span>${escapeHtml(absenteeismTypeFilterLabel())}</span>
+        </button>
+        <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
+          ${renderMultiSelectAll(filters.types.length ? filters.types.length : ABSENCE_REPORT_TYPE_OPTIONS.length, ABSENCE_REPORT_TYPE_OPTIONS.length)}
+          ${ABSENCE_REPORT_TYPE_OPTIONS.map((item) => `
+            <label>
+              <input type="checkbox" name="absence-type" value="${escapeHtml(item.id)}"${absenteeismTypeChecked(item.id, filters.types) ? " checked" : ""}>
+              <span>${escapeHtml(item.label)}</span>
+            </label>`).join("")}
+        </div>
+      </div>
+    </label>`;
+}
+
+function renderAbsenteeismKpis(data) {
+  const kpis = data.kpis || {};
+  const cards = [
+    { label: "Occurrences", value: String(kpis.occurrences || 0), sub: "Absences sur la période", tone: "primary" },
+    { label: "Durée totale", value: formatAbsenceDuration(kpis.duration || 0), sub: "En jours (8 h = 1 journée)", tone: "accent" },
+    { label: "Collaborateurs", value: String(kpis.people || 0), sub: "Personnes concernées", tone: "" },
+    { label: "Retards", value: String(kpis.delays || 0), sub: "Occurrences RETARD", tone: "warning" },
+    { label: "Télétravail", value: String(kpis.telework || 0), sub: "Occurrences TT", tone: "" },
+    { label: "Sickness & WA", value: formatAbsenceDuration(kpis.byGroup?.["Sickness & WA"] || 0), sub: "Durée du groupe", tone: "" },
+    { label: "Family event", value: formatAbsenceDuration(kpis.byGroup?.["Family event"] || 0), sub: "Durée du groupe", tone: "" },
+    { label: "Other", value: formatAbsenceDuration(kpis.byGroup?.Other || 0), sub: "Durée du groupe", tone: "" }
+  ];
+  return `
+    <div class="global-kpi-grid absenteeism-kpi-grid" data-guide="absenteeism-kpi">
+      ${cards.map((card) => `
+        <article class="global-kpi-card${card.tone ? ` global-kpi-card--${card.tone}` : ""}">
+          <span class="global-kpi-label">${escapeHtml(card.label)}</span>
+          <strong class="global-kpi-value">${escapeHtml(card.value)}</strong>
+          <small class="global-kpi-sub">${escapeHtml(card.sub)}</small>
+        </article>`).join("")}
+    </div>`;
+}
+
+const ABSENTEEISM_HEADERS = [
+  "Nom de l'utilisateur", "Année", "Mois", "Personal ID", "Company", "Localisation",
+  "BU", "Sub BU", "Job", "Profile", "Gender", "Nombre de jours travaillés",
+  "Date de début", "Date de fin", "Type d'absence", "Groupe absence", "Durée d'absence"
+];
+
+function absenteeismCells(row) {
+  return [
+    row.name,
+    row.year,
+    row.month,
+    row.personalId,
+    row.company,
+    row.location,
+    row.bu,
+    row.subBu,
+    row.job,
+    row.profile,
+    row.gender,
+    row.workedDays,
+    formatDateKeyFr(row.start) || row.start,
+    formatDateKeyFr(row.end) || row.end,
+    row.type,
+    row.group,
+    formatAbsenceDuration(row.duration)
+  ];
+}
+
+function exportAbsenteeismCsv() {
+  const data = buildAbsenteeismData();
+  const list = filterTableRows("global-absenteeism", data.rows || [], (row) => [
+    row.name, row.personalId, row.bu, row.subBu, row.job, row.type, row.group
+  ].join(" "));
+  if (!list.length) {
+    alert("Aucune absence à exporter.");
+    return;
+  }
+  auditReportExport("export.global.absenteeism", data.range, list.length);
+  downloadCsv(
+    `absenteisme_${data.range.start}_${data.range.end}.csv`,
+    ABSENTEEISM_HEADERS,
+    list.map(absenteeismCells)
+  );
+}
+
+function renderAbsenteeismTable(data) {
+  const list = filterTableRows("global-absenteeism", data.rows || [], (row) => [
+    row.name, row.personalId, row.bu, row.subBu, row.job, row.type, row.group
+  ].join(" "));
+  const exportButton = `<button type="button" id="export-absenteeism" class="outline-button">Exporter CSV</button>`;
+  if (!list.length && !tableSearchQuery("global-absenteeism").trim()) {
+    return `
+      <article class="card global-abs-card absenteeism-card" data-guide="absenteeism-table">
+        <div class="toolbar"><h3>Absentéisme</h3>${exportButton}</div>
+        <p class="empty-state">Aucune absence sur le périmètre filtré.</p>
+      </article>`;
+  }
+  const page = paginateList("global-absenteeism", list, 20);
+  const body = page.items.length ? page.items.map((row) => `
+    <tr>
+      ${absenteeismCells(row).map((cell, index) => `<td${index === 11 || index === 16 ? ` class="is-num"` : ""}>${escapeHtml(cell)}</td>`).join("")}
+    </tr>`).join("") : `<tr><td colspan="17" class="empty-cell">${searchMissText("global-absenteeism", "Aucune absence sur le périmètre filtré.")}</td></tr>`;
+  return `
+    <article class="card global-abs-card absenteeism-card" data-guide="absenteeism-table">
+      <div class="toolbar">
+        <h3>Absentéisme</h3>
+        ${exportButton}
+      </div>
+      ${tableSearchBar("global-absenteeism", "Nom, matricule, BU, type")}
+      <div class="table-wrap">
+        <table class="data-table global-abs-table absenteeism-table">
+          <thead>
+            <tr>${ABSENTEEISM_HEADERS.map((label, index) => `<th${index === 11 || index === 16 ? ` class="is-num"` : ""}>${escapeHtml(label)}</th>`).join("")}</tr>
+          </thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+      ${renderTablePager(page)}
+    </article>`;
+}
+
+function renderAbsenteeismPanel() {
+  const data = buildAbsenteeismData();
+  const filters = ensureAbsenteeismFilters();
+  const global = ensureGlobalFilters();
+  const options = data.options;
+  const deptOptions = typeof planningDeptOptions === "function" ? planningDeptOptions() : PLANNING_DEPTS;
+  return `
+    <details class="collapse-panel page-spacer"${isFilterPanelOpen("global") ? " open" : ""} data-filter-panel="global" data-guide="absenteeism-filters">
+      <summary>Filtres</summary>
+      <form id="absenteeism-filter" class="feature-form team-punches-filter collapse-panel-form">
+        <div class="form-row global-filter-fields">
+          <label>
+            Vacation
+            <select id="absenteeism-dept" name="dept">
+              ${deptOptions.map((item) => `<option value="${item.id}"${item.id === (global.dept || "all") ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            BU
+            <select id="absenteeism-bu" name="bu">
+              <option value="">Toutes les BU</option>
+              ${options.bu.map((item) => `<option value="${escapeHtml(item)}"${item === filters.bu ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            Sub BU
+            <select id="absenteeism-subbu" name="subBu">
+              <option value="">Toutes les sub BU</option>
+              ${options.subBu.map((item) => `<option value="${escapeHtml(item)}"${item === filters.subBu ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            Équipe / Manager
+            <select id="absenteeism-manager" name="managerId">
+              <option value="">Toutes les équipes</option>
+              ${options.managers.map((profile) => `<option value="${profile.id}"${profile.id === filters.managerId ? " selected" : ""}>${escapeHtml(profile.full_name || "Sans nom")}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            Collaborateur
+            <select id="absenteeism-person" name="personId">
+              <option value="">Tous les collaborateurs</option>
+              ${options.people.map((profile) => `<option value="${profile.id}"${profile.id === filters.personId ? " selected" : ""}>${escapeHtml(profile.full_name || "Sans nom")}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            Rôle
+            <select id="absenteeism-role" name="role">
+              <option value="">Tous les rôles</option>
+              ${options.roles.map((item) => `<option value="${escapeHtml(item.id)}"${item.id === filters.role ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            Genre
+            <select id="absenteeism-gender" name="gender">
+              <option value="">Tous</option>
+              ${options.genders.map((item) => `<option value="${escapeHtml(item)}"${item === filters.gender ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            Job
+            <select id="absenteeism-job" name="job">
+              <option value="">Tous les jobs</option>
+              ${options.jobs.map((item) => `<option value="${escapeHtml(item)}"${item === filters.job ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}
+            </select>
+          </label>
+          <label>
+            Groupe absence
+            <select id="absenteeism-group" name="group">
+              <option value="">Tous les groupes</option>
+              ${options.groups.map((item) => `<option value="${escapeHtml(item)}"${item === filters.group ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}
+            </select>
+          </label>
+          ${renderAbsenteeismTypeFilter()}
+          <label>
+            Du
+            <input type="date" name="start" value="${escapeHtml(data.range.start)}" required>
+          </label>
+          <label>
+            Au
+            <input type="date" name="end" value="${escapeHtml(data.range.end)}" required>
+          </label>
+        </div>
+        <div class="team-punches-actions">
+          <button type="submit" class="primary">Actualiser</button>
+        </div>
+      </form>
+    </details>
+    ${renderAbsenteeismKpis(data)}
+    ${renderAbsenteeismTable(data)}`;
+}
+
 /* globalPage() moved to pages/global.js */
 
 function pageContent() {
@@ -17043,7 +17817,8 @@ async function loadCoreData({ force = false } = {}) {
 async function loadPageData(page, { force = false, skip = [] } = {}) {
   if (!usesDatabase() || !session?.user) return;
   const skipped = new Set(skip);
-  const keys = (PAGE_COLLECTIONS[page] || []).filter((key) => !skipped.has(key));
+  let keys = (PAGE_COLLECTIONS[page] || []).filter((key) => !skipped.has(key));
+  if (page === "global" && hasOrgWideAccess()) keys = keys.map((key) => key === "org" ? "orgFull" : key);
   if (!keys.length) return;
   const prelude = keys.filter((key) => key === "org" || key === "orgFull" || key === "settings");
   const rest = keys.filter((key) => !prelude.includes(key));
@@ -17283,7 +18058,9 @@ async function signOutUser({ expired = false } = {}) {
   journalOpenColumn = "";
   leaveCalendarMonth = null;
   edsFilters = { start: "", end: "" };
-  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "" };
+  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "", personIds: [], managerIds: [], roles: [], scopeMenuOpen: false };
+  globalReportTab = "synthese";
+  absenteeismFilters = { bu: "", subBu: "", gender: "", job: "", group: "", types: [], typeMenuOpen: false, personId: "", managerId: "", role: "" };
   dataRangeContext = "";
   appData = {
     loading: false,
@@ -18935,6 +19712,87 @@ function applyPlanningDeptFilter() {
   withSoftPageReload(() => reloadPlanningData(), { label: "Planning" });
 }
 
+function bindPlanningAssignValueDropdown(snapshotAssign) {
+  const root = document.querySelector("[data-planning-assign-dropdown]");
+  if (!root) return;
+  const toggle = root.querySelector("[data-planning-assign-toggle]");
+  const setOpen = (open) => {
+    planningState.assignValueMenuOpen = open;
+    root.classList.toggle("is-open", open);
+    toggle?.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  toggle?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(!root.classList.contains("is-open"));
+  });
+  syncMultiSelectAll(root);
+  root.addEventListener("change", (event) => {
+    applyMultiSelectAllChange(root, event);
+    snapshotAssign?.();
+    if (!planningAssignShowsRndBu(planningState._assignDraft?.scope, planningState._assignDraft?.scopeValues)) {
+      if (planningState._assignDraft) planningState._assignDraft.bu = "all";
+    }
+    planningState.assignValueMenuOpen = true;
+    planningState.assignOpen = true;
+    renderApp();
+  });
+  if (!document.documentElement.dataset.planningAssignBound) {
+    document.documentElement.dataset.planningAssignBound = "1";
+    document.addEventListener("click", (event) => {
+      const current = document.querySelector("[data-planning-assign-dropdown].is-open");
+      if (!current || current.contains(event.target)) return;
+      planningState.assignValueMenuOpen = false;
+      current.classList.remove("is-open");
+      current.querySelector("[data-planning-assign-toggle]")?.setAttribute("aria-expanded", "false");
+    });
+  }
+}
+
+function bindGlobalScopeDropdown() {
+  const root = document.querySelector("[data-global-scope-dropdown]");
+  if (!root) return;
+  const toggle = root.querySelector("[data-global-scope-toggle]");
+  const setOpen = (open) => {
+    globalFilters.scopeMenuOpen = open;
+    root.classList.toggle("is-open", open);
+    toggle?.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  toggle?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(!root.classList.contains("is-open"));
+  });
+  syncMultiSelectAll(root);
+  root.addEventListener("change", (event) => {
+    applyMultiSelectAllChange(root, event);
+    const scope = getGlobalScope();
+    if (scope === "person") {
+      globalFilters.personIds = [...root.querySelectorAll('input[name="personIds"]:checked')].map((input) => input.value);
+    } else if (scope === "team") {
+      globalFilters.managerIds = [...root.querySelectorAll('input[name="managerIds"]:checked')].map((input) => input.value);
+    } else if (scope === "role") {
+      globalFilters.roles = [...root.querySelectorAll('input[name="roles"]:checked')].map((input) => String(input.value || "").toLowerCase());
+    }
+    globalFilters.personId = globalFilters.personIds[0] || "";
+    globalFilters.managerId = globalFilters.managerIds[0] || "";
+    globalFilters.role = globalFilters.roles[0] || "";
+    globalFilters.scopeMenuOpen = true;
+    resetTablePage("global-abs");
+    renderApp();
+  });
+  if (!document.documentElement.dataset.globalScopeBound) {
+    document.documentElement.dataset.globalScopeBound = "1";
+    document.addEventListener("click", (event) => {
+      const current = document.querySelector("[data-global-scope-dropdown].is-open");
+      if (!current || current.contains(event.target)) return;
+      globalFilters.scopeMenuOpen = false;
+      current.classList.remove("is-open");
+      current.querySelector("[data-global-scope-toggle]")?.setAttribute("aria-expanded", "false");
+    });
+  }
+}
+
 function bindPlanningDeptDropdown() {
   const root = document.querySelector("[data-planning-dept-dropdown]");
   if (!root) return;
@@ -18949,7 +19807,9 @@ function bindPlanningDeptDropdown() {
     event.stopPropagation();
     setOpen(!root.classList.contains("is-open"));
   });
-  root.addEventListener("change", () => {
+  syncMultiSelectAll(root);
+  root.addEventListener("change", (event) => {
+    applyMultiSelectAllChange(root, event);
     const checked = [...root.querySelectorAll('input[name="planning-dept"]:checked')].map((input) => input.value);
     planningState.dept = planningDeptSelectionKey(checked);
     planningState.deptMenuOpen = true;
@@ -18963,6 +19823,88 @@ function bindPlanningDeptDropdown() {
       planningState.deptMenuOpen = false;
       current.classList.remove("is-open");
       current.querySelector("[data-planning-dept-toggle]")?.setAttribute("aria-expanded", "false");
+    });
+  }
+}
+
+function applyAbsenteeismForm(form) {
+  const data = new FormData(form);
+  const start = String(data.get("start") || globalFilters.start || "");
+  const end = String(data.get("end") || globalFilters.end || "");
+  if (start && end && new Date(end) < new Date(start)) {
+    alert("La date de fin doit être postérieure à la date de début.");
+    return false;
+  }
+  globalFilters = {
+    ...ensureGlobalFilters(),
+    start: start || globalFilters.start,
+    end: end || globalFilters.end,
+    dept: normalizeGlobalDept(data.get("dept") || globalFilters.dept),
+    scope: globalFilters.scope
+  };
+  absenteeismFilters = {
+    ...ensureAbsenteeismFilters(),
+    bu: String(data.get("bu") || ""),
+    subBu: String(data.get("subBu") || ""),
+    gender: String(data.get("gender") || ""),
+    job: String(data.get("job") || ""),
+    group: String(data.get("group") || ""),
+    personId: String(data.get("personId") || ""),
+    managerId: String(data.get("managerId") || ""),
+    role: String(data.get("role") || "").toLowerCase(),
+    types: absenteeismSelectedTypes(form),
+    typeMenuOpen: false
+  };
+  resetTablePage("global-absenteeism");
+  return true;
+}
+
+function bindAbsenteeismFilters() {
+  const form = document.querySelector("#absenteeism-filter");
+  if (!form) return;
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!applyAbsenteeismForm(event.currentTarget)) return;
+    if (usesDatabase()) {
+      dataStamp.teamPunches = 0;
+      dataStamp.teamLeave = 0;
+      dataStamp.planningEntries = 0;
+      withAction(() => loadTeamPunches(globalFilters));
+    } else {
+      renderApp();
+    }
+  });
+  form.querySelectorAll("select").forEach((select) => {
+    select.addEventListener("change", () => {
+      applyAbsenteeismForm(form);
+      renderApp();
+    });
+  });
+  const root = form.querySelector("[data-abs-type-dropdown]");
+  const toggle = root?.querySelector("[data-abs-type-toggle]");
+  toggle?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    absenteeismFilters.typeMenuOpen = !root.classList.contains("is-open");
+    root.classList.toggle("is-open", absenteeismFilters.typeMenuOpen);
+    toggle.setAttribute("aria-expanded", absenteeismFilters.typeMenuOpen ? "true" : "false");
+  });
+  syncMultiSelectAll(root);
+  root?.addEventListener("change", (event) => {
+    applyMultiSelectAllChange(root, event);
+    absenteeismFilters.types = absenteeismSelectedTypes(root);
+    absenteeismFilters.typeMenuOpen = true;
+    resetTablePage("global-absenteeism");
+    renderApp();
+  });
+  if (!document.documentElement.dataset.absTypeBound) {
+    document.documentElement.dataset.absTypeBound = "1";
+    document.addEventListener("click", (event) => {
+      const current = document.querySelector("[data-abs-type-dropdown].is-open");
+      if (!current || current.contains(event.target)) return;
+      absenteeismFilters.typeMenuOpen = false;
+      current.classList.remove("is-open");
+      current.querySelector("[data-abs-type-toggle]")?.setAttribute("aria-expanded", "false");
     });
   }
 }
@@ -19441,6 +20383,17 @@ function bindPageEvents() {
   document.querySelector("#export-global-absences")?.addEventListener("click", () => {
     exportGlobalAbsenceCsv();
   });
+  document.querySelector("#export-absenteeism")?.addEventListener("click", () => {
+    exportAbsenteeismCsv();
+  });
+  document.querySelectorAll("[data-global-tab]").forEach((button) => {
+    button.addEventListener("click", () => {
+      globalReportTab = button.dataset.globalTab === "absenteisme" ? "absenteisme" : "synthese";
+      absenteeismFilters.typeMenuOpen = false;
+      renderApp();
+    });
+  });
+  bindAbsenteeismFilters();
 
   const globalFilter = document.querySelector("#global-filter");
   if (globalFilter) {
@@ -19454,14 +20407,21 @@ function bindPageEvents() {
         alert("La date de fin doit être postérieure à la date de début.");
         return;
       }
+      const personIds = data.getAll("personIds").map((item) => String(item || "")).filter(Boolean);
+      const managerIds = data.getAll("managerIds").map((item) => String(item || "")).filter(Boolean);
+      const roles = data.getAll("roles").map((item) => String(item || "").toLowerCase()).filter(Boolean);
       globalFilters = {
         start,
         end,
         scope: normalizeGlobalScope(data.get("scope") || globalFilters.scope),
         dept: normalizeGlobalDept(data.get("dept") || globalFilters.dept),
-        personId: String(data.get("personId") || globalFilters.personId || ""),
-        managerId: String(data.get("managerId") || globalFilters.managerId || ""),
-        role: String(data.get("role") || globalFilters.role || "").toLowerCase()
+        personIds,
+        managerIds,
+        roles,
+        personId: personIds[0] || "",
+        managerId: managerIds[0] || "",
+        role: roles[0] || "",
+        scopeMenuOpen: false
       };
       resetTablePage("global-abs");
       if (usesDatabase()) {
@@ -19488,27 +20448,15 @@ function bindPageEvents() {
   });
   document.querySelector("#global-scope")?.addEventListener("change", (event) => {
     globalFilters.scope = normalizeGlobalScope(event.currentTarget.value);
+    globalFilters.personIds = [];
+    globalFilters.managerIds = [];
+    globalFilters.roles = [];
+    globalFilters.scopeMenuOpen = false;
+    fillGlobalScopeSelection(globalFilters.scope);
     resetTablePage("global-abs");
     renderApp();
   });
-  document.querySelector("#global-person")?.addEventListener("change", (event) => {
-    globalFilters.personId = String(event.currentTarget.value || "");
-    globalFilters.scope = "person";
-    resetTablePage("global-abs");
-    renderApp();
-  });
-  document.querySelector("#global-manager")?.addEventListener("change", (event) => {
-    globalFilters.managerId = String(event.currentTarget.value || "");
-    globalFilters.scope = "team";
-    resetTablePage("global-abs");
-    renderApp();
-  });
-  document.querySelector("#global-role")?.addEventListener("change", (event) => {
-    globalFilters.role = String(event.currentTarget.value || "").toLowerCase();
-    globalFilters.scope = "role";
-    resetTablePage("global-abs");
-    renderApp();
-  });
+  bindGlobalScopeDropdown();
   document.querySelector("#planning-dept")?.addEventListener("change", (event) => {
     planningState.dept = planningDeptSelectionKey(event.currentTarget.value || "cs");
     applyPlanningDeptFilter();
@@ -19563,9 +20511,11 @@ function bindPageEvents() {
   const snapshotAssign = () => {
     if (!assignForm) return;
     const data = new FormData(assignForm);
+    const scopeValues = planningAssignSelectedValues(data);
     planningState._assignDraft = {
       scope: String(data.get("scope") || "shift"),
-      scopeValue: String(data.get("scope_value") || ""),
+      scopeValue: scopeValues[0] || "",
+      scopeValues,
       bu: String(data.get("bu") || "all"),
       start: String(data.get("start") || ""),
       end: String(data.get("end") || ""),
@@ -19597,18 +20547,13 @@ function bindPageEvents() {
   document.querySelector("#planning-assign-scope")?.addEventListener("change", () => {
     snapshotAssign();
     planningState._assignDraft.scopeValue = "";
+    planningState._assignDraft.scopeValues = [];
     planningState._assignDraft.bu = "all";
+    planningState.assignValueMenuOpen = false;
     planningState.assignOpen = true;
     renderApp();
   });
-  document.querySelector("#planning-assign-value")?.addEventListener("change", () => {
-    snapshotAssign();
-    if (!planningAssignShowsRndBu(planningState._assignDraft.scope, planningState._assignDraft.scopeValue)) {
-      planningState._assignDraft.bu = "all";
-    }
-    planningState.assignOpen = true;
-    renderApp();
-  });
+  bindPlanningAssignValueDropdown(snapshotAssign);
   document.querySelector("#planning-assign-days")?.addEventListener("change", (event) => {
     event.stopPropagation();
     snapshotAssign();
@@ -19639,6 +20584,10 @@ function bindPageEvents() {
     snapshotAssign();
     planningState.assignOpen = true;
     const payload = new FormData(event.currentTarget);
+    if (!resolvePlanningAssignProfiles(payload).length) {
+      alert("Choisissez au moins une valeur dans la liste.");
+      return;
+    }
     withSoftPageReload(async () => {
       await applyMassPlanning(payload);
       if (usesDatabase()) {
@@ -20922,7 +21871,14 @@ function hydrateDemoWorkspace() {
     { id: "u-yanis", email: "yanis.morel@humaine.fr", full_name: "Yanis Morel", job_title: "Commercial", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1508", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-11-04", leave_balance_cp: 10, leave_balance_rtt: 3 },
     { id: "u-sofiane", email: "sofiane.khalil@humaine.fr", full_name: "Sofiane Khalil", job_title: "Conseiller clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1509", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2024-02-01", left_at: "2026-12-15", employment_status: "departed", leave_balance_cp: 5, leave_balance_rtt: 1 }
   ];
-  profiles.forEach((profile) => { profile.division_name = profile.division_name || profile.department; });
+  profiles.forEach((profile, index) => {
+    profile.division_name = profile.division_name || profile.department;
+    profile.subdivision_name = profile.subdivision_name || profile.department;
+    profile.job_profile = profile.job_profile || profile.job_title;
+    profile.org_unit_name = profile.org_unit_name || "Cegid Atlas";
+    profile.city = profile.city || "Casablanca";
+    profile.gender = profile.gender || (index % 2 ? "F" : "M");
+  });
   const me = profiles.find((profile) => profile.id === demoPersonaProfileId()) || profiles[0];
   session = {
     user: {
@@ -20940,7 +21896,9 @@ function hydrateDemoWorkspace() {
   appData.ibiOperators = normalizeIbiOperators(loadStore("ibiOperators", []));
   appData.ibiAllowed = false;
   teamPunchFilters = { start: "", end: "", userId: "", scope: "team", detailView: "punches" };
-  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "" };
+  globalFilters = { start: "", end: "", scope: "all", dept: "all", personId: "", managerId: "", role: "", personIds: [], managerIds: [], roles: [], scopeMenuOpen: false };
+  globalReportTab = "synthese";
+  absenteeismFilters = { bu: "", subBu: "", gender: "", job: "", group: "", types: [], typeMenuOpen: false, personId: "", managerId: "", role: "" };
   dataRangeContext = "";
   appData.companyTimezone = loadStore("companyTimezone", "GMT+1") === "GMT" ? "GMT" : "GMT+1";
   const lea = profiles.find((profile) => profile.id === "u-lea");
@@ -20999,7 +21957,10 @@ function hydrateDemoWorkspace() {
       }
     }
   });
-  const teamIds = new Set([me.id, ...profiles.filter((profile) => profile.manager_id === me.id).map((profile) => profile.id)]);
+  const orgWideDemo = ["admin", "rh", "assistant_rh", "admin_auto", "creator"].includes(String(me.role || "").toLowerCase());
+  const teamIds = new Set(orgWideDemo
+    ? profiles.map((profile) => profile.id)
+    : [me.id, ...profiles.filter((profile) => profile.manager_id === me.id).map((profile) => profile.id)]);
   appData.teamPunches = punches.filter((row) => teamIds.has(row.user_id));
   appData.journalPunches = appData.teamPunches;
   appData.punches = punches.filter((row) => row.user_id === me.id);
@@ -21027,6 +21988,46 @@ function hydrateDemoWorkspace() {
     end: recentAbsence,
     days: 1,
     unit: "days",
+    hours: 0,
+    status: "Validé",
+    comment: "",
+    created: new Date().toISOString()
+  }, {
+    id: "leave-demo-retard",
+    userId: "u-hugo",
+    name: "Hugo Petit",
+    type: "RETARD",
+    start: recentAbsence,
+    end: recentAbsence,
+    days: 0,
+    unit: "hours",
+    hours: 0.88,
+    status: "Validé",
+    comment: "",
+    created: new Date().toISOString()
+  }, {
+    id: "leave-demo-tt",
+    userId: "u-chloe",
+    name: "Chloé Dubois",
+    type: "Télétravail",
+    start: recentAbsence,
+    end: recentAbsence,
+    days: 1,
+    unit: "days",
+    hours: 0,
+    status: "Validé",
+    comment: "",
+    created: new Date().toISOString()
+  }, {
+    id: "leave-demo-half",
+    userId: "u-julie",
+    name: "Julie Lambert",
+    type: "Congés Payés",
+    start: recentAbsence,
+    end: recentAbsence,
+    days: 0.5,
+    unit: "half",
+    halfDay: "am",
     hours: 0,
     status: "Validé",
     comment: "",
@@ -21260,6 +22261,8 @@ window.humanaStartDemo = function (persona) {
     balanceCard,
     buildEdsRows,
     buildGlobalDashboardData,
+    buildAbsenteeismData,
+    renderAbsenteeismPanel,
     buildOrgTree,
     buildPlanningModel,
     canEditEdsPayroll,
@@ -21318,6 +22321,8 @@ window.humanaStartDemo = function (persona) {
     globalTeamManagerOptions,
     globalRoleOptions,
     globalScopeLabel,
+    globalScopeHasSelection,
+    renderGlobalScopeMultiFilter,
     getGlobalFilterRange,
     getGlobalScope,
     getHrDocuments,
@@ -21501,6 +22506,12 @@ window.humanaStartDemo = function (persona) {
       configurable: true,
       get() { return globalFilters; },
       set(v) { globalFilters = v; }
+    },
+    globalReportTab: {
+      enumerable: true,
+      configurable: true,
+      get() { return globalReportTab; },
+      set(v) { globalReportTab = v; }
     }
   });
 })();
