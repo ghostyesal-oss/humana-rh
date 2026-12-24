@@ -253,17 +253,23 @@ export async function notifyWriteMovements(user, table, op, rows, before = [], p
     for (const row of list) {
       const day = dayLabel(row.work_date);
       const rectified = /rectif/i.test(statusText(row.status));
+      const delayKind = String(row.delay_kind || "day");
+      const delayLabel = delayKind === "lunch"
+        ? "retard pause déjeuner"
+        : delayKind === "start"
+          ? "retard d'arrivée"
+          : "retard";
       await notifyRecipient({
         recipientId: row.user_id,
         actorId,
         title: rectified ? "Retard rectifié" : "Retard validé",
         body: day
-          ? `Votre retard du ${day} a été ${rectified ? "rectifié" : "validé"}.`
-          : `Votre retard a été ${rectified ? "rectifié" : "validé"}.`,
+          ? `Votre ${delayLabel} du ${day} a été ${rectified ? "rectifié" : "validé"}.`
+          : `Votre ${delayLabel} a été ${rectified ? "rectifié" : "validé"}.`,
         kind: "modification",
         page: "pointeuse",
         subjectUserId: row.user_id,
-        dedupe: `delay-${row.user_id}-${String(row.work_date || "").slice(0, 10)}-${row.status}`
+        dedupe: `delay-${row.user_id}-${String(row.work_date || "").slice(0, 10)}-${delayKind}-${row.status}`
       });
     }
   }

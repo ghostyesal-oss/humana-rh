@@ -183,7 +183,8 @@ const COLUMN_SQL = Object.freeze({
   created_by: '"created_by"',
   slot: '"slot"',
   structure: '"structure"',
-  delay_min: '"delay_min"'
+  delay_min: '"delay_min"',
+  delay_kind: '"delay_kind"'
 });
 
 const DIRECTORY_COLUMNS = [
@@ -1229,6 +1230,13 @@ async function assertWriteAllowed(table, fromSql, user, op, payload, filters, on
         }
         row.delay_min = Math.round(minutes);
       }
+      if (row.delay_kind != null && row.delay_kind !== "") {
+        const kind = String(row.delay_kind);
+        if (!["start", "lunch", "day"].includes(kind)) {
+          throw denied("Type de retard invalide.");
+        }
+        row.delay_kind = kind;
+      }
     }
   }
 
@@ -1710,6 +1718,11 @@ async function executeQuery(user, body) {
       text += ` limit $${params.length}`;
     }
     const adminDirectory = isHr(user) && (table === "profiles" || table === "profiles_directory");
+    // La vue profiles_directory filtre avec auth.uid(). La connexion admin n'a pas de JWT,
+    // donc un SELECT sur la vue renvoie 0 ligne pour Admin / RH. On lit la table profiles.
+    if (adminDirectory && table === "profiles_directory") {
+      text = text.replace('from public."profiles_directory"', 'from public."profiles"');
+    }
     const result = adminDirectory ? await adminQuery(text, params) : await dbQuery(text, params);
     const data = await embedProfiles(result.rows, parsed.embed, user);
     if (table === "profiles" && !isHr(user)) {

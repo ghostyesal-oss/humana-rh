@@ -301,7 +301,9 @@ export async function ensureEmployeeDirectory() {
         create or replace view public.profiles_directory as
         select ${selectList}
         from public.profiles
-        where public.humana_in_team(id)
+        where public.humana_is_admin()
+           or public.humana_is_hr()
+           or public.humana_in_team(id)
            or public.humana_same_vacation(id)
            or id = any ((select public.humana_hierarchy_ids())::uuid[])
       `);
@@ -311,7 +313,9 @@ export async function ensureEmployeeDirectory() {
         create view public.profiles_directory as
         select ${selectList}
         from public.profiles
-        where public.humana_in_team(id)
+        where public.humana_is_admin()
+           or public.humana_is_hr()
+           or public.humana_in_team(id)
            or public.humana_same_vacation(id)
            or id = any ((select public.humana_hierarchy_ids())::uuid[])
       `);

@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h111";
+const PAGE_MODULE_REV = "h128";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -118,8 +118,12 @@ function navigateToPage(nextPage, options = {}) {
   if (currentPage === "documents" && target !== "documents") closeHrDocumentPreview();
   currentPage = target;
   syncPageUrl(target);
+  const pageContentNode = document.querySelector("#page-content");
+  if (pageContentNode) {
+    pageContentNode.innerHTML = `<div class="boot-message"><span class="loader" aria-hidden="true"></span>Chargement des données...</div>`;
+  }
   return ensurePageModule(target)
-    .then(() => loadPageData(target, { force: target === "journal" }))
+    .then(() => loadPageDataWithRetry(target, { force: target === "journal" }))
     .then(() => ensureAnimations())
     .then(() => {
       if (options.render !== false) renderApp();
@@ -141,7 +145,7 @@ if (typeof window !== "undefined" && !window.__humanaPopstateBound) {
     const target = pageFromPath();
     currentPage = target;
     ensurePageModule(target)
-      .then(() => loadPageData(target, { force: target === "journal" }))
+      .then(() => loadPageDataWithRetry(target, { force: target === "journal" }))
       .then(() => ensureAnimations())
       .then(() => renderApp())
       .catch(() => {
@@ -173,7 +177,7 @@ let workStatusColumnEnabled = false;
 let journalFullscreen = false;
 let journalFullscreenListenerBound = false;
 let leaveCalendarMonth = null;
-let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, assignValueMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, justifiedOpen: false, aiOpen: false, detailOpen: false };
+let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, assignValueMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, correctionsOpen: true, justifiedOpen: false, aiOpen: false, detailOpen: false };
 let planningLoadKey = "";
 let planningDataScoped = false;
 let planningModelMemo = { key: "", model: null };
@@ -1183,28 +1187,32 @@ const SHIFT_PRESETS = {
   },
   rnd: {
     code: "rnd",
-    label: "R&D · 8h + pause",
-    start: "09:00",
+    label: "R&D · arrivée 08h–09h",
+    start: "08:00",
     end: "18:00",
     lunchMin: 60,
     lunchFrom: "12:00",
     lunchTo: "14:00",
     plannedHours: 8,
-    lateAfter: "10:15",
+    delayAfter: "09:00",
+    lateAfter: "09:00",
     earliestEnd: "18:00",
-    flexible: true
+    flexible: true,
+    flexArrival: true
   },
   adm: {
     code: "adm",
-    label: "Administration · 08h–17h",
+    label: "Administration · arrivée 08h–09h",
     start: "08:00",
-    end: "17:00",
+    end: "18:00",
     lunchMin: 60,
     lunchFrom: "12:00",
     lunchTo: "14:00",
     plannedHours: 8,
-    lateAfter: "08:15",
-    earliestEnd: "17:00"
+    delayAfter: "09:00",
+    lateAfter: "09:00",
+    earliestEnd: "18:00",
+    flexArrival: true
   }
 };
 const COMPANY_TIMEZONES = [
@@ -1250,10 +1258,11 @@ function normalizeShiftHours(raw) {
   const next = {};
   SHIFT_DEPT_META.forEach(({ code }) => {
     const row = source[code] && typeof source[code] === "object" ? source[code] : {};
-    next[code] = {
-      start: normalizeHhmm(row.start, defaults[code].start),
-      end: normalizeHhmm(row.end, defaults[code].end)
-    };
+    let start = normalizeHhmm(row.start, defaults[code].start);
+    let end = normalizeHhmm(row.end, defaults[code].end);
+    if (code === "rnd" && start === "09:00") start = "08:00";
+    if (code === "adm" && end === "17:00") end = "18:00";
+    next[code] = { start, end };
   });
   return next;
 }
@@ -1340,18 +1349,40 @@ function getConfiguredShiftHours() {
   return normalizeShiftHours(appData.shiftHours);
 }
 
+function shiftArrivalLimit(shift) {
+  return normalizeHhmm(shift?.delayAfter || shift?.start, "08:00");
+}
+
+function shiftArrivalLimitMin(shift) {
+  return minutesFromHhmm(shiftArrivalLimit(shift));
+}
+
+function shiftArrivalWindowLabel(shift) {
+  const limit = shiftArrivalLimit(shift);
+  if (shift?.flexArrival && shift.start && shift.start !== limit) {
+    return `${shift.start}–${limit}`;
+  }
+  return limit;
+}
+
 function resolveShiftPreset(code) {
   const key = String(code || "").toLowerCase();
   const base = SHIFT_PRESETS[key] || SHIFT_PRESETS.cs;
   const hours = getConfiguredShiftHours()[base.code] || { start: base.start, end: base.end };
-  const start = hours.start || base.start;
-  const end = hours.end || base.end;
+  const flexArrival = Boolean(base.flexArrival);
+  let start = hours.start || base.start;
+  if (flexArrival && base.code === "rnd" && start === "09:00") start = "08:00";
+  let end = hours.end || base.end;
+  if (flexArrival && base.code === "adm" && end === "17:00") end = "18:00";
   const startMin = minutesFromHhmm(start);
   const endMin = minutesFromHhmm(end);
   const lunchMin = Number(base.lunchMin) || 60;
   const span = Math.max(0, endMin - startMin);
-  const plannedHours = Math.max(0, (span - lunchMin) / 60);
-  const lateAfterMin = startMin + 15;
+  const plannedHours = flexArrival
+    ? (Number(base.plannedHours) || 8)
+    : Math.max(0, (span - lunchMin) / 60);
+  const delayAfter = flexArrival ? (base.delayAfter || "09:00") : start;
+  const lateAfterMin = flexArrival ? minutesFromHhmm(delayAfter) : startMin + 15;
   const lateAfter = `${String(Math.floor(lateAfterMin / 60) % 24).padStart(2, "0")}:${String(lateAfterMin % 60).padStart(2, "0")}`;
   const deptName = (SHIFT_DEPT_META.find((entry) => entry.code === base.code) || {}).name || base.code.toUpperCase();
   return {
@@ -1359,9 +1390,13 @@ function resolveShiftPreset(code) {
     start,
     end,
     plannedHours,
+    delayAfter,
     lateAfter,
     earliestEnd: end,
-    label: `${deptName} · ${formatShiftRange(start, end)}`
+    flexArrival,
+    label: flexArrival
+      ? `${deptName} · arrivée ${formatShiftRange(start, delayAfter)} · ${plannedHours}h`
+      : `${deptName} · ${formatShiftRange(start, end)}`
   };
 }
 
@@ -2084,6 +2119,13 @@ function canViewPlanning() {
 
 function canImportPlanning() {
   return canViewPlanning() && canWriteModule("planning");
+}
+
+function canAssignPlanningMass() {
+  if (!canImportPlanning()) return false;
+  const role = String(appData.profile?.role || "").toLowerCase();
+  if (role === "manager" && !isPlanningVacationLead() && !hasOrgWideAccess()) return false;
+  return true;
 }
 
 function canGeneratePlanning() {
@@ -2889,21 +2931,81 @@ function delayReviewDate(row) {
   return String(row?.work_date || row?.workDate || row?.date || "").slice(0, 10);
 }
 
-function delayReviewRecord(userId, dayKey) {
-  const dateKey = String(dayKey || "").slice(0, 10);
-  return getDelayReviews().find((row) => delayReviewUserId(row) === userId && delayReviewDate(row) === dateKey) || null;
+function delayReviewKind(row) {
+  const kind = String(row?.delay_kind || row?.delayKind || "").toLowerCase();
+  return kind === "start" || kind === "lunch" ? kind : "day";
 }
 
-function pendingDelayItems(dailyRows, canReview = canRectifyCollaboratorPunches) {
-  return (dailyRows || []).reduce((list, row) => {
-    if (!canReview(row.userId)) return list;
-    if (delayReviewRecord(row.userId, row.dayKey)) return list;
-    const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
-    const stats = analyzeWorkedDay(row, profile);
-    if (!stats.delayMin) return list;
-    list.push({ row, profile, stats });
-    return list;
-  }, []);
+function delayKindLabel(kind) {
+  return kind === "lunch" ? "Retard pause déjeuner" : "Retard d'arrivée";
+}
+
+function delayKindFromPunchKind(punchKind) {
+  const kind = String(punchKind || "in");
+  if (kind === "in") return "start";
+  if (kind === "break_start" || kind === "break_end") return "lunch";
+  return "";
+}
+
+function punchKindsForDelayKind(delayKind) {
+  return delayKind === "lunch" ? ["break_start", "break_end"] : ["in"];
+}
+
+function delayReviewsForDay(userId, dayKey) {
+  const dateKey = String(dayKey || "").slice(0, 10);
+  return getDelayReviews().filter((row) => delayReviewUserId(row) === userId && delayReviewDate(row) === dateKey);
+}
+
+function delayReviewRecord(userId, dayKey, delayKind) {
+  const rows = delayReviewsForDay(userId, dayKey);
+  if (!delayKind) return rows[0] || null;
+  return rows.find((row) => {
+    const kind = delayReviewKind(row);
+    return kind === "day" || kind === delayKind;
+  }) || null;
+}
+
+function delayKindReviewed(userId, dayKey, delayKind) {
+  return Boolean(delayReviewRecord(userId, dayKey, delayKind));
+}
+
+function delayDayAwaitingReview(userId, dayKey, stats) {
+  const startPending = Number(stats?.startDelayMin) > 0 && !delayKindReviewed(userId, dayKey, "start");
+  const lunchPending = Number(stats?.lunchDelayMin) > 0 && !delayKindReviewed(userId, dayKey, "lunch");
+  return startPending || lunchPending;
+}
+
+function delayDayReviewStatus(userId, dayKey) {
+  const rows = delayReviewsForDay(userId, dayKey);
+  if (!rows.length) return "";
+  if (rows.every((row) => String(row.status || "") === "Rectifie")) return "Rectifie";
+  return rows.find((row) => row.status)?.status || "Confirme";
+}
+
+function minutesToHhmm(total) {
+  const minutes = Math.max(0, Math.round(Number(total) || 0));
+  const hours = Math.floor(minutes / 60) % 24;
+  const mins = minutes % 60;
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+
+function delayInboxTimes(row, stats, delayKind) {
+  if (delayKind === "lunch") {
+    const punches = [...(row?.punches || [])].sort((left, right) => new Date(left.time) - new Date(right.time));
+    const interval = latestBreakInterval(punches);
+    const lunchMin = Number(stats?.shift?.lunchMin) || 60;
+    const planned = interval.breakStart
+      ? minutesToHhmm(Math.floor(companyMinutesOfDay(interval.breakStart)) + lunchMin)
+      : (stats?.shift?.lunchTo || "");
+    const actual = interval.breakEnd
+      ? formatTime(interval.breakEnd)
+      : (interval.onBreak ? "en cours" : "—");
+    return { planned, actual };
+  }
+  return {
+    planned: shiftArrivalLimit(stats?.shift) || stats?.shift?.start || "",
+    actual: row?.startTime ? formatTime(row.startTime) : "—"
+  };
 }
 
 function countPendingDelays() {
@@ -2915,61 +3017,83 @@ function countPendingDelays() {
   return collectDelayInboxItems(dailyRows, range).length;
 }
 
-function formatDelayCell(userId, dayKey, delayMin, canManage) {
+function formatDelayCell(userId, dayKey, delayMin, canManage, stats) {
   if (!delayMin) return "—";
-  const review = delayReviewRecord(userId, dayKey);
   const minutes = `${delayMin} min`;
-  if (review) return `${minutes} ${badge(review.status)}`;
+  if (stats && delayDayAwaitingReview(userId, dayKey, stats)) {
+    if (canManage) return `${minutes} ${badge("A valider")}`;
+    return minutes;
+  }
+  const status = delayDayReviewStatus(userId, dayKey);
+  if (status) return `${minutes} ${badge(status)}`;
   if (canManage) return `${minutes} ${badge("A valider")}`;
   return minutes;
 }
 
-async function upsertDelayReview({ userId, dayKey, delayMin, status }) {
+function delayReviewAlertBody(dayKey, delayKind, status) {
+  const label = delayKind === "lunch" || delayKind === "start" ? delayKindLabel(delayKind).toLowerCase() : "retard";
+  return `Votre ${label} du ${formatDate(dayKey)} a été ${status === "Rectifie" ? "rectifié" : "validé"}.`;
+}
+
+async function upsertDelayReview({ userId, dayKey, delayMin, status, delayKind }) {
   if (!canReviewDelay(userId)) {
     throw new Error("Seul le manager, le traffic manager, le resource manager ou le RH peut traiter le retard d'un collaborateur.");
   }
   const nextStatus = status === "Rectifie" ? "Rectifie" : "Confirme";
   const minutes = Math.max(0, Math.min(1440, Math.round(Number(delayMin) || 0)));
+  const kind = delayKind === "lunch" || delayKind === "start" ? delayKind : "day";
   const payload = {
     user_id: userId,
     work_date: dayKey,
     delay_min: minutes,
+    delay_kind: kind,
     status: nextStatus,
     reviewed_by: session?.user?.id || null,
     reviewed_at: new Date().toISOString()
   };
+  const sameReview = (row) => delayReviewUserId(row) === userId
+    && delayReviewDate(row) === dayKey
+    && (kind === "day" || delayReviewKind(row) === "day" || delayReviewKind(row) === kind);
   if (usesDatabase()) {
-    const { error } = await supabaseClient.from("delay_reviews").upsert(payload, { onConflict: "user_id,work_date" });
+    let error = (await supabaseClient.from("delay_reviews").upsert(payload, { onConflict: "user_id,work_date,delay_kind" })).error;
+    if (error && (errorMentionsAny(error, ["delay_kind"]) || isMissingDbObjectError(error))) {
+      const fallback = stripFields(payload, ["delay_kind"]);
+      error = (await supabaseClient.from("delay_reviews").upsert(fallback, { onConflict: "user_id,work_date" })).error;
+      if (!error) {
+        appData.delayReviews = [...getDelayReviews().filter((row) => !(delayReviewUserId(row) === userId && delayReviewDate(row) === dayKey)), fallback];
+      }
+    } else if (!error) {
+      appData.delayReviews = [...getDelayReviews().filter((row) => !sameReview(row)), payload];
+    }
     if (error) {
       if (isMissingDbObjectError(error)) {
         throw new Error("La revue des retards n'est pas encore déployée. Relancez les migrations, puis réessayez.");
       }
       throw error;
     }
-    const rows = [...getDelayReviews().filter((row) => !(delayReviewUserId(row) === userId && delayReviewDate(row) === dayKey)), payload];
-    appData.delayReviews = rows;
     pushDemoHrAlert({
       recipientId: userId,
       title: nextStatus === "Rectifie" ? "Retard rectifié" : "Retard validé",
-      body: `Votre retard du ${formatDate(dayKey)} a été ${nextStatus === "Rectifie" ? "rectifié" : "validé"}.`,
+      body: delayReviewAlertBody(dayKey, kind, nextStatus),
       kind: "modification",
       page: "pointeuse",
-      dedupe: `delay-${userId}-${dayKey}-${nextStatus}`
+      dedupe: `delay-${userId}-${dayKey}-${kind}-${nextStatus}`
     });
     return;
   }
   const rows = loadStore("delayReviews", []);
   const next = {
-    id: `${userId}-${dayKey}`,
+    id: `${userId}-${dayKey}-${kind}`,
     userId,
     workDate: dayKey,
     delayMin: minutes,
+    delayKind: kind,
     status: nextStatus,
     reviewedBy: session?.user?.id,
     reviewedByName: getUserName(),
     reviewedAt: payload.reviewed_at
   };
-  const index = rows.findIndex((row) => delayReviewUserId(row) === userId && delayReviewDate(row) === dayKey);
+  const index = rows.findIndex((row) => sameReview(row));
   if (index >= 0) rows[index] = { ...rows[index], ...next };
   else rows.unshift(next);
   saveStore("delayReviews", rows);
@@ -2977,17 +3101,25 @@ async function upsertDelayReview({ userId, dayKey, delayMin, status }) {
   pushDemoHrAlert({
     recipientId: userId,
     title: nextStatus === "Rectifie" ? "Retard rectifié" : "Retard validé",
-    body: `Votre retard du ${formatDate(dayKey)} a été ${nextStatus === "Rectifie" ? "rectifié" : "validé"}.`,
+    body: delayReviewAlertBody(dayKey, kind, nextStatus),
     kind: "modification",
     page: "pointeuse",
-    dedupe: `delay-${userId}-${dayKey}-${nextStatus}`
+    dedupe: `delay-${userId}-${dayKey}-${kind}-${nextStatus}`
   });
 }
 
-function arrivalCorrectionForDay(userId, dayKey) {
+function delayCorrectionForDay(userId, dayKey, delayKind) {
+  const kinds = punchKindsForDelayKind(delayKind);
   return getPunchCorrections()
     .filter((item) => gtaItemUserId(item) === userId && String(gtaItemDate(item)).slice(0, 10) === dayKey)
-    .filter((item) => (item.punch_kind || item.punchKind) === "in")
+    .filter((item) => kinds.includes(item.punch_kind || item.punchKind || "in"))
+    .sort((left, right) => String(gtaItemCreated(right)).localeCompare(String(gtaItemCreated(left))))[0] || null;
+}
+
+function punchCorrectionForKind(userId, dayKey, punchKind) {
+  return getPunchCorrections()
+    .filter((item) => gtaItemUserId(item) === userId && String(gtaItemDate(item)).slice(0, 10) === dayKey)
+    .filter((item) => (item.punch_kind || item.punchKind || "in") === punchKind)
     .sort((left, right) => String(gtaItemCreated(right)).localeCompare(String(gtaItemCreated(left))))[0] || null;
 }
 
@@ -2996,44 +3128,201 @@ function correctionStillPending(item) {
 }
 
 function collectDelayInboxItems(dailyRows, range, canReview = canRectifyCollaboratorPunches) {
-  const items = pendingDelayItems(dailyRows, canReview).map((item) => ({
-    ...item,
-    request: arrivalCorrectionForDay(item.row.userId, item.row.dayKey)
-  }));
-  const seen = new Set(items.map((item) => `${item.row.userId}|${item.row.dayKey}`));
+  const items = [];
+  const seen = new Set();
+  const pushItem = (row, profile, stats, kind, request) => {
+    const userId = row.userId;
+    const dayKey = row.dayKey;
+    if (!userId || !dayKey || !kind) return;
+    if (delayKindReviewed(userId, dayKey, kind)) return;
+    const key = `${userId}|${dayKey}|${kind}`;
+    if (seen.has(key)) {
+      const existing = items.find((item) => `${item.row.userId}|${item.row.dayKey}|${item.kind}` === key);
+      if (existing && request && (!existing.request || String(gtaItemCreated(request)).localeCompare(String(gtaItemCreated(existing.request))) > 0)) {
+        existing.request = request;
+      }
+      return;
+    }
+    seen.add(key);
+    const times = delayInboxTimes(row, stats, kind);
+    items.push({
+      row,
+      profile,
+      stats,
+      kind,
+      delayMin: kind === "lunch" ? Number(stats.lunchDelayMin) || 0 : Number(stats.startDelayMin) || 0,
+      request: request || delayCorrectionForDay(userId, dayKey, kind),
+      planned: times.planned,
+      actual: times.actual
+    });
+  };
+
+  (dailyRows || []).forEach((row) => {
+    if (!canReview(row.userId)) return;
+    const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
+    const stats = analyzeWorkedDay(row, profile);
+    if (stats.startDelayMin > 0) pushItem(row, profile, stats, "start", delayCorrectionForDay(row.userId, row.dayKey, "start"));
+    if (stats.lunchDelayMin > 0) pushItem(row, profile, stats, "lunch", delayCorrectionForDay(row.userId, row.dayKey, "lunch"));
+  });
+
   getPunchCorrections().forEach((request) => {
-    if ((request.punch_kind || request.punchKind) !== "in" || !correctionStillPending(request)) return;
+    if (!correctionStillPending(request)) return;
+    const kind = delayKindFromPunchKind(request.punch_kind || request.punchKind);
+    if (!kind) return;
     const userId = gtaItemUserId(request);
     const dayKey = String(gtaItemDate(request)).slice(0, 10);
     if (!userId || !dayKey) return;
     if (range?.start && range?.end && (dayKey < range.start || dayKey > range.end)) return;
-    if (!canReview(userId) || delayReviewRecord(userId, dayKey)) return;
-    const key = `${userId}|${dayKey}`;
-    if (seen.has(key)) {
-      const existing = items.find((item) => `${item.row.userId}|${item.row.dayKey}` === key);
-      if (existing && !existing.request) existing.request = request;
-      return;
-    }
-    seen.add(key);
+    if (!canReview(userId)) return;
     const profile = profileById(userId) || { id: userId, full_name: "Collaborateur" };
     const dayRow = (dailyRows || []).find((row) => row.userId === userId && row.dayKey === dayKey);
     const row = dayRow || { userId, name: profile.full_name, dayKey, startTime: null, punches: [] };
-    items.push({ row, profile, stats: analyzeWorkedDay(row, profile), request });
+    pushItem(row, profile, analyzeWorkedDay(row, profile), kind, request);
   });
-  return items;
+
+  return items.sort((left, right) => {
+    const dayCmp = String(right.row.dayKey).localeCompare(String(left.row.dayKey));
+    if (dayCmp) return dayCmp;
+    const nameCmp = String(left.row.name || "").localeCompare(String(right.row.name || ""), "fr");
+    if (nameCmp) return nameCmp;
+    return left.kind === right.kind ? 0 : (left.kind === "start" ? -1 : 1);
+  });
 }
 
-async function closeArrivalCorrection(userId, dayKey, status) {
-  const request = arrivalCorrectionForDay(userId, dayKey);
-  if (!request?.id || !correctionStillPending(request)) return;
+async function closeDelayCorrections(userId, dayKey, delayKind, status) {
+  const kinds = delayKind ? punchKindsForDelayKind(delayKind) : ["in", "break_start", "break_end"];
+  const pending = getPunchCorrections().filter((item) => (
+    gtaItemUserId(item) === userId
+    && String(gtaItemDate(item)).slice(0, 10) === dayKey
+    && kinds.includes(item.punch_kind || item.punchKind || "in")
+    && correctionStillPending(item)
+  ));
+  if (!pending.length) return;
+  const ids = new Set(pending.map((item) => String(item.id)));
   if (usesDatabase()) {
-    await updateWithOptionalFields("punch_corrections", { status }, "id", request.id, []);
+    for (const request of pending) {
+      if (!request?.id) continue;
+      await updateWithOptionalFields("punch_corrections", { status }, "id", request.id, []);
+    }
   }
   const next = getPunchCorrections().map((item) => (
-    String(item.id) === String(request.id) ? { ...item, status } : item
+    ids.has(String(item.id)) ? { ...item, status } : item
   ));
   if (usesDatabase()) appData.punchCorrections = next;
   else saveGtaStore("punchCorrections", next);
+}
+
+function canSeePunchCorrectionRequest(userId) {
+  if (!userId) return false;
+  if (userId === session?.user?.id && !hasOrgWideAccess()) return false;
+  if (hasOrgWideAccess()) return true;
+  if (isPlanningVacationLead() && getPlanningProfiles("all").some((profile) => profile.id === userId)) return true;
+  return canSeeTeamPunchReview(userId);
+}
+
+function canActOnPunchCorrection(item) {
+  if (isPunchReviewReadOnly()) return false;
+  return canReviewDelay(gtaItemUserId(item));
+}
+
+function collectPunchCorrectionInbox(range, userIds) {
+  return getPunchCorrections()
+    .filter((item) => correctionStillPending(item))
+    .filter((item) => {
+      const userId = gtaItemUserId(item);
+      const dayKey = String(gtaItemDate(item) || "").slice(0, 10);
+      if (!canSeePunchCorrectionRequest(userId)) return false;
+      if (userIds && !userIds.has(userId)) return false;
+      if (range?.start && dayKey && dayKey < range.start) return false;
+      if (range?.end && dayKey && dayKey > range.end) return false;
+      return true;
+    })
+    .sort((left, right) => {
+      const dayCmp = String(gtaItemDate(right) || "").localeCompare(String(gtaItemDate(left) || ""));
+      if (dayCmp) return dayCmp;
+      const leftName = profileById(gtaItemUserId(left))?.full_name || "";
+      const rightName = profileById(gtaItemUserId(right))?.full_name || "";
+      return leftName.localeCompare(rightName, "fr");
+    });
+}
+
+function renderPunchCorrectionInbox(options = {}) {
+  if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return "";
+  const range = options.range || (teamPunchFilters.start && teamPunchFilters.end
+    ? teamPunchFilters
+    : getDefaultTeamPunchRange());
+  const readOnly = isPunchReviewReadOnly();
+  const pending = collectPunchCorrectionInbox(range, options.userIds);
+  const filtered = filterTableRows("correction-inbox", pending, (item) => [
+    profileById(gtaItemUserId(item))?.full_name,
+    profileSearchText(profileById(gtaItemUserId(item))),
+    gtaItemDate(item),
+    formatPunchKind(item.punch_kind || item.punchKind || "in"),
+    item.reason
+  ].join(" "));
+  const page = paginateList("correction-inbox", filtered);
+  const countLabel = `${filtered.length} demande${filtered.length > 1 ? "s" : ""}`;
+  const body = `
+      ${tableSearchBar("correction-inbox", "Nom, prénom, matricule")}
+      <p class="hierarchy-meta">${readOnly
+        ? "Demandes de rectification de votre équipe. La validation est faite par le traffic manager, le resource manager ou les RH."
+        : (options.intro || "Demandes de correction d'entrée, de pause ou de sortie envoyées par les collaborateurs. Validez la demande pour appliquer l'horaire, ou refusez-la.")}</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Collaborateur</th>
+              <th>Date de demande</th>
+              <th>Date à corriger</th>
+              <th>Pointage</th>
+              <th>Heure demandée</th>
+              <th>Motif</th>
+              <th>Statut</th>
+              ${readOnly ? "" : "<th></th>"}
+            </tr>
+          </thead>
+          <tbody>
+            ${page.items.length
+              ? page.items.map((item) => {
+                const userId = gtaItemUserId(item);
+                const profile = profileById(userId);
+                const created = gtaItemCreated(item);
+                const canAct = canActOnPunchCorrection(item);
+                return `
+                <tr>
+                  <td><strong>${escapeHtml(profile?.full_name || "Collaborateur")}</strong></td>
+                  <td>${created ? formatDate(created) : "—"}</td>
+                  <td>${formatDate(gtaItemDate(item))}</td>
+                  <td>${escapeHtml(formatPunchKind(item.punch_kind || item.punchKind || "in"))}</td>
+                  <td>${escapeHtml(item.time || item.requested_time || "—")}</td>
+                  <td>${escapeHtml(item.reason || "—")}</td>
+                  <td>${badge(item.status || "A valider")}</td>
+                  ${readOnly ? "" : `<td class="delay-review-actions">${canAct
+                    ? `<button type="button" class="primary gta-approve" data-gta-kind="corrections" data-gta-id="${escapeHtml(String(item.id))}">Valider</button>
+                       <button type="button" class="outline-button gta-reject" data-gta-kind="corrections" data-gta-id="${escapeHtml(String(item.id))}">Refuser</button>`
+                    : ""}</td>`}
+                </tr>`;
+              }).join("")
+              : `<tr><td colspan="${readOnly ? 7 : 8}" class="empty-cell">${searchMissText("correction-inbox", "Aucune demande de rectification sur cette période.")}</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      ${renderTablePager(page)}`;
+  if (options.fold) {
+    return `
+    <details class="planning-fold" data-planning-fold="corrections" data-guide="${options.guide || "planning-corrections"}"${planningState.correctionsOpen ? " open" : ""}>
+      <summary>Demandes de rectification <span class="hierarchy-result-count">${countLabel}</span></summary>
+      <div class="planning-fold-body">${body}</div>
+    </details>`;
+  }
+  return `
+    <article class="card table-card page-spacer" data-guide="${options.guide || "team-corrections"}">
+      <div class="toolbar">
+        <h3>Demandes de rectification</h3>
+        <span class="hierarchy-result-count">${countLabel}</span>
+      </div>
+      ${body}
+    </article>`;
 }
 
 function renderPendingDelayInbox(dailyRows, options = {}) {
@@ -3049,16 +3338,17 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
     item.row?.name,
     profileSearchText(item.profile),
     item.row?.dayKey,
+    delayKindLabel(item.kind),
     item.request?.reason
   ].join(" "));
   const page = paginateList("delay-inbox", filtered);
   const delayCount = `${filtered.length} retard${filtered.length > 1 ? "s" : ""}`;
-  const inboxTitle = readOnly ? "Demandes de rectification" : "Retards à valider";
+  const inboxTitle = "Retards à valider";
   const delayBody = `
       ${tableSearchBar("delay-inbox", "Nom, prénom, matricule")}
       <p class="hierarchy-meta">${readOnly
-        ? "Consultation : retards de votre équipe ayant fait l'objet d'une demande de rectification. La validation et la rectification sont faites par le traffic manager, le resource manager ou les RH."
-        : options.intro || "Une demande de rectification de l'entrée est un retard à rectifier. Validez-le s'il est réel, ou rectifiez l'heure d'arrivée."}</p>
+        ? "Consultation : retards de votre équipe ayant fait l'objet d'une demande de rectification, d'arrivée ou de pause déjeuner. La validation et la rectification sont faites par le traffic manager, le resource manager ou les RH."
+        : options.intro || "Chaque ligne distingue le retard d'arrivée et le retard de pause déjeuner. Une demande de correction d'entrée ou de reprise de pause apparaît sur le type correspondant. Validez le retard s'il est réel, ou rectifiez l'horaire concerné."}</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -3066,8 +3356,9 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
               <th>Collaborateur</th>
               <th>Date de demande</th>
               <th>Date à corriger</th>
-              <th>Heure d'arrivée prévue</th>
-              <th>Heure d'arrivée effective</th>
+              <th>Type de retard</th>
+              <th>Heure prévue</th>
+              <th>Heure effective</th>
               <th>Motif</th>
               <th>Retard</th>
               <th>Demande de correction</th>
@@ -3077,29 +3368,28 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
           </thead>
           <tbody>
             ${page.items.length
-              ? page.items.map(({ row, stats }) => {
-                const request = arrivalCorrectionForDay(row.userId, row.dayKey);
-                const created = gtaItemCreated(request) || row.startTime || "";
+              ? page.items.map(({ row, kind, delayMin, request, planned, actual }) => {
+                const created = gtaItemCreated(request) || (kind === "lunch" ? "" : row.startTime) || "";
                 const motif = request?.reason || "";
-                const planned = stats.shift?.start || "";
                 return `
                 <tr>
                   <td><strong>${escapeHtml(row.name)}</strong></td>
                   <td>${created ? formatDate(created) : "—"}</td>
                   <td>${formatDate(row.dayKey)}</td>
+                  <td>${escapeHtml(delayKindLabel(kind))}</td>
                   <td>${escapeHtml(planned || "—")}</td>
-                  <td>${row.startTime ? formatTime(row.startTime) : "—"}</td>
+                  <td>${escapeHtml(actual || "—")}</td>
                   <td>${escapeHtml(motif || "—")}</td>
-                  <td><strong>${stats.delayMin} min</strong></td>
+                  <td><strong>${delayMin} min</strong></td>
                   <td>${request ? `Oui ${badge(request.status || "A valider")}` : "Non"}</td>
                   <td>${badge(request?.status || "A valider")}</td>
                   ${readOnly ? "" : `<td class="delay-review-actions">
-                    <button type="button" class="primary" data-delay-confirm data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}" data-delay-min="${stats.delayMin}">Valider</button>
+                    <button type="button" class="primary" data-delay-confirm data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}" data-delay-kind="${escapeHtml(kind)}" data-delay-min="${delayMin}">Valider</button>
                     <button type="button" class="outline-button punch-rectify-btn" data-punch-rectify data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}">Rectifier</button>
                   </td>`}
                 </tr>`;
               }).join("")
-              : `<tr><td colspan="${readOnly ? 9 : 10}" class="empty-cell">${searchMissText("delay-inbox", readOnly ? "Aucune demande de rectification sur cette période." : "Aucun retard à valider sur cette période.")}</td></tr>`}
+              : `<tr><td colspan="${readOnly ? 10 : 11}" class="empty-cell">${searchMissText("delay-inbox", readOnly ? "Aucune demande de rectification sur cette période." : "Aucun retard à valider sur cette période.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -3294,14 +3584,22 @@ async function rectifyCollaboratorPunchDay({ userId, dayKey, times, reason }) {
       reason: motif
     });
   }
-  await closeArrivalCorrection(userId, dayKey, "Approuve");
+  await closeDelayCorrections(userId, dayKey, "", "Approuve");
   const stats = await dayStatsFromPunches(userId, dayKey);
   try {
     await upsertDelayReview({
       userId,
       dayKey,
-      delayMin: stats.delayMin,
-      status: "Rectifie"
+      delayMin: stats.startDelayMin,
+      status: "Rectifie",
+      delayKind: "start"
+    });
+    await upsertDelayReview({
+      userId,
+      dayKey,
+      delayMin: stats.lunchDelayMin,
+      status: "Rectifie",
+      delayKind: "lunch"
     });
   } catch (error) {
     if (!isMissingDbObjectError(error) && !String(error.message || "").includes("n'est pas encore déployée")) {
@@ -3338,7 +3636,7 @@ function manualDelayMinutes({ userId, dayKey, kind, time, breakStart }) {
     if (start == null) return 0;
     return end - start - (Number(shift.lunchMin) || 60);
   }
-  return end - minutesFromHhmm(shift.start);
+  return end - shiftArrivalLimitMin(shift);
 }
 
 function manualDelayProblem(input) {
@@ -3365,7 +3663,7 @@ function manualDelayProblem(input) {
       const limitText = `${String(Math.floor(limit / 60) % 24).padStart(2, "0")}:${String(limit % 60).padStart(2, "0")}`;
       return `La pause déjeuner autorisée est de ${lunch} min : avec un début à ${parseHhmm(breakStart)}, le retour doit être après ${limitText}.`;
     }
-    return `L'heure d'arrivée doit être après ${shift.start} pour compter un retard.`;
+    return `L'heure d'arrivée doit être après ${shiftArrivalLimit(shift)} pour compter un retard.`;
   }
   return "";
 }
@@ -3382,8 +3680,10 @@ async function addManualDelay(input) {
     await rectifyCollaboratorPunchDay({ userId, dayKey, times, reason });
   }
   const stats = await dayStatsFromPunches(userId, dayKey);
-  const delayMin = Math.max(stats.delayMin, manualDelayMinutes(input));
-  await upsertDelayReview({ userId, dayKey, delayMin, status: "Confirme" });
+  const delayKind = kind === "lunch" ? "lunch" : "start";
+  const kindDelay = delayKind === "lunch" ? stats.lunchDelayMin : stats.startDelayMin;
+  const delayMin = Math.max(kindDelay, manualDelayMinutes(input));
+  await upsertDelayReview({ userId, dayKey, delayMin, status: "Confirme", delayKind });
 }
 
 function renderManualDelayBlock(userId, dayKey, { withButton = true, hidden = false } = {}) {
@@ -3797,7 +4097,7 @@ function auditReportExport(action, range, count) {
   }).catch(() => {});
 }
 
-function exportPunchDetailCsv(dailyRows, range, kind, filenamePrefix) {
+function exportPunchDetailCsv(dailyRows, range, kind, filenamePrefix, options = {}) {
   if (!dailyRows.length) {
     alert(kind === "status" ? "Aucun statut à exporter pour cette période." : "Aucun pointage à exporter pour cette période.");
     return;
@@ -3825,9 +4125,12 @@ function exportPunchDetailCsv(dailyRows, range, kind, filenamePrefix) {
     return;
   }
 
+  const delayBreakdown = Boolean(options.delayBreakdown);
   downloadCsv(
     `${prefix}_${range.start}_${range.end}.csv`,
-    ["Matricule", "Nom", "E-mail", "Manager", "Date", "Lieu", "Début", "Fin", "Pause déjeuner", "Planifié", "Réalisé", "Retard (min)", "Manquant", "HS payables", "Journal du service", "Heure rectifiée", "Modifié par", "Motif"],
+    delayBreakdown
+      ? ["Matricule", "Nom", "E-mail", "Manager", "Date", "Lieu", "Début", "Fin", "Pause déjeuner", "Planifié", "Réalisé", "Retard d'arrivée (min)", "Retard pause déj. (min)", "Cumul des retards (min)", "Manquant", "HS payables", "Journal du service", "Heure rectifiée", "Modifié par", "Motif"]
+      : ["Matricule", "Nom", "E-mail", "Manager", "Date", "Lieu", "Début", "Fin", "Pause déjeuner", "Planifié", "Réalisé", "Retard (min)", "Manquant", "HS payables", "Journal du service", "Heure rectifiée", "Modifié par", "Motif"],
     dailyRows.map((row) => {
       const stats = analyzeWorkedDay(row, profileById(row.userId) || {});
       const correction = formatDayCorrectionSummary(row.userId, row.dayKey);
@@ -3843,7 +4146,7 @@ function exportPunchDetailCsv(dailyRows, range, kind, filenamePrefix) {
         formatDuration(row.breakDurationMs),
         formatDuration(stats.plannedMs),
         formatDuration(stats.realizedMs),
-        stats.delayMin,
+        ...(delayBreakdown ? [stats.startDelayMin, stats.lunchDelayMin, stats.delayMin] : [stats.delayMin]),
         formatDuration(stats.missingMs),
         formatDuration(stats.payableOtMs),
         formatDayPunchLogText(row),
@@ -7516,9 +7819,6 @@ function updateElapsedClocks() {
     el.textContent = label;
   });
 
-  const breakLive = document.querySelectorAll("[data-break-live], [data-break-duration-live]");
-  if (!breakLive.length) return;
-
   const summary = getTodayShiftSummary();
   const now = new Date();
   document.querySelectorAll("[data-break-live]").forEach((el) => {
@@ -7527,6 +7827,22 @@ function updateElapsedClocks() {
   document.querySelectorAll("[data-break-duration-live]").forEach((el) => {
     el.textContent = formatElapsedHms(Number(summary.breakDurationMs) || 0);
   });
+  const overdue = lunchBreakIsOverdue();
+  const lunchLabel = formatElapsedHms(currentLunchBreakMs());
+  document.querySelectorAll("[data-lunch-resume-timer]").forEach((el) => {
+    el.textContent = lunchLabel;
+  });
+  document.querySelectorAll(".lunch-resume-card").forEach((card) => {
+    card.classList.toggle("is-overdue", overdue);
+  });
+  if (lunchPipWindow && !lunchPipWindow.closed) {
+    lunchPipWindow.document.querySelectorAll("[data-lunch-resume-timer]").forEach((el) => {
+      el.textContent = lunchLabel;
+    });
+    lunchPipWindow.document.querySelectorAll(".lunch-resume-card").forEach((card) => {
+      card.classList.toggle("is-overdue", overdue);
+    });
+  }
 }
 
 function bindElapsedClock() {
@@ -7816,6 +8132,194 @@ function computeBreakDuration(punches, fromTime = null, profile = appData.profil
   return total;
 }
 
+let lunchPipWindow = null;
+let lunchResumeUiBound = false;
+let lunchResumePinArmed = false;
+let lunchPipPending = false;
+
+function lunchPipSupported() {
+  if (/Electron/i.test(navigator.userAgent || "")) return false;
+  return Boolean(window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === "function");
+}
+
+function lunchPipIsOpen() {
+  return Boolean(lunchPipWindow && !lunchPipWindow.closed);
+}
+
+function currentLunchBreakMs() {
+  const summary = getTodayShiftSummary();
+  const startMs = summary.breakStart ? new Date(summary.breakStart).getTime() : NaN;
+  if (!summary.onBreak || Number.isNaN(startMs)) return 0;
+  return Math.max(0, Date.now() - startMs);
+}
+
+function lunchBreakIsOverdue() {
+  const allowedMs = (Number(getActiveShift()?.lunchMin) || 60) * 60000;
+  return currentLunchBreakMs() > allowedMs;
+}
+
+function lunchResumeHint() {
+  return lunchBreakIsOverdue()
+    ? "La pause prévue est dépassée. Cliquez sur Reprise après déjeuner."
+    : "La pause est en cours. Cliquez sur Reprise après déjeuner au retour.";
+}
+
+function lunchResumeCardMarkup({ pip = false } = {}) {
+  const overdue = lunchBreakIsOverdue();
+  return `
+    <div class="lunch-resume-card${overdue ? " is-overdue" : ""}${pip ? " lunch-resume-card--pip" : ""}">
+      <div class="lunch-resume-copy">
+        <strong>Pause déjeuner</strong>
+        <span data-lunch-resume-timer>${formatElapsedHms(currentLunchBreakMs())}</span>
+        <small>${lunchResumeHint()}</small>
+      </div>
+      <div class="lunch-resume-actions">
+        <button type="button" class="clock-button break-end" data-lunch-resume>Reprise après déjeuner</button>
+      </div>
+    </div>`;
+}
+
+function closeLunchResumePip() {
+  const pip = lunchPipWindow;
+  lunchPipWindow = null;
+  try { pip?.close(); } catch (_) { /* ignore */ }
+}
+
+function syncLunchPipWindow() {
+  const pip = lunchPipWindow;
+  if (!pip || pip.closed) {
+    lunchPipWindow = null;
+    return;
+  }
+  if (!session?.user || (!getClockState().onBreak && !lunchPipPending)) {
+    closeLunchResumePip();
+    return;
+  }
+  const host = pip.document.querySelector("#lunch-resume-pip");
+  if (!host) return;
+  host.innerHTML = lunchResumeCardMarkup({ pip: true });
+  pip.document.querySelector("[data-lunch-resume]")?.addEventListener("click", () => {
+    resumeLunchFromReminder();
+  });
+}
+
+function mountLunchPip(pip) {
+  lunchPipWindow = pip;
+  const theme = document.documentElement.getAttribute("data-theme");
+  if (theme) pip.document.documentElement.setAttribute("data-theme", theme);
+  pip.document.documentElement.lang = "fr";
+  const link = pip.document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = "/css/style.css";
+  pip.document.head.append(link);
+  pip.document.title = "Reprise après déjeuner — Daylyx";
+  pip.document.body.className = "lunch-pip-body";
+  pip.document.body.innerHTML = `<div id="lunch-resume-pip"></div>`;
+  const forget = () => {
+    if (lunchPipWindow === pip) lunchPipWindow = null;
+  };
+  pip.addEventListener("pagehide", forget);
+  pip.addEventListener("unload", forget);
+  syncLunchPipWindow();
+}
+
+function openLunchResumePip() {
+  if (!session?.user) return Promise.resolve(null);
+  if (lunchPipIsOpen()) {
+    try { lunchPipWindow.focus(); } catch (_) { /* ignore */ }
+    syncLunchPipWindow();
+    return Promise.resolve(lunchPipWindow);
+  }
+  if (!lunchPipSupported()) return Promise.resolve(null);
+  try {
+    return window.documentPictureInPicture.requestWindow({ width: 276, height: 148 })
+      .then((pip) => {
+        mountLunchPip(pip);
+        syncLunchResumeUi();
+        return pip;
+      })
+      .catch(() => null);
+  } catch (_) {
+    return Promise.resolve(null);
+  }
+}
+
+function armLunchResumeAutoPin() {
+  if (lunchResumePinArmed) return;
+  lunchResumePinArmed = true;
+  const pin = () => {
+    if (!session?.user || portalMode || !getClockState().onBreak || lunchPipIsOpen()) return;
+    openLunchResumePip();
+  };
+  document.addEventListener("pointerdown", pin, { capture: true });
+}
+
+function syncLunchResumeUi() {
+  bindLunchResumeUi();
+  armLunchResumeAutoPin();
+  const onBreak = Boolean(session?.user) && !portalMode && (getClockState().onBreak || lunchPipPending);
+  let host = document.getElementById("lunch-resume-float");
+  if (!onBreak) {
+    host?.remove();
+    closeLunchResumePip();
+    return;
+  }
+  if (lunchPipIsOpen()) {
+    host?.remove();
+    syncLunchPipWindow();
+    return;
+  }
+  if (!host) {
+    host = document.createElement("aside");
+    host.id = "lunch-resume-float";
+    host.className = "lunch-resume-float";
+    host.setAttribute("role", "status");
+    host.setAttribute("aria-live", "polite");
+    document.body.append(host);
+  }
+  host.innerHTML = lunchResumeCardMarkup();
+}
+
+async function recordOwnBreakPunch(resuming) {
+  if (!canWriteModule("pointeuse")) {
+    throw new Error("Droit d'écriture manquant sur Mon Quotidien Atlas.");
+  }
+  const punchType = resuming ? "break_end" : "break_start";
+  const ws = getCurrentWorkStatus();
+  if (usesDatabase()) {
+    await insertTimePunch({
+      user_id: session.user.id,
+      punch_type: punchType,
+      punched_at: new Date().toISOString(),
+      work_status: ws
+    });
+  } else {
+    const punches = loadStore("punches", []);
+    punches.push({ type: punchType, time: new Date().toISOString(), workStatus: ws });
+    saveStore("punches", punches);
+  }
+  if (resuming) switchStatusClock(ws);
+  else pauseStatusClock();
+}
+
+function resumeLunchFromReminder() {
+  if (!getClockState().onBreak) return;
+  withAction(async () => {
+    await recordOwnBreakPunch(true);
+  });
+}
+
+function bindLunchResumeUi() {
+  if (lunchResumeUiBound) return;
+  lunchResumeUiBound = true;
+  document.addEventListener("click", (event) => {
+    const resume = event.target.closest?.("[data-lunch-resume]");
+    if (!resume) return;
+    event.preventDefault();
+    resumeLunchFromReminder();
+  });
+}
+
 function emptyStatusDurations() {
   const totals = { lunch: 0 };
   WORK_STATUSES.forEach((status) => {
@@ -7918,11 +8422,16 @@ function renderTeamPunchDetailViewToggle() {
     </div>`;
 }
 
+function formatDelayMinutes(delayMin) {
+  return delayMin ? `${delayMin} min` : "—";
+}
+
 function renderTeamPunchRows(dailyRows, options = {}) {
   const searchKey = options.searchKey || "team-detail";
   const canRectifyOf = typeof options.canRectify === "function" ? options.canRectify : canRectifyCollaboratorPunches;
+  const showDelayBreakdown = Boolean(options.showDelayBreakdown);
   if (!dailyRows.length) {
-    return `<tr><td colspan="16" class="empty-cell">${searchMissText(searchKey, "Aucune activité enregistrée sur cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
+    return `<tr><td colspan="${showDelayBreakdown ? 18 : 16}" class="empty-cell">${searchMissText(searchKey, "Aucune activité enregistrée sur cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
   }
   return dailyRows.map((row) => {
     const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
@@ -7939,7 +8448,11 @@ function renderTeamPunchRows(dailyRows, options = {}) {
         <td>${row.breakDurationMs ? formatDuration(row.breakDurationMs) : "—"}</td>
         <td>${formatDuration(stats.plannedMs)}</td>
         <td><strong>${formatDuration(stats.realizedMs)}</strong></td>
-        <td>${formatDelayCell(row.userId, row.dayKey, stats.delayMin, canRectify)}</td>
+        ${showDelayBreakdown ? `
+        <td>${formatDelayMinutes(stats.startDelayMin)}</td>
+        <td>${formatDelayMinutes(stats.lunchDelayMin)}</td>
+        <td>${formatDelayCell(row.userId, row.dayKey, stats.delayMin, canRectify, stats)}</td>` : `
+        <td>${formatDelayCell(row.userId, row.dayKey, stats.delayMin, canRectify, stats)}</td>`}
         <td>${stats.missingMs ? formatDuration(stats.missingMs) : "—"}</td>
         <td>${stats.payableOtMs ? formatDuration(stats.payableOtMs) : "—"}</td>
         <td>${formatDayPunchLog(row)}</td>
@@ -7978,7 +8491,8 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
   const searchKey = options.searchKey || "team-detail";
   const punchPageKey = options.pageKey || "team-punches";
   const statusPageKey = options.statusPageKey || (options.pageKey ? `${options.pageKey}-status` : "team-status");
-  const rowOptions = { searchKey, canRectify: options.canRectify };
+  const showDelayBreakdown = Boolean(options.showDelayBreakdown);
+  const rowOptions = { searchKey, canRectify: options.canRectify, showDelayBreakdown };
   const filtered = filterTableRows(searchKey, dailyRows, (row) => {
     const profile = profileById(row.userId);
     return [row.name, profileSearchText(profile), row.dayKey].join(" ");
@@ -8038,7 +8552,11 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
               <th>Pause déjeuner</th>
               <th>Heures planifiées</th>
               <th>Heures réalisées</th>
-              <th>Retard</th>
+              ${showDelayBreakdown ? `
+              <th>Retard d'arrivée</th>
+              <th>Retard pause déj.</th>
+              <th>Cumul des retards</th>` : `
+              <th>Retard</th>`}
               <th>Heures manquantes</th>
               <th>HS payables</th>
               <th>Journal du service</th>
@@ -8169,7 +8687,7 @@ function renderDayTimeline(punches, profile, options = {}) {
   if (!sorted.length && variant === "history") return "";
 
   const shift = getActiveShift(profile);
-  const lateAfterMin  = minutesFromHhmm(shift.start);
+  const lateAfterMin  = shiftArrivalLimitMin(shift);
 
   // Plage commune : 6h → 21h (prises de poste 7h / 8h / 9h, journée 10h dont 1h de pause)
   const dispStart = 6 * 60;
@@ -8832,7 +9350,7 @@ function shouldTriggerLateReminder() {
   if (!isWorkingDayKey(dayKey)) return null;
 
   const shift = getActiveShift();
-  const startMin = minutesFromHhmm(shift.start);
+  const startMin = shiftArrivalLimitMin(shift);
   const nowMin = companyMinutesOfDay(now);
   const triggerMin = startMin + LATE_REMINDER_OFFSET_MIN;
   if (nowMin < triggerMin) return null;
@@ -8872,7 +9390,7 @@ function notifyLateArrivalIfNeeded() {
   const shift = getActiveShift();
   const now = new Date();
   const nowMin = companyMinutesOfDay(now);
-  const lateAfterMin = minutesFromHhmm(shift.start);
+  const lateAfterMin = shiftArrivalLimitMin(shift);
   const delayMin = nowMin - lateAfterMin;
   if (delayMin <= 0) return;
   const storeKey = gtaNotifStorageKey("late-arrival");
@@ -8880,7 +9398,7 @@ function notifyLateArrivalIfNeeded() {
   gtaNotifMarkShown(storeKey);
   fireWindowsNotification({
     title: "Retard enregistré",
-    body: `Arrivée ${formatNotifClock(now)} — début de vacation ${String(shift.start).replace(":", "h")} (retard ${formatNotifMinutes(delayMin)}).`,
+    body: `Arrivée ${formatNotifClock(now)} — limite d'arrivée ${String(shiftArrivalLimit(shift)).replace(":", "h")} (retard ${formatNotifMinutes(delayMin)}).`,
     tag: "humana-late-arrival",
     page: "pointeuse"
   });
@@ -9565,25 +10083,40 @@ function ownDelayChoices() {
   return summarizeTeamPunchesByDay(punches, toDateKey(startDate), end)
     .map((row) => {
       const stats = analyzeWorkedDay({ ...row, userId }, profile);
-      if (!stats.delayMin || delayReviewRecord(userId, row.dayKey)) return null;
-      return {
-        dayKey: row.dayKey,
-        delayMin: stats.delayMin,
-        planned: stats.shift?.start || "",
-        actual: row.startTime ? formatTime(row.startTime) : "",
-        requested: Boolean(arrivalCorrectionForDay(userId, row.dayKey))
-      };
+      const kinds = [];
+      if (stats.startDelayMin > 0 && !delayKindReviewed(userId, row.dayKey, "start")) {
+        kinds.push({ kind: "start", delayMin: stats.startDelayMin });
+      }
+      if (stats.lunchDelayMin > 0 && !delayKindReviewed(userId, row.dayKey, "lunch")) {
+        kinds.push({ kind: "lunch", delayMin: stats.lunchDelayMin });
+      }
+      return kinds.map((item) => {
+        const times = delayInboxTimes({ ...row, userId }, stats, item.kind);
+        return {
+          dayKey: row.dayKey,
+          kind: item.kind,
+          delayMin: item.delayMin,
+          planned: times.planned,
+          actual: times.actual,
+          requested: Boolean(delayCorrectionForDay(userId, row.dayKey, item.kind) && correctionStillPending(delayCorrectionForDay(userId, row.dayKey, item.kind)))
+        };
+      });
     })
+    .flat()
     .filter(Boolean);
 }
 
-function ownDelayOptionsHtml() {
-  const choices = ownDelayChoices();
+function ownDelayOptionsHtml(punchKind = "in") {
+  const delayKind = delayKindFromPunchKind(punchKind) || "start";
+  const choices = ownDelayChoices().filter((item) => item.kind === delayKind);
   if (!choices.length) return `<option value="">Aucun retard à rectifier</option>`;
   return [
     `<option value="">Choisir un retard</option>`,
     ...choices.map((item) => {
-      const label = `${formatDate(item.dayKey)} · ${item.delayMin} min · prévu ${item.planned || "—"} · arrivée ${item.actual || "—"}${item.requested ? " · demande déjà envoyée" : ""}`;
+      const when = item.kind === "lunch"
+        ? `reprise prévue ${item.planned || "—"} · reprise ${item.actual || "—"}`
+        : `prévu ${item.planned || "—"} · arrivée ${item.actual || "—"}`;
+      const label = `${formatDate(item.dayKey)} · ${delayKindLabel(item.kind)} · ${item.delayMin} min · ${when}${item.requested ? " · demande déjà envoyée" : ""}`;
       return `<option value="${escapeHtml(item.dayKey)}"${item.requested ? " disabled" : ""}>${escapeHtml(label)}</option>`;
     })
   ].join("");
@@ -9594,7 +10127,9 @@ function punchCorrectionContextText(dayKey, kind, requested) {
   const asked = String(requested || "").trim();
   const shown = (value) => value || "—";
   if (kind === "in") {
-    return `Heure prévue : ${shown(shift.start)}. Heure de connexion : ${shown(punchClockOnDay(dayKey, "in"))}.`;
+    return shift.flexArrival
+      ? `Arrivée possible de ${shown(shift.start)} à ${shown(shiftArrivalLimit(shift))}. Heure de connexion : ${shown(punchClockOnDay(dayKey, "in"))}.`
+      : `Heure prévue : ${shown(shift.start)}. Heure de connexion : ${shown(punchClockOnDay(dayKey, "in"))}.`;
   }
   if (kind === "out") {
     return `Heure prévue : ${shown(shift.end)}. Heure de sortie : ${shown(punchClockOnDay(dayKey, "out"))}.`;
@@ -9647,7 +10182,7 @@ function renderGtaClockTools() {
             </select>
           </label>
           <label id="punch-delay-wrap">Retard à rectifier
-            <select name="delay_day" id="punch-delay-day">${ownDelayOptionsHtml()}</select>
+            <select name="delay_day" id="punch-delay-day">${ownDelayOptionsHtml("in")}</select>
           </label>
           <p id="punch-correction-context" class="hierarchy-meta"></p>
           <label>Heure demandée
@@ -10272,6 +10807,7 @@ function refreshPageContent() {
   if (!content) return;
   content.innerHTML = pageContent();
   bindPageEvents();
+  syncLunchResumeUi();
   if (guideActive) syncFirstLoginGuide();
 }
 
@@ -11075,7 +11611,7 @@ function renderGtaSettingsSection() {
               <option value="${entry.id}"${timezone === entry.id ? " selected" : ""}>${escapeHtml(entry.label)}</option>`).join("")}
           </select>
       </label>
-        <p class="hierarchy-meta">Les heures de pointage et la chronologie s'affichent dans ce fuseau, quel que soit le fuseau du navigateur.</p>
+        <p class="hierarchy-meta">Les heures de pointage et la chronologie s'affichent dans ce fuseau, quel que soit le fuseau du navigateur. R&amp;D et Administration / RH : arrivée possible de 08:00 à 09:00, 8 h de travail, retard à partir de 09:01.</p>
         <div class="table-wrap">
           <table class="gta-shift-table">
             <thead>
@@ -12145,10 +12681,10 @@ function edsRowCells(row, columns = visibleEdsColumns()) {
 
 const PLANNING_DEPTS = [
   { id: "all", label: "Tous", hint: "Tous les agents du périmètre, y compris le planning importé." },
-  { id: "rnd", label: "R&D", hint: "8h + pause · 3 j. de télétravail par semaine." },
+  { id: "rnd", label: "R&D", hint: "Arrivée 08h–09h · 8h de travail · retard après 09h · 3 j. de télétravail par semaine." },
   { id: "cs", label: "CS", hint: "08h–17h · 2 j. de télétravail par semaine." },
   { id: "ces", label: "CES", hint: "08h–17h · 2 j. de télétravail par semaine." },
-  { id: "adm", label: "Administration", hint: "08h–17h · 2 j. de télétravail par semaine." }
+  { id: "adm", label: "Administration", hint: "Arrivée 08h–09h · 8h de travail · retard après 09h · 2 j. de télétravail par semaine." }
 ];
 
 const PLANNING_CODES = [
@@ -12867,6 +13403,16 @@ function importedPlannedHours(userId, dayKey) {
   return slots.reduce((total, item) => total + Number(item.hours || 0), 0);
 }
 
+function plannedPresenceHours(userId, dayKey) {
+  const slots = planningSlotsByUserDay().get(`${userId}|${dayKey}`);
+  if (!slots) return null;
+  return slots.reduce((total, item) => {
+    const kind = String(item.kind || "PR").toUpperCase();
+    if (kind !== "TT" && kind !== "PR") return total;
+    return total + Math.max(0, Number(item.hours) || 0);
+  }, 0);
+}
+
 function planningEntriesRange() {
   const month = planningMonthRange();
   if (currentPage === "planning") return { start: month.start, end: month.end };
@@ -13290,6 +13836,20 @@ function canReviewDelay(userId) {
   return getPlanningProfiles("all").some((profile) => profile.id === userId);
 }
 
+function renderPlanningCorrectionInbox(model) {
+  if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return "";
+  const profiles = model?.profiles || getPlanningProfiles();
+  const range = model?.range || planningMonthRange();
+  const deptLabel = planningDeptFilterLabel(model?.dept || planningState.dept);
+  return renderPunchCorrectionInbox({
+    range,
+    userIds: new Set(profiles.map((profile) => profile.id)),
+    fold: true,
+    guide: "planning-corrections",
+    intro: `Vacation ${deptLabel}. Demandes de correction d'entrée, de pause ou de sortie. Validez la demande pour appliquer l'horaire, ou refusez-la.`
+  });
+}
+
 function renderPlanningDelayInbox(model) {
   if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return "";
   const profiles = model?.profiles || getPlanningProfiles();
@@ -13302,7 +13862,7 @@ function renderPlanningDelayInbox(model) {
     canReview: canReviewDelay,
     fold: true,
     guide: "planning-delays",
-    intro: `Vacation ${deptLabel}. Un traffic manager ou un resource manager voit tous les collaborateurs affectés de cette vacation (R&D, CS, CES ou Administration), y compris ceux en congé. Validez le retard s'il est réel, ou rectifiez l'heure d'arrivée.`
+    intro: `Vacation ${deptLabel}. Un traffic manager ou un resource manager voit tous les collaborateurs affectés de cette vacation (R&D, CS, CES ou Administration), y compris ceux en congé. Chaque ligne indique s'il s'agit d'un retard d'arrivée ou d'un retard de pause déjeuner. Validez le retard s'il est réel, ou rectifiez l'horaire concerné.`
   });
 }
 
@@ -13358,7 +13918,8 @@ function renderPlanningPunchDetail(model) {
           embedded: true,
           searchKey: "planning-detail",
           pageKey: "planning-detail",
-          canRectify: canReviewDelay
+          canRectify: canReviewDelay,
+          showDelayBreakdown: true
         })}
       </div>
     </details>`;
@@ -13430,7 +13991,10 @@ function hasPunchOnPlanningDay(userId, dayKey) {
   return (appData.punches || []).some(match);
 }
 
+const PLANNING_AI_FROM = "2026-12-24";
+
 function isUnjustifiedAbsenceDay(profile, dayKey, options = {}) {
+  if (String(dayKey || "").slice(0, 10) < PLANNING_AI_FROM) return false;
   if (!profile?.id || !profileActiveOnDay(profile, dayKey) || !planningArrivalDue(profile, dayKey)) return false;
   let slots = options.slots;
   if (slots === undefined) {
@@ -14013,7 +14577,7 @@ function buildPlanningModel(options = {}) {
         } else if (!dayLeaves.length && !plannedAbsence && !(slots && plannedHours > 0 && slots.some((item) => item.kind === "PR"))) {
           if (working) codes.push("PR");
         }
-        if (!flexible && working && stats.delayMin > 0) {
+        if (working && stats.delayMin > 0) {
           codes.push("RE");
           notes.push(`Retard ${stats.delayMin} min`);
           logs.push({ dayKey, name: profile.full_name, kind: "RE", detail: `${stats.delayMin} min`, source: "pointage" });
@@ -14052,12 +14616,24 @@ function buildPlanningModel(options = {}) {
       const plannedPresence = uniqueCodes.some((code) => code === "PR" || code === "TT" || code === "FER" || code === "DE");
       const editor = planningSlotsEditor(slots);
       if (editor.label) notes.push(editor.label);
-      const displayCodes = uniqueCodes.filter((code) => {
-        if (leaveAbsence && (code === "PR" || code === "TT")) return false;
-        if (plannedPresence && code === "AB") return false;
-        return true;
+      const unjustifiedPending = !weekend && !planningPunchesPending && isUnjustifiedAbsenceDay(profile, dayKey, {
+        slots: slots || null,
+        dayLeaves,
+        dayRow
       });
-      if (!displayCodes.length && working && !dayLeaves.length && !plannedAbsence && slots && plannedHours > 0) {
+      if (unjustifiedPending) {
+        notes.push("Absence injustifiée");
+        logs.push({ dayKey, name: profile.full_name, kind: "AI", detail: "Planifié sans pointage", source: "écart" });
+        gapAgents.unjustified.add(profile.id);
+      }
+      const displayCodes = unjustifiedPending
+        ? ["AI"]
+        : uniqueCodes.filter((code) => {
+          if (leaveAbsence && (code === "PR" || code === "TT")) return false;
+          if (plannedPresence && code === "AB") return false;
+          return true;
+        });
+      if (!unjustifiedPending && !displayCodes.length && working && !dayLeaves.length && !plannedAbsence && slots && plannedHours > 0) {
         displayCodes.push(slots.some((item) => item.kind === "TT") ? "TT" : "PR");
       }
       const shownCodes = weekend
@@ -14068,7 +14644,7 @@ function buildPlanningModel(options = {}) {
         title: weekend && !shownCodes.length ? "Jour OFF" : notes.join(" · "),
         off: weekend ? !shownCodes.some((code) => code === "PR" || code === "TT" || code === "DE") : !working,
         edited: Boolean(slots && slots.some((item) => item.source === "manual" || item.source === "assign")),
-        unjustifiedPending: false
+        unjustifiedPending
       };
     });
     return { profile, cells };
@@ -14966,7 +15542,7 @@ async function applyTtRotationMonth() {
 }
 
 async function applyMassPlanning(formOrData) {
-  if (!canImportPlanning()) throw new Error("Seul un manager, un traffic manager ou un administrateur peut affecter un planning.");
+  if (!canAssignPlanningMass()) throw new Error("L'affectation en masse est réservée au RH, au traffic manager, au resource manager et à l'administrateur.");
   const data = formOrData instanceof FormData ? formOrData : new FormData(formOrData);
   const start = String(data.get("start") || "");
   const end = String(data.get("end") || "");
@@ -15082,7 +15658,7 @@ function renderPlanningHybridDays(assign) {
 }
 
 function renderPlanningAssignPanel() {
-  if (!canImportPlanning()) return "";
+  if (!canAssignPlanningMass()) return "";
   const month = planningMonthRange();
   const assign = planningState._assignDraft || {};
   const scope = assign.scope === "shift" || !assign.scope ? "department" : assign.scope;
@@ -15201,8 +15777,8 @@ function renderPlanningAssignPanel() {
             <option value="">Inchangée</option>
             <option value="cs"${assign.shiftCode === "cs" ? " selected" : ""}>CS · 08h–17h</option>
             <option value="ces"${assign.shiftCode === "ces" ? " selected" : ""}>CES · 08h–17h</option>
-            <option value="adm"${assign.shiftCode === "adm" ? " selected" : ""}>Administration · 08h–17h</option>
-            <option value="rnd"${assign.shiftCode === "rnd" ? " selected" : ""}>R&amp;D · horaire souple</option>
+            <option value="adm"${assign.shiftCode === "adm" ? " selected" : ""}>Administration · arrivée 08h–09h</option>
+            <option value="rnd"${assign.shiftCode === "rnd" ? " selected" : ""}>R&amp;D · arrivée 08h–09h</option>
           </select>
         </label>
         <p class="hierarchy-meta" id="planning-assign-preview"></p>
@@ -15997,8 +16573,8 @@ function absenceRateCountsDay(profile, dayKey) {
 
 function absenceRatePlannedHours(profile, dayKey) {
   if (!profileActiveOnDay(profile, dayKey)) return 0;
-  const imported = importedPlannedHours(profile?.id, dayKey);
-  if (imported != null) return Math.max(0, Number(imported) || 0);
+  const presence = plannedPresenceHours(profile?.id, dayKey);
+  if (presence != null) return Math.max(0, Number(presence) || 0);
   if (isWeekendDate(parseLocalDate(dayKey))) return 0;
   return Math.max(0, Number(getActiveShift(profile, dayKey).plannedHours || 0));
 }
@@ -16222,6 +16798,7 @@ function buildGlobalAbsenceRows(profiles, range) {
 }
 
 function computeAbsenceRateFromRows(rows) {
+  // Taux = (abs. justifiées + abs. injustifiées + départs + cumul des retards) / planifiées (TT + PR)
   const absHours = (rows || []).reduce((sum, row) => sum + (Number(row.absHours) || 0), 0);
   const plannedHours = (rows || []).reduce((sum, row) => sum + (Number(row.plannedHours) || 0), 0);
   return {
@@ -16294,7 +16871,7 @@ function renderGlobalKpiCards(data) {
       <article class="global-kpi-card">
         <span class="global-kpi-label">Taux d'absentéisme</span>
         <strong class="global-kpi-value">${absencePct.toFixed(1)} %</strong>
-        <span class="global-kpi-sub">${(data.absenceRate?.absHours || 0).toFixed(1)} h d'absence / ${(data.absenceRate?.plannedHours || 0).toFixed(1)} h planifiées · justifiées + injustifiées + départs + retards</span>
+        <span class="global-kpi-sub">${(data.absenceRate?.absHours || 0).toFixed(1)} h d'absence / ${(data.absenceRate?.plannedHours || 0).toFixed(1)} h planifiées (TT + PR) · justifiées + injustifiées + départs + retards</span>
       </article>
       <article class="global-kpi-card global-kpi-card--delay global-kpi-card--delay-${delayLevel}">
         <span class="global-kpi-label">Retards cumulés</span>
@@ -17502,10 +18079,12 @@ async function fetchOrgDirectoryRows() {
     }
   }
   if (!directoryRes.error) return directoryRes.data || [];
-  if (!isMissingDbObjectError(directoryRes.error)) {
-    console.warn("profiles_directory:", directoryRes.error.message);
+  if (isMissingDbObjectError(directoryRes.error)) {
+    const fallback = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
+    if (!fallback.error) return fallback.data || [];
+    throw fallback.error;
   }
-  return [];
+  throw directoryRes.error;
 }
 
 const PAGE_COLLECTIONS = {
@@ -17771,7 +18350,10 @@ async function loadCollection(key, { force = false } = {}) {
       && currentPage !== "planning" && planningDataScoped) {
     force = true;
   }
-  if (!force && cacheFresh(key)) return false;
+  if (!force && cacheFresh(key)) {
+    const rosterKeys = key === "org" || key === "orgFull" || key === "orgReport";
+    if (!(rosterKeys && usesDatabase() && !(appData.orgProfiles || []).length)) return false;
+  }
   switch (key) {
     case "settings":
       await loadAppSettingsBundle();
@@ -17926,6 +18508,31 @@ async function loadBadgeCollections({ force = false } = {}) {
   ]);
 }
 
+function pageNeedsOrgRoster(page) {
+  return ["planning", "global", "reports", "team-punches", "leave", "hierarchy", "presence", "admin", "journal"].includes(page);
+}
+
+async function loadPageDataWithRetry(page, options = {}) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await loadPageData(page, attempt ? { ...options, force: true } : options);
+      if (pageNeedsOrgRoster(page) && usesDatabase() && session?.user && !(appData.orgProfiles || []).length) {
+        dataStamp.org = 0;
+        dataStamp.orgFull = 0;
+        dataStamp.orgReport = 0;
+        throw new Error("Annuaire indisponible. Réessayez.");
+      }
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 2) break;
+      await wait(400 * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
+
 async function loadPageData(page, { force = false, skip = [] } = {}) {
   if (!usesDatabase() || !session?.user) return;
   const skipped = new Set(skip);
@@ -17941,7 +18548,7 @@ async function loadPageData(page, { force = false, skip = [] } = {}) {
   }
   const planningFirstPass = page === "planning" ? rest.filter((key) => key !== "teamPunches") : rest;
   const calendarTask = page === "planning" ? loadRndBuCalendar() : Promise.resolve();
-  if (page === "planning") {
+  if (page === "planning" && currentPage === "planning") {
     appData.teamPunches = [];
     dataStamp.teamPunches = 0;
     planningPunchesPending = true;
@@ -17952,10 +18559,12 @@ async function loadPageData(page, { force = false, skip = [] } = {}) {
   }
   if (page === "planning") {
     await calendarTask;
-    planningLoadKey = currentPlanningLoadKey();
-    planningDataScoped = true;
-    if (force || loaded.length) planningModelMemo = { key: "", model: null };
-    schedulePlanningPunchHydration();
+    if (currentPage === "planning") {
+      planningLoadKey = currentPlanningLoadKey();
+      planningDataScoped = true;
+      if (force || loaded.length) planningModelMemo = { key: "", model: null };
+      schedulePlanningPunchHydration();
+    }
   } else if (planningDataScoped && keys.some((key) => key === "teamPunches" || key === "teamLeave" || key === "planningEntries")) {
     planningDataScoped = false;
     planningLoadKey = "";
@@ -17972,7 +18581,7 @@ async function reloadPlanningData() {
 async function refreshAppData() {
   if (!usesDatabase()) return;
   await loadCoreData({ force: true });
-  await loadPageData(currentPage, { force: true });
+  await loadPageDataWithRetry(currentPage, { force: true });
 }
 
 async function loadGtaCollections(userId) {
@@ -18247,7 +18856,7 @@ async function bootstrapUser(options = {}) {
       await ensureProfile();
       if (profileAccessClosed(appData.profile)) return;
       await loadCoreData({ includeBadges: false });
-      await loadPageData(currentPage);
+      await loadPageDataWithRetry(currentPage);
       collectJournalMeta().catch(() => {});
       if (session?.user) {
         runAutoClockOutChecks().catch(() => {});
@@ -18741,13 +19350,14 @@ const GUIDE_TAB_COPY = {
 const GUIDE_INNER = {
   global: [
     { page: "global", selector: "[data-guide='global-period']", title: "Filtres", body: "Vue globale, un collaborateur, ou une équipe via son manager. La vacation (CS, CES, R&D, Administration) affine la liste. Actualiser recharge les heures de la période." },
-    { page: "global", selector: "[data-guide='global-kpi']", title: "Indicateurs", body: "Suivez les heures réalisées, les collaborateurs actifs, l'absentéisme, les retards, les heures supplémentaires et les demandes de rectifications." },
+    { page: "global", selector: "[data-guide='global-kpi']", title: "Indicateurs", body: "Suivez les heures réalisées, les collaborateurs actifs, l'absentéisme, les retards, les heures supplémentaires et les demandes de rectifications. Le taux d'absentéisme rapporte les absences justifiées, injustifiées, les départs et le cumul des retards aux heures planifiées en télétravail et en présence." },
     { page: "global", selector: "[data-guide='global-charts']", title: "Graphiques", body: "Visualisez la charge du jour, la répartition entre site et télétravail, et les incidents d'assiduité par département." },
     { page: "global", selector: "[data-guide='global-abs']", title: "Absences et retards", body: "Le focus par collaborateur reprend les incidents enregistrés : les absences justifiées et injustifiées, ainsi que les retards et les départs." }
   ],
   "team-punches": [
     { page: "team-punches", selector: "[data-guide='team-filters']", title: "Filtres", body: "Choisissez le périmètre, les dates et le collaborateur. Le bouton « Actualiser » recharge la liste, et « Exporter CSV » télécharge les résultats affichés." },
-    { page: "team-punches", selector: "[data-guide='team-delays']", title: "Retards à valider", body: "Chaque ligne correspond à un retard ou à une rectification d'entrée. Validez-la ou corrigez l'heure d'arrivée." },
+    { page: "team-punches", selector: "[data-guide='team-corrections']", title: "Demandes de rectification", body: "Retrouvez les demandes de correction d'entrée, de pause ou de sortie envoyées par les collaborateurs de l'équipe." },
+    { page: "team-punches", selector: "[data-guide='team-delays']", title: "Retards à valider", body: "Chaque ligne distingue le retard d'arrivée et le retard de pause déjeuner. Validez le retard concerné, ou rectifiez l'horaire d'entrée ou de reprise." },
     { page: "team-punches", selector: "[data-guide='team-roster']", title: "Collaborateurs", body: "Retrouvez le matricule, le manager, le nom, le prénom, la BU, la présence et le nombre de demandes de rectification de chaque collaborateur." },
     { page: "team-punches", selector: "[data-guide='team-detail']", title: "Détail du jour", body: "Consultez l'entrée, la pause, la sortie, l'heure rectifiée, l'auteur de la modification et le motif avec horodatage." }
   ],
@@ -18772,6 +19382,7 @@ const GUIDE_INNER = {
   ],
   planning: [
     { page: "planning", selector: "[data-guide='planning-tools']", title: "Outils", body: "Choisissez entre Planning, Log et Écarts. Le département et le mois modifient la vue. Le bouton « Générer » propose le planning de télétravail du mois." },
+    { page: "planning", selector: "[data-guide='planning-corrections']", title: "Demandes de rectification", body: "Les demandes de correction des collaborateurs s'affichent au-dessus des retards à valider." },
     { page: "planning", selector: "[data-guide='planning-grid']", title: "Grille", body: "Chaque ligne correspond à une personne. Utilisez la recherche pour filtrer par nom ou matricule. Les couleurs indiquent le lieu de travail du jour." }
   ],
   events: [
@@ -19014,6 +19625,7 @@ function renderApp() {
   bindAppEvents();
   playViewAnimations();
   window.HumanaAnimations?.scan?.(document);
+  syncLunchResumeUi();
   syncFirstLoginGuide();
 }
 
@@ -19320,7 +19932,7 @@ function analyzeWorkedDay(row, profile) {
   const plannedMs = plannedHours * 3600000;
   const realizedMs = row.workedMs || 0;
   const startMin = row.startTime ? Math.floor(companyMinutesOfDay(row.startTime)) : null;
-  const shiftStart = minutesFromHhmm(shift.start);
+  const shiftStart = shiftArrivalLimitMin(shift);
   const startDelayMin = plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - shiftStart);
   const breakMin = Math.round((Number(row.breakDurationMs) || 0) / 60000);
   const lunchDelayMin = plannedMs <= 0 ? 0 : Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
@@ -20140,23 +20752,18 @@ function bindPageEvents() {
 
   document.querySelector("#break-toggle")?.addEventListener("click", () => {
     const resuming = getClockState().onBreak;
+    if (!resuming) lunchPipPending = true;
+    const pipStart = resuming ? Promise.resolve(null) : openLunchResumePip();
     withAction(async () => {
-      const punchType = resuming ? "break_end" : "break_start";
-      const ws = getCurrentWorkStatus();
-      if (usesDatabase()) {
-        await insertTimePunch({
-          user_id: session.user.id,
-          punch_type: punchType,
-          punched_at: new Date().toISOString(),
-          work_status: ws
-        });
-      } else {
-        const punches = loadStore("punches", []);
-        punches.push({ type: punchType, time: new Date().toISOString(), workStatus: ws });
-        saveStore("punches", punches);
+      try {
+        await recordOwnBreakPunch(resuming);
+        await pipStart;
+      } catch (error) {
+        if (!resuming) closeLunchResumePip();
+        throw error;
+      } finally {
+        lunchPipPending = false;
       }
-      if (resuming) switchStatusClock(ws);
-      else pauseStatusClock();
     });
   });
 
@@ -20175,8 +20782,11 @@ function bindPageEvents() {
     const delayWrap = document.querySelector("#punch-delay-wrap");
     const dateInput = form.querySelector("[name='date']");
     const delayDay = String(data.get("delay_day") || "");
-    if (delayWrap) delayWrap.hidden = kind !== "in";
-    if (kind === "in" && delayDay && dateInput) dateInput.value = delayDay;
+    const delayKind = delayKindFromPunchKind(kind);
+    if (delayWrap) delayWrap.hidden = !delayKind;
+    const delaySelect = document.querySelector("#punch-delay-day");
+    if (delaySelect && delayKind) delaySelect.innerHTML = ownDelayOptionsHtml(kind);
+    if (delayKind && delayDay && dateInput) dateInput.value = delayDay;
     target.textContent = punchCorrectionContextText(
       String(dateInput?.value || data.get("date") || ""),
       kind,
@@ -20199,12 +20809,13 @@ function bindPageEvents() {
     const data = new FormData(event.currentTarget);
     const punchKind = String(data.get("punch_kind") || "in");
     const delayDay = String(data.get("delay_day") || "");
-    if (punchKind === "in" && ownDelayChoices().some((item) => !item.requested) && !delayDay) {
+    const delayKind = delayKindFromPunchKind(punchKind);
+    if (delayKind && ownDelayChoices().some((item) => item.kind === delayKind && !item.requested) && !delayDay) {
       alert("Choisissez le retard à rectifier dans la liste.");
       return;
     }
-    const date = punchKind === "in" && delayDay ? delayDay : String(data.get("date") || "");
-    if (punchKind === "in" && arrivalCorrectionForDay(session?.user?.id, date)) {
+    const date = delayKind && delayDay ? delayDay : String(data.get("date") || "");
+    if (delayKind && punchCorrectionForKind(session?.user?.id, date, punchKind) && correctionStillPending(punchCorrectionForKind(session?.user?.id, date, punchKind))) {
       alert("Une demande de correction existe déjà pour ce retard.");
       return;
     }
@@ -20301,7 +20912,7 @@ function bindPageEvents() {
           });
         }
       }
-      if (currentPage !== "team-punches" && currentPage !== "reports") currentPage = "pointeuse";
+      if (currentPage !== "team-punches" && currentPage !== "reports" && currentPage !== "planning") currentPage = "pointeuse";
     });
   };
 
@@ -20549,7 +21160,8 @@ function bindPageEvents() {
   });
   document.querySelectorAll("[data-global-tab]").forEach((button) => {
     button.addEventListener("click", () => {
-      globalReportTab = button.dataset.globalTab === "absenteisme" ? "absenteisme" : "synthese";
+      const nextTab = button.dataset.globalTab === "absenteisme" ? "absenteisme" : "synthese";
+      globalReportTab = nextTab;
       absenteeismFilters.typeMenuOpen = false;
       renderApp();
     });
@@ -20598,7 +21210,8 @@ function bindPageEvents() {
 
   document.querySelectorAll("[data-planning-tab]").forEach((button) => {
     button.addEventListener("click", () => {
-      planningState.tab = button.dataset.planningTab || "grid";
+      const nextTab = button.dataset.planningTab || "grid";
+      planningState.tab = nextTab;
       renderApp();
     });
   });
@@ -20700,6 +21313,7 @@ function bindPageEvents() {
     panel.addEventListener("toggle", () => {
       const key = panel.dataset.planningFold;
       if (key === "delays") planningState.delaysOpen = panel.open;
+      else if (key === "corrections") planningState.correctionsOpen = panel.open;
       else if (key === "justified") planningState.justifiedOpen = panel.open;
       else if (key === "unjustified") planningState.aiOpen = panel.open;
       else if (key === "detail") planningState.detailOpen = panel.open;
@@ -20742,6 +21356,10 @@ function bindPageEvents() {
   assignForm?.addEventListener("change", refreshAssignPreview);
   assignForm?.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!canAssignPlanningMass()) {
+      alert("L'affectation en masse n'est pas disponible pour votre profil.");
+      return;
+    }
     snapshotAssign();
     planningState.assignOpen = true;
     const payload = new FormData(event.currentTarget);
@@ -20786,7 +21404,7 @@ function bindPageEvents() {
   document.querySelector("#planning-export-punches")?.addEventListener("click", () => {
     const range = planningDetailDateRange();
     const dept = planningState.dept || "all";
-    exportPunchDetailCsv(planningPunchDailyRows(), range, "punches", `pointages-planning_${String(dept).replace(/,/g, "-")}`);
+    exportPunchDetailCsv(planningPunchDailyRows(), range, "punches", `pointages-planning_${String(dept).replace(/,/g, "-")}`, { delayBreakdown: true });
   });
   document.querySelector("#planning-export-status")?.addEventListener("click", () => {
     const range = planningDetailDateRange();
@@ -20796,7 +21414,8 @@ function bindPageEvents() {
 
   document.querySelectorAll("[data-team-detail-view]").forEach((button) => {
     button.addEventListener("click", () => {
-      teamPunchFilters.detailView = button.dataset.teamDetailView === "status" ? "status" : "punches";
+      const nextView = button.dataset.teamDetailView === "status" ? "status" : "punches";
+      teamPunchFilters.detailView = nextView;
       renderApp();
     });
   });
@@ -20818,10 +21437,11 @@ function bindPageEvents() {
     button.addEventListener("click", () => {
       const userId = button.dataset.userId;
       const dayKey = button.dataset.dayKey;
+      const delayKind = button.dataset.delayKind === "lunch" ? "lunch" : "start";
       const delayMin = Number(button.dataset.delayMin) || 0;
       withAction(async () => {
-        await upsertDelayReview({ userId, dayKey, delayMin, status: "Confirme" });
-        await closeArrivalCorrection(userId, dayKey, "Refuse");
+        await upsertDelayReview({ userId, dayKey, delayMin, status: "Confirme", delayKind });
+        await closeDelayCorrections(userId, dayKey, delayKind, "Refuse");
         if (usesDatabase()) {
           dataStamp.gta = 0;
           dataStamp.teamPunches = 0;
@@ -22011,6 +22631,130 @@ window.humanaRender = async function (authSession) {
   clearAuthParamsFromUrl();
 };
 
+const DEMO_LOAD_HEADCOUNT = 300;
+const DEMO_FIRST_NAMES = ["Amira", "Yanis", "Lina", "Adam", "Nora", "Sami", "Ines", "Rayan", "Maya", "Nabil", "Sara", "Ilyas", "Aya", "Mehdi", "Lina", "Omar", "Hana", "Youssef", "Salma", "Anas"];
+const DEMO_LAST_NAMES = ["Alaoui", "Benali", "Cherkaoui", "Diallo", "El Fassi", "Farah", "Gharbi", "Haddad", "Idrissi", "Jabri", "Karim", "Lahlou", "Mansouri", "Naciri", "Ouazzani", "Rahali", "Saidi", "Tazi", "Amrani", "Berrada"];
+let demoLoadCache = { key: "", profiles: null, punches: null, planningEntries: null };
+
+function demoSlug(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ".")
+    .replace(/^\.|\.$/g, "");
+}
+
+function buildDemoLoadProfiles(baseProfiles) {
+  const profiles = baseProfiles.map((profile) => ({ ...profile }));
+  const extras = [
+    { id: "u-assistant-rh", email: "sonia.martin@humaine.fr", full_name: "Sonia Martin", job_title: "Assistante RH", department: "Ressources humaines", role: "assistant_rh", manager_id: "u-camille", matricule: "HUM-1002", leave_grade: "employee", shift_code: "adm", holiday_calendar: "fr", hired_at: "2019-02-11", leave_balance_cp: 20, leave_balance_rtt: 6 },
+    { id: "u-traffic", email: "karim.traffic@humaine.fr", full_name: "Karim El Mansouri", job_title: "Traffic manager", department: "Opérations", role: "traffic", manager_id: "u-thomas", matricule: "HUM-1003", leave_grade: "manager", shift_code: "cs", vacation_codes: ["cs", "ces"], holiday_calendar: "fr", hired_at: "2018-09-03", leave_balance_cp: 22, leave_balance_rtt: 6 },
+    { id: "u-support", email: "nora.support@humaine.fr", full_name: "Nora Support", job_title: "Support applicatif", department: "Support", role: "support", manager_id: "u-thomas", matricule: "HUM-1004", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2021-06-01", leave_balance_cp: 16, leave_balance_rtt: 4 },
+    { id: "u-talent", email: "lina.talent@humaine.fr", full_name: "Lina Talent", job_title: "Talent acquisition", department: "Ressources humaines", role: "talent_acquisition", manager_id: "u-camille", matricule: "HUM-1005", leave_grade: "employee", shift_code: "adm", holiday_calendar: "fr", hired_at: "2022-01-17", leave_balance_cp: 15, leave_balance_rtt: 4 },
+    { id: "u-com", email: "adam.com@humaine.fr", full_name: "Adam Communication", job_title: "Chargé de communication", department: "Communication", role: "charge_com", manager_id: "u-nadia", matricule: "HUM-1006", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2020-11-09", leave_balance_cp: 18, leave_balance_rtt: 5 }
+  ];
+  extras.forEach((profile) => {
+    if (!profiles.some((item) => item.id === profile.id)) profiles.push(profile);
+  });
+  const managers = profiles.filter((profile) => ["manager", "admin", "rh", "assistant_rh", "traffic"].includes(profile.role));
+  const shifts = ["cs", "cs", "cs", "ces", "ces", "rnd", "adm"];
+  let index = 0;
+  while (profiles.length < DEMO_LOAD_HEADCOUNT) {
+    const first = DEMO_FIRST_NAMES[index % DEMO_FIRST_NAMES.length];
+    const last = DEMO_LAST_NAMES[Math.floor(index / DEMO_FIRST_NAMES.length) % DEMO_LAST_NAMES.length];
+    const shift = shifts[index % shifts.length];
+    const manager = managers[index % managers.length];
+    const n = String(index + 1).padStart(3, "0");
+    profiles.push({
+      id: `u-load-${n}`,
+      email: `${demoSlug(first)}.${demoSlug(last)}.${n}@humaine.fr`,
+      full_name: `${first} ${last}`,
+      job_title: shift === "rnd" ? "Ingénieur" : shift === "ces" ? "Conseiller clientèle" : shift === "adm" ? "Gestionnaire" : "Collaborateur",
+      department: shift === "rnd" ? "R&D" : shift === "ces" ? "CES" : shift === "adm" ? "Administration" : "Opérations",
+      division_name: shift === "rnd" ? (index % 2 ? "Retail" : "Entreprise") : undefined,
+      role: "employee",
+      manager_id: manager.id,
+      matricule: `HUM-${1600 + index}`,
+      leave_grade: "employee",
+      shift_code: shift,
+      holiday_calendar: shift === "rnd" ? "ma" : "fr",
+      hired_at: `202${index % 5}-0${(index % 8) + 1}-12`,
+      leave_balance_cp: 8 + (index % 16),
+      leave_balance_rtt: 2 + (index % 6)
+    });
+    index += 1;
+  }
+  return profiles;
+}
+
+function demoMonthDayKeys() {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), 1);
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const keys = [];
+  for (let cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 1)) {
+    keys.push(toDateKey(cursor));
+  }
+  return keys;
+}
+
+function buildDemoLoadActivity(profiles) {
+  const dayKeys = demoMonthDayKeys();
+  const todayKey = toDateKey(new Date());
+  const punches = [];
+  const planningEntries = [];
+  profiles.forEach((profile, index) => {
+    if (profile.employment_status === "departed") return;
+    dayKeys.forEach((dayKey) => {
+      if (!isWorkingDayKey(dayKey, profile)) return;
+      planningEntries.push({
+        id: `pl-${profile.id}-${dayKey}`,
+        user_id: profile.id,
+        work_date: dayKey,
+        slot: 1,
+        hours: 8,
+        kind: "PR",
+        source: "assign",
+        created_by: profile.manager_id || "u-camille",
+        created_at: `${dayKey}T07:00:00.000Z`
+      });
+      if (dayKey > todayKey) return;
+      const stamp = (hour, minute) => companyDateTimeIso(dayKey, `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
+      const meta = { full_name: profile.full_name, email: profile.email };
+      const rnd = profile.shift_code === "rnd";
+      punches.push({ id: `${profile.id}-in-${dayKey}`, user_id: profile.id, punch_type: "in", punched_at: stamp(rnd ? 8 : 7, 50 + (index % 10)), work_location: index % 5 === 0 ? "remote" : "onsite", work_status: "production", profiles: meta });
+      punches.push({ id: `${profile.id}-b-${dayKey}`, user_id: profile.id, punch_type: "break_start", punched_at: stamp(12, 5 + (index % 8)), profiles: meta });
+      punches.push({ id: `${profile.id}-r-${dayKey}`, user_id: profile.id, punch_type: "break_end", punched_at: stamp(13, 2 + (index % 8)), work_status: "production", profiles: meta });
+      punches.push({ id: `${profile.id}-out-${dayKey}`, user_id: profile.id, punch_type: "out", punched_at: stamp(rnd ? 18 : 17, 5 + (index % 8)), profiles: meta });
+    });
+  });
+  return { punches, planningEntries };
+}
+
+function demoLoadDataset(baseProfiles) {
+  const key = `${toDateKey(new Date())}|${DEMO_LOAD_HEADCOUNT}`;
+  if (demoLoadCache.key === key && demoLoadCache.profiles) {
+    return {
+      profiles: demoLoadCache.profiles.map((profile) => ({ ...profile })),
+      punches: demoLoadCache.punches,
+      planningEntries: demoLoadCache.planningEntries
+    };
+  }
+  const profiles = buildDemoLoadProfiles(baseProfiles);
+  profiles.forEach((profile, index) => {
+    profile.division_name = profile.division_name || profile.department;
+    profile.subdivision_name = profile.subdivision_name || profile.department;
+    profile.job_profile = profile.job_profile || profile.job_title;
+    profile.org_unit_name = profile.org_unit_name || "Cegid Atlas";
+    profile.city = profile.city || "Casablanca";
+    profile.gender = profile.gender || (index % 2 ? "F" : "M");
+  });
+  const activity = buildDemoLoadActivity(profiles);
+  demoLoadCache = { key, profiles: profiles.map((profile) => ({ ...profile })), punches: activity.punches, planningEntries: activity.planningEntries };
+  return { profiles, punches: activity.punches, planningEntries: activity.planningEntries };
+}
+
 function hydrateDemoWorkspace() {
   const profiles = [
     { id: "u-head", email: "amine.bennani@humaine.fr", full_name: "Amine Bennani", job_title: "Head", department: "Direction", role: "manager", manager_id: "", matricule: "HUM-1000", leave_grade: "codir", shift_code: "cs", holiday_calendar: "fr", hired_at: "2015-01-10", leave_balance_cp: 32, leave_balance_rtt: 8 },
@@ -22032,14 +22776,9 @@ function hydrateDemoWorkspace() {
     { id: "u-yanis", email: "yanis.morel@humaine.fr", full_name: "Yanis Morel", job_title: "Commercial", department: "Commercial", role: "employee", manager_id: "u-karim", matricule: "HUM-1508", leave_grade: "employee", shift_code: "cs", holiday_calendar: "fr", hired_at: "2024-11-04", leave_balance_cp: 10, leave_balance_rtt: 3 },
     { id: "u-sofiane", email: "sofiane.khalil@humaine.fr", full_name: "Sofiane Khalil", job_title: "Conseiller clientèle", department: "CES", role: "employee", manager_id: "u-nina", matricule: "HUM-1509", leave_grade: "employee", shift_code: "ces", holiday_calendar: "fr", hired_at: "2024-02-01", left_at: "2026-12-15", employment_status: "departed", leave_balance_cp: 5, leave_balance_rtt: 1 }
   ];
-  profiles.forEach((profile, index) => {
-    profile.division_name = profile.division_name || profile.department;
-    profile.subdivision_name = profile.subdivision_name || profile.department;
-    profile.job_profile = profile.job_profile || profile.job_title;
-    profile.org_unit_name = profile.org_unit_name || "Cegid Atlas";
-    profile.city = profile.city || "Casablanca";
-    profile.gender = profile.gender || (index % 2 ? "F" : "M");
-  });
+  const demoLoad = demoLoadDataset(profiles);
+  profiles.length = 0;
+  demoLoad.profiles.forEach((profile) => profiles.push(profile));
   const me = profiles.find((profile) => profile.id === demoPersonaProfileId()) || profiles[0];
   session = {
     user: {
@@ -22067,61 +22806,55 @@ function hydrateDemoWorkspace() {
   if (lea) lea.birth_date = `1992-${companyMonthDay(0)}`;
   if (hugo) hugo.birth_date = `1992-${companyMonthDay(1)}`;
   appData.shiftHours = normalizeShiftHours(loadStore("shiftHours", defaultShiftHours()));
-  appData.planningEntries = [];
+  appData.planningEntries = demoLoad.planningEntries.slice();
   appData.edsPayroll = loadStore("edsPayroll", {});
   appData.delayReviews = [];
   saveStore("delayReviews", []);
-  let demoNoShowKey = "";
-  for (let daysAgo = 1; daysAgo <= 14; daysAgo += 1) {
-    const probe = new Date();
-    probe.setDate(probe.getDate() - daysAgo);
-    const key = toDateKey(probe);
-    if (isWorkingDayKey(key)) {
-      demoNoShowKey = key;
-      break;
-    }
-  }
-  if (demoNoShowKey) {
-    appData.planningEntries = [
-      { id: "pl-demo-lea", user_id: "u-lea", work_date: demoNoShowKey, slot: 1, hours: 8, kind: "PR", source: "assign", created_by: "u-thomas", created_at: new Date().toISOString() },
-      { id: "pl-demo-hugo", user_id: "u-hugo", work_date: demoNoShowKey, slot: 1, hours: 8, kind: "PR", source: "assign", created_by: "u-thomas", created_at: new Date().toISOString() }
-    ];
-  }
-  const punches = [];
-  profiles.forEach((profile, index) => {
-    for (let daysAgo = 2; daysAgo >= 0; daysAgo -= 1) {
-      const day = new Date();
-      day.setDate(day.getDate() - daysAgo);
-      if ((profile.id === "u-lea" || profile.id === "u-hugo") && demoNoShowKey && toDateKey(day) === demoNoShowKey) continue;
-      const stamp = (hour, minute) => {
-        const value = new Date(day);
-        value.setHours(hour, minute + index, 0, 0);
-        return value.toISOString();
-      };
-      punches.push({ id: `${profile.id}-in-${daysAgo}`, user_id: profile.id, punch_type: "in", punched_at: stamp(profile.shift_code === "rnd" ? 9 : 8, 45), work_location: daysAgo === 1 ? "remote" : "onsite", work_status: "production", profiles: { full_name: profile.full_name, email: profile.email } });
-      if (profile.id === "u-lea") {
-        punches.push({ id: `${profile.id}-s1-${daysAgo}`, user_id: profile.id, punch_type: "status_change", punched_at: stamp(10, 20), work_status: "reunion", profiles: { full_name: profile.full_name } });
-        punches.push({ id: `${profile.id}-s2-${daysAgo}`, user_id: profile.id, punch_type: "status_change", punched_at: stamp(11, 5), work_status: "production", profiles: { full_name: profile.full_name } });
-      }
-      if (profile.id === "u-hugo") {
-        punches.push({ id: `${profile.id}-s1-${daysAgo}`, user_id: profile.id, punch_type: "status_change", punched_at: stamp(14, 10), work_status: "coaching", profiles: { full_name: profile.full_name } });
-        punches.push({ id: `${profile.id}-s2-${daysAgo}`, user_id: profile.id, punch_type: "status_change", punched_at: stamp(15, 40), work_status: "production", profiles: { full_name: profile.full_name } });
-      }
-      if (profile.id === "u-thomas") {
-        punches.push({ id: `${profile.id}-s1-${daysAgo}`, user_id: profile.id, punch_type: "status_change", punched_at: stamp(16, 0), work_status: "break", profiles: { full_name: profile.full_name } });
-        punches.push({ id: `${profile.id}-s2-${daysAgo}`, user_id: profile.id, punch_type: "status_change", punched_at: stamp(16, 15), work_status: "production", profiles: { full_name: profile.full_name } });
-      }
-      punches.push({ id: `${profile.id}-b-${daysAgo}`, user_id: profile.id, punch_type: "break_start", punched_at: stamp(12, 10), profiles: { full_name: profile.full_name } });
-      punches.push({ id: `${profile.id}-r-${daysAgo}`, user_id: profile.id, punch_type: "break_end", punched_at: stamp(13, 5), work_status: "production", profiles: { full_name: profile.full_name } });
-      if (daysAgo !== 0 || profile.id !== me.id) {
-        punches.push({ id: `${profile.id}-out-${daysAgo}`, user_id: profile.id, punch_type: "out", punched_at: stamp(18, 5), profiles: { full_name: profile.full_name } });
-      }
-    }
+  const demoTodayKey = companyDateKey();
+  const demoNoShowKey = demoTodayKey >= PLANNING_AI_FROM && isWorkingDayKey(demoTodayKey, { holiday_calendar: "fr" })
+    ? demoTodayKey
+    : "";
+  const punches = demoLoad.punches.filter((row) => {
+    if (row.user_id === me.id && String(row.punch_type) === "out" && String(row.id || "").includes(toDateKey(new Date()))) return false;
+    if (demoNoShowKey && row.user_id === "u-emma" && String(row.id || "").includes(demoNoShowKey)) return false;
+    if (demoNoShowKey && row.user_id === "u-yanis" && String(row.id || "").includes(demoNoShowKey)) return false;
+    if (demoNoShowKey && ["u-hugo", "u-chloe", "u-assistant-rh", "u-talent"].includes(row.user_id) && String(row.id || "").includes(demoNoShowKey)) return false;
+    return true;
   });
+  if (demoNoShowKey) {
+    const yanis = profiles.find((profile) => profile.id === "u-yanis");
+    const meta = { full_name: yanis?.full_name || "Yanis Morel", email: yanis?.email || "yanis.morel@humaine.fr" };
+    punches.push(
+      { id: `u-yanis-in-${demoNoShowKey}`, user_id: "u-yanis", punch_type: "in", punched_at: companyDateTimeIso(demoNoShowKey, "08:25"), work_location: "onsite", work_status: "production", profiles: meta },
+      { id: `u-yanis-b-${demoNoShowKey}`, user_id: "u-yanis", punch_type: "break_start", punched_at: companyDateTimeIso(demoNoShowKey, "12:00"), profiles: meta },
+      { id: `u-yanis-r-${demoNoShowKey}`, user_id: "u-yanis", punch_type: "break_end", punched_at: companyDateTimeIso(demoNoShowKey, "13:20"), work_status: "production", profiles: meta },
+      { id: `u-yanis-out-${demoNoShowKey}`, user_id: "u-yanis", punch_type: "out", punched_at: companyDateTimeIso(demoNoShowKey, "17:10"), profiles: meta }
+    );
+    const demoFlexDays = [
+      { id: "u-hugo", start: "08:20", out: "17:20" },
+      { id: "u-chloe", start: "09:01", out: "18:01" },
+      { id: "u-assistant-rh", start: "08:30", out: "17:30" },
+      { id: "u-talent", start: "09:15", out: "18:15" }
+    ];
+    demoFlexDays.forEach((item) => {
+      const profile = profiles.find((row) => row.id === item.id);
+      const person = { full_name: profile?.full_name || item.id, email: profile?.email || "" };
+      punches.push(
+        { id: `${item.id}-in-${demoNoShowKey}`, user_id: item.id, punch_type: "in", punched_at: companyDateTimeIso(demoNoShowKey, item.start), work_location: "onsite", work_status: "production", profiles: person },
+        { id: `${item.id}-b-${demoNoShowKey}`, user_id: item.id, punch_type: "break_start", punched_at: companyDateTimeIso(demoNoShowKey, "12:30"), profiles: person },
+        { id: `${item.id}-r-${demoNoShowKey}`, user_id: item.id, punch_type: "break_end", punched_at: companyDateTimeIso(demoNoShowKey, "13:30"), work_status: "production", profiles: person },
+        { id: `${item.id}-out-${demoNoShowKey}`, user_id: item.id, punch_type: "out", punched_at: companyDateTimeIso(demoNoShowKey, item.out), profiles: person }
+      );
+    });
+  }
   const orgWideDemo = ["admin", "rh", "assistant_rh", "admin_auto", "creator"].includes(String(me.role || "").toLowerCase());
+  const vacationLead = String(me.role || "").toLowerCase() === "traffic";
+  const vacationDepts = vacationLead ? profileVacationCodes(me) : [];
   const teamIds = new Set(orgWideDemo
     ? profiles.map((profile) => profile.id)
-    : [me.id, ...profiles.filter((profile) => profile.manager_id === me.id).map((profile) => profile.id)]);
+    : vacationLead
+      ? profiles.filter((profile) => !vacationDepts.length || vacationDepts.includes(planningDeptOf(profile))).map((profile) => profile.id)
+      : [me.id, ...profiles.filter((profile) => profile.manager_id === me.id).map((profile) => profile.id)]);
   appData.teamPunches = punches.filter((row) => teamIds.has(row.user_id));
   appData.journalPunches = appData.teamPunches;
   appData.punches = punches.filter((row) => row.user_id === me.id);
@@ -22270,6 +23003,24 @@ function hydrateDemoWorkspace() {
     reason: "Pause déjeuner non enregistrée",
     status: "A valider",
     created: new Date().toISOString()
+  }, {
+    id: "corr-demo-yanis-in",
+    userId: "u-yanis",
+    date: todayKey,
+    time: "08:00",
+    punchKind: "in",
+    reason: "Arrivée réelle à l'heure, badge oublié",
+    status: "A valider",
+    created: new Date().toISOString()
+  }, {
+    id: "corr-demo-yanis-lunch",
+    userId: "u-yanis",
+    date: todayKey,
+    time: "13:00",
+    punchKind: "break_end",
+    reason: "Reprise déjeuner à 13h00, oubli de pointer",
+    status: "A valider",
+    created: new Date().toISOString()
   }]);
   saveStore("overtimeRequests", [{
     id: "ot-demo-1",
@@ -22332,6 +23083,8 @@ function hydrateDemoWorkspace() {
 
 const DEMO_PERSONAS = {
   admin: { id: "u-camille", label: "Admin" },
+  rh: { id: "u-lea", label: "RH" },
+  traffic: { id: "u-traffic", label: "Traffic" },
   manager: { id: "u-thomas", label: "Manager" },
   employee: { id: "u-chloe", label: "Collaborateur" }
 };
@@ -22432,6 +23185,7 @@ window.humanaStartDemo = function (persona) {
     canImportEdsPayroll,
     edsPayrollImportMarkup,
     canImportPlanning,
+    canAssignPlanningMass,
     canGeneratePlanning,
     renderRndOnsiteCalendar,
     canViewGlobal,
@@ -22568,6 +23322,8 @@ window.humanaStartDemo = function (persona) {
     renderOrgNode,
     renderOrgVignette,
     renderPendingDelayInbox,
+    renderPunchCorrectionInbox,
+    renderPlanningCorrectionInbox,
     renderPlanningDelayInbox,
     renderPlanningPunchDetail,
     renderJustifiedAbsenceInbox,

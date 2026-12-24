@@ -12,6 +12,7 @@
     const ownPlanning = typeof H.planningOwnView === "function" && H.planningOwnView();
     const onGrid = H.planningState.tab === "grid";
     const reviews = onGrid ? "" : `
+      ${typeof H.renderPlanningCorrectionInbox === "function" ? H.renderPlanningCorrectionInbox(model) : ""}
       ${H.renderPlanningDelayInbox(model)}
       ${H.renderUnjustifiedAbsenceInbox(model)}
       ${H.renderPlanningPunchDetail(model)}`;

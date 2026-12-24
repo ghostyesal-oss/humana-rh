@@ -10381,3 +10381,93 @@ button.presence-cell { cursor: pointer; }
     height: 54px;
   }
 }
+
+.lunch-resume-float {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 120;
+  width: min(276px, calc(100vw - 24px));
+}
+
+.lunch-resume-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid #f59e0b;
+  box-shadow: 0 12px 28px rgba(2, 35, 65, 0.2);
+}
+
+.lunch-resume-card.is-overdue {
+  border-color: #dc2626;
+  background: #fff7ed;
+}
+
+[data-theme="dark"] .lunch-resume-card.is-overdue {
+  background: #3b2414;
+}
+
+.lunch-resume-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.lunch-resume-copy strong {
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #b45309;
+}
+
+.lunch-resume-card.is-overdue .lunch-resume-copy strong {
+  color: #b91c1c;
+}
+
+.lunch-resume-copy span {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.lunch-resume-copy small {
+  color: var(--text-secondary);
+  line-height: 1.35;
+  font-size: 12px;
+}
+
+.lunch-resume-actions {
+  display: flex;
+}
+
+.lunch-resume-actions .clock-button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.lunch-pip-body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+}
+
+.lunch-resume-card--pip {
+  min-height: 100vh;
+  border-radius: 0;
+  box-shadow: none;
+  align-content: center;
+}
+
+@media (max-width: 720px) {
+  .lunch-resume-float {
+    top: 8px;
+    right: 8px;
+    width: min(260px, calc(100vw - 16px));
+  }
+}
