@@ -2626,6 +2626,7 @@ const PROFILE_DIRECTORY_FIELDS = [
   "employment_status",
   "left_reason"
 ];
+const PROFILE_REPORT_FIELDS = ["id", "gender", "city", "org_unit_name"];
 const PROFILE_ADMIN_FIELDS = [
   ...PROFILE_DIRECTORY_FIELDS,
   "module_access",
@@ -4108,7 +4109,7 @@ async function loadTeamPunches(filters) {
       ? "team"
       : resolved.scope === "vacation"
         ? "vacation"
-        : (isAdmin() || (currentPage === "planning" && (hasOrgWideAccess() || isPlanningVacationLead())) ? "all" : "team");
+        : (isAdmin() || hasOrgWideAccess() || (currentPage === "planning" && isPlanningVacationLead()) ? "all" : "team");
   const profiles = globalBase
     ? getGlobalBaseProfiles()
     : scope === "vacation"
@@ -4118,11 +4119,9 @@ async function loadTeamPunches(filters) {
     ? [resolved.userId]
     : profiles.map((profile) => profile.id);
 
-  if (!isAdmin() || scope === "team" || scope === "vacation" || resolved.userId) {
-    if (!userIds.length) {
-      appData.teamPunches = [];
-      return [];
-    }
+  if (!userIds.length) {
+    appData.teamPunches = [];
+    return [];
   }
 
   if (!usesDatabase() || !supabaseClient) return appData.teamPunches || [];
@@ -4142,7 +4141,7 @@ async function loadTeamPunches(filters) {
 
   if (resolved.userId) {
     query = query.eq("user_id", resolved.userId);
-  } else if (scope === "vacation" || scope === "team" || !isAdmin()) {
+  } else {
     query = query.in("user_id", userIds);
   }
 
@@ -10278,8 +10277,8 @@ function refreshPageContent() {
 
 /** Collections à recharger après une action (évite force:true sur toute la page). */
 const ACTION_RELOAD_BY_PAGE = {
-  home: ["punches", "events", "hrAlerts", "planningEntries"],
-  pointeuse: ["punches", "gta", "planningEntries"],
+  home: ["punches", "events", "hrAlerts"],
+  pointeuse: ["punches", "gta"],
   leave: ["leave", "teamLeave"],
   attestations: ["attestations", "documents"],
   documents: ["documents"],
@@ -13168,6 +13167,7 @@ async function importEmployeesFromFile(file) {
     }
     dataStamp.org = 0;
     dataStamp.orgFull = 0;
+    dataStamp.orgReport = 0;
     await loadOrgProfilesFull();
   }
   const visible = (appData.orgProfiles || []).length;
@@ -13479,6 +13479,7 @@ function listUnjustifiedAbsencesFromModel(model) {
 function countPendingUnjustifiedAbsences() {
   if (!canViewPlanning()) return 0;
   if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return 0;
+  if (usesDatabase() && !dataStamp.planningEntries) return 0;
   return listUnjustifiedAbsencesFromModel(buildPlanningModel()).length;
 }
 
@@ -17508,8 +17509,8 @@ async function fetchOrgDirectoryRows() {
 }
 
 const PAGE_COLLECTIONS = {
-  home: ["punches", "events", "hrAlerts", "planningEntries"],
-  pointeuse: ["punches", "gta", "planningEntries"],
+  home: ["punches", "events", "hrAlerts"],
+  pointeuse: ["punches", "gta"],
   leave: ["org", "leave", "teamLeave"],
   attestations: ["attestations", "documents"],
   documents: ["documents"],
@@ -17708,6 +17709,24 @@ async function loadOrgProfilesFull() {
   appData.orgProfiles = mergeOrgProfiles(directoryRows, profilesRes.data || []);
 }
 
+async function loadOrgProfilesReport() {
+  if (!cacheFresh("org") || !(appData.orgProfiles || []).length) {
+    await loadOrgDirectory();
+    markLoaded("org");
+  }
+  if (!hasOrgWideAccess()) return;
+  let fields = PROFILE_REPORT_FIELDS.slice();
+  let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
+  for (const optional of ["gender", "city", "org_unit_name"]) {
+    if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
+      fields = fields.filter((field) => field !== optional);
+      profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
+    }
+  }
+  if (profilesRes.error) throw profilesRes.error;
+  appData.orgProfiles = mergeOrgProfiles(appData.orgProfiles, profilesRes.data || []);
+}
+
 async function loadPendingInvites() {
   if (!isAdmin()) {
     appData.pendingInvites = [];
@@ -17771,6 +17790,9 @@ async function loadCollection(key, { force = false } = {}) {
       break;
     case "orgFull":
       await loadOrgProfilesFull();
+      break;
+    case "orgReport":
+      await loadOrgProfilesReport();
       break;
     case "invites":
       await loadPendingInvites();
@@ -17908,9 +17930,9 @@ async function loadPageData(page, { force = false, skip = [] } = {}) {
   if (!usesDatabase() || !session?.user) return;
   const skipped = new Set(skip);
   let keys = (PAGE_COLLECTIONS[page] || []).filter((key) => !skipped.has(key));
-  if (page === "global" && hasOrgWideAccess()) keys = keys.map((key) => key === "org" ? "orgFull" : key);
+  if (page === "global" && hasOrgWideAccess()) keys = keys.map((key) => key === "org" ? "orgReport" : key);
   if (!keys.length) return;
-  const prelude = keys.filter((key) => key === "org" || key === "orgFull" || key === "settings");
+  const prelude = keys.filter((key) => key === "org" || key === "orgFull" || key === "orgReport" || key === "settings");
   const rest = keys.filter((key) => !prelude.includes(key));
   const loaded = [];
   if (prelude.length) {
@@ -18219,15 +18241,13 @@ async function bootstrapUser(options = {}) {
     appData.loading = true;
     appData.error = "";
     if (showSpinner) showAuthBootScreen();
-    let deferPlanning = false;
 
     try {
       await syncSessionAfterLogin();
       await ensureProfile();
       if (profileAccessClosed(appData.profile)) return;
       await loadCoreData({ includeBadges: false });
-      deferPlanning = currentPage === "home" || currentPage === "pointeuse";
-      await loadPageData(currentPage, { skip: deferPlanning ? ["planningEntries"] : [] });
+      await loadPageData(currentPage);
       collectJournalMeta().catch(() => {});
       if (session?.user) {
         runAutoClockOutChecks().catch(() => {});
@@ -18239,11 +18259,6 @@ async function bootstrapUser(options = {}) {
       appData.loading = false;
       hideAuthBootScreen();
       renderApp();
-      if (deferPlanning && session?.user) {
-        loadCollection("planningEntries").catch((error) => {
-          console.warn("planningEntries:", error?.message || error);
-        });
-      }
       if (session?.user && usesDatabase()) {
         loadBadgeCollections()
           .then(() => {
