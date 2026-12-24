@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h110";
+const PAGE_MODULE_REV = "h111";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -193,6 +193,9 @@ const TEAM_PUNCH_LIMIT = 8000;
 const TEAM_LEAVE_LIMIT = 20000;
 const PLANNING_ENTRY_LIMIT = 15000;
 const PLANNING_PUNCH_WINDOW_LIMIT = 20000;
+const PUNCH_CORE_COLUMNS = "id, user_id, punch_type, punched_at, punch_date, work_location, work_status, disconnect_reason";
+const PUNCH_TEAM_COLUMNS = `${PUNCH_CORE_COLUMNS}, profiles(full_name, email)`;
+const PUNCH_JOURNAL_COLUMNS = `${PUNCH_CORE_COLUMNS}, connection_method, operating_system, browser_application, ip_address, network_type, profiles(full_name, email)`;
 let adminUserQuery = "";
 let adminUserFormOpen = false;
 let adminAssignOpen = true;
@@ -3161,7 +3164,7 @@ async function loadPunchesForUserDay(userId, dayKey) {
   if (!range) return [];
   const { data, error } = await supabaseClient
     .from("time_punches")
-    .select("*")
+    .select(PUNCH_CORE_COLUMNS)
     .eq("user_id", userId)
     .gte("punched_at", range.start)
     .lte("punched_at", range.end)
@@ -4034,7 +4037,7 @@ async function loadPlanningPunches() {
     return [];
   }
   if (!usesDatabase() || !supabaseClient) return appData.teamPunches || [];
-  const columns = "id, user_id, punch_type, punched_at, punch_date, work_location, work_status, disconnect_reason";
+  const columns = PUNCH_CORE_COLUMNS;
   const windows = planningDateWindows(range);
   const parts = await mapPool(windows, 2, (windowRange) => loadPlanningRangeRows(
     (slice) => fetchPlanningRows(
@@ -4131,7 +4134,7 @@ async function loadTeamPunches(filters) {
   const range = currentPage === "global" ? globalMetricsSpan(baseRange) : baseRange;
   let query = supabaseClient
     .from("time_punches")
-    .select("*, profiles(full_name, email)")
+    .select(PUNCH_TEAM_COLUMNS)
     .gte("punched_at", `${range.start}T00:00:00`)
     .lte("punched_at", `${shiftDateKey(range.end, 1)}T00:01:00`)
     .order("punched_at", { ascending: false })
@@ -10219,7 +10222,7 @@ async function loadJournalPunches(filters = journalFilters) {
 
   let query = supabaseClient
     .from("time_punches")
-    .select("*, profiles(full_name, email)")
+    .select(PUNCH_JOURNAL_COLUMNS)
     .gte("punched_at", `${shiftDateKey(range.start, -1)}T00:00:00`)
     .lte("punched_at", `${shiftDateKey(range.end, 1)}T00:01:00`)
     .order("punched_at", { ascending: false })
@@ -17603,7 +17606,7 @@ async function loadOwnPunches() {
   const privacy = ownListWindow();
   const punchesRes = await supabaseClient
     .from("time_punches")
-    .select("*")
+    .select(PUNCH_CORE_COLUMNS)
     .eq("user_id", userId)
     .gte("punched_at", isoDaysAgo(privacy ? PRIVACY_PUNCH_DAYS : OWN_PUNCH_DAYS))
     .order("punched_at", { ascending: false })
@@ -17876,7 +17879,7 @@ async function loadCollection(key, { force = false } = {}) {
   return true;
 }
 
-async function loadCoreData({ force = false } = {}) {
+async function loadCoreData({ force = false, includeBadges = true } = {}) {
   await withTimeout(
     Promise.all([
       loadCollection("settings", { force }),
@@ -17888,12 +17891,17 @@ async function loadCoreData({ force = false } = {}) {
   );
   if (session?.user) {
     await loadCollection("hrAlerts", { force });
-    await Promise.all([
-      loadCollection("leave", { force }).catch(() => {}),
-      loadCollection("attestations", { force }).catch(() => {}),
-      loadCollection("gta", { force }).catch(() => {})
-    ]);
+    if (includeBadges) await loadBadgeCollections({ force });
   }
+}
+
+async function loadBadgeCollections({ force = false } = {}) {
+  if (!session?.user) return;
+  await Promise.all([
+    loadCollection("leave", { force }).catch(() => {}),
+    loadCollection("attestations", { force }).catch(() => {}),
+    loadCollection("gta", { force }).catch(() => {})
+  ]);
 }
 
 async function loadPageData(page, { force = false, skip = [] } = {}) {
@@ -18217,7 +18225,7 @@ async function bootstrapUser(options = {}) {
       await syncSessionAfterLogin();
       await ensureProfile();
       if (profileAccessClosed(appData.profile)) return;
-      await loadCoreData();
+      await loadCoreData({ includeBadges: false });
       deferPlanning = currentPage === "home" || currentPage === "pointeuse";
       await loadPageData(currentPage, { skip: deferPlanning ? ["planningEntries"] : [] });
       collectJournalMeta().catch(() => {});
@@ -18235,6 +18243,13 @@ async function bootstrapUser(options = {}) {
         loadCollection("planningEntries").catch((error) => {
           console.warn("planningEntries:", error?.message || error);
         });
+      }
+      if (session?.user && usesDatabase()) {
+        loadBadgeCollections()
+          .then(() => {
+            if (session?.user) refreshNavBadges();
+          })
+          .catch(() => {});
       }
       maybeShowMicrosoftWelcome();
       startLateReminderWatcher();
@@ -22649,13 +22664,13 @@ window.humanaStartDemo = function (persona) {
 })();
 /* HUMANA_PAGE_API_END */
 
-// Retarde initialize() jusqu'à ce que tous les scripts synchrones du HTML aient
-// été exécutés (dont pages/<key>.js). Sans cela, un renderApp() déclenché dans
-// initialize (portalMode, demoMode via flag, session Supabase déjà présente…)
-// pourrait tirer avant que le registre window.Humana.pages soit peuplé.
-if (document.readyState === "loading") {
+// Retarde initialize() jusqu'à ce que tous les scripts du HTML aient été
+// exécutés (dont pages/<key>.js), y compris avec defer. Sans cela, un
+// renderApp() déclenché dans initialize pourrait tirer avant que le registre
+// window.Humana.pages soit peuplé.
+if (document.readyState !== "complete") {
   document.addEventListener("DOMContentLoaded", initialize, { once: true });
 } else {
-initialize();
+  initialize();
 }
 })();
