@@ -14,6 +14,7 @@ const root = path.resolve(rootIdx >= 0 ? args[rootIdx + 1] : ".");
 const HASH_LEN = 10;
 const HASH_MARKER_START = "/* HUMANA_ASSET_HASHES_START */";
 const HASH_MARKER_END = "/* HUMANA_ASSET_HASHES_END */";
+const HASH_SENTINEL = "__humanaHashPending";
 
 function sha(filePath) {
   const buf = fs.readFileSync(filePath);
@@ -22,6 +23,51 @@ function sha(filePath) {
 
 function relPosix(filePath) {
   return path.relative(root, filePath).split(path.sep).join("/");
+}
+
+function findObjectLiteral(src, fromIndex) {
+  const start = src.lastIndexOf("{", fromIndex);
+  if (start < 0) return null;
+  let depth = 0;
+  let quote = "";
+  for (let i = start; i < src.length; i += 1) {
+    const ch = src[i];
+    const prev = i > 0 ? src[i - 1] : "";
+    if (quote) {
+      if (ch === quote && prev !== "\\") quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return { start, end: i };
+    }
+  }
+  return null;
+}
+
+function injectAssetHashes(appSrc, hashes) {
+  const jsonPretty = JSON.stringify(hashes, null, 2);
+  const start = appSrc.indexOf(HASH_MARKER_START);
+  const end = appSrc.indexOf(HASH_MARKER_END);
+  if (start >= 0 && end > start) {
+    const block = `${HASH_MARKER_START}\nconst HUMANA_ASSET_HASHES = ${jsonPretty};\n${HASH_MARKER_END}`;
+    return appSrc.slice(0, start) + block + appSrc.slice(end + HASH_MARKER_END.length);
+  }
+
+  const sentinelAt = appSrc.indexOf(HASH_SENTINEL);
+  if (sentinelAt < 0) {
+    throw new Error("Emplacement HUMANA_ASSET_HASHES introuvable dans js/app.js");
+  }
+  const literal = findObjectLiteral(appSrc, sentinelAt);
+  if (!literal) {
+    throw new Error("Objet HUMANA_ASSET_HASHES introuvable dans js/app.js minifié");
+  }
+  return appSrc.slice(0, literal.start) + JSON.stringify(hashes) + appSrc.slice(literal.end + 1);
 }
 
 function listFiles(dir, acc = []) {
@@ -52,13 +98,7 @@ for (const file of hashable) {
 const appPath = path.join(root, "js", "app.js");
 if (fs.existsSync(appPath)) {
   let appSrc = fs.readFileSync(appPath, "utf8");
-  const start = appSrc.indexOf(HASH_MARKER_START);
-  const end = appSrc.indexOf(HASH_MARKER_END);
-  if (start < 0 || end < 0 || end < start) {
-    throw new Error("Marqueurs HUMANA_ASSET_HASHES introuvables dans js/app.js");
-  }
-  const block = `${HASH_MARKER_START}\nconst HUMANA_ASSET_HASHES = ${JSON.stringify(hashes, null, 2)};\n${HASH_MARKER_END}`;
-  appSrc = appSrc.slice(0, start) + block + appSrc.slice(end + HASH_MARKER_END.length);
+  appSrc = injectAssetHashes(appSrc, hashes);
   fs.writeFileSync(appPath, appSrc);
   hashes["js/app.js"] = sha(appPath);
 }

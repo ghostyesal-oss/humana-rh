@@ -48,4 +48,14 @@ for (const file of files) {
   fs.writeFileSync(file, result.code);
 }
 
+const appPath = path.join(root, "js", "app.js");
+if (fs.existsSync(appPath)) {
+  const appSrc = fs.readFileSync(appPath, "utf8");
+  const hasMarkers = appSrc.includes("HUMANA_ASSET_HASHES_START") && appSrc.includes("HUMANA_ASSET_HASHES_END");
+  const hasSentinel = appSrc.includes("__humanaHashPending");
+  if (!hasMarkers && !hasSentinel) {
+    throw new Error("La minification a retiré l'emplacement des hashes dans js/app.js");
+  }
+}
+
 console.log(`Assets minifiés (${files.length}) dans ${root} depuis ${here}`);

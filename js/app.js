@@ -30,7 +30,7 @@ const DATA_TTL_MS = 5 * 60 * 1000;
 const ANIM_PAGES = { home: true, events: true };
 
 /* HUMANA_ASSET_HASHES_START */
-const HUMANA_ASSET_HASHES = {};
+const HUMANA_ASSET_HASHES = { __humanaHashPending: 1 };
 /* HUMANA_ASSET_HASHES_END */
 
 function assetUrl(path) {
