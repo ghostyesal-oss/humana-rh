@@ -6097,13 +6097,15 @@ tbody tr:hover td { background: var(--surface-2); }
 
 @media (max-width: 900px) {
   .global-filter-fields { grid-template-columns: 1fr 1fr; }
+  #absenteeism-filter .global-filter-fields { grid-template-columns: 1fr 1fr; }
 }
 
 @media (max-width: 540px) {
   .page { padding: var(--s5) var(--s4) var(--s6); }
   .home-title { font-size: 26px; }
   .form-row,
-  .global-filter-fields { grid-template-columns: 1fr; }
+  .global-filter-fields,
+  #absenteeism-filter .global-filter-fields { grid-template-columns: 1fr; }
   .stats-grid { grid-template-columns: 1fr 1fr; }
 }
 
@@ -6641,8 +6643,60 @@ tbody tr:hover td { background: var(--surface-2); }
 }
 
 .absenteeism-filter .hr-dropdown,
-#absenteeism-filter .hr-dropdown {
+#absenteeism-filter .hr-dropdown,
+#global-filter .hr-dropdown {
   width: 100%;
+  min-width: 0;
+}
+
+#absenteeism-filter .global-filter-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+#absenteeism-filter .global-filter-fields > *,
+#global-filter .global-filter-fields > * {
+  min-width: 0;
+}
+
+#absenteeism-filter .planning-dept-filter,
+#global-filter .planning-dept-filter {
+  min-width: 0;
+  width: 100%;
+}
+
+#absenteeism-filter select,
+#absenteeism-filter input:not([type="checkbox"]),
+#global-filter select,
+#global-filter input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+#absenteeism-filter .hr-dropdown__menu label,
+#global-filter .hr-dropdown__menu label {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+}
+
+#absenteeism-filter .hr-dropdown__menu input[type="checkbox"],
+#global-filter .hr-dropdown__menu input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  max-width: 16px;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 16px;
+}
+
+#absenteeism-filter .hr-dropdown__menu label span,
+#global-filter .hr-dropdown__menu label span {
+  flex: 0 1 auto;
 }
 
 .global-abs-table thead th {
