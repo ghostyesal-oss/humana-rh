@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h128";
+const PAGE_MODULE_REV = "h131";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -1202,7 +1202,7 @@ const SHIFT_PRESETS = {
   },
   adm: {
     code: "adm",
-    label: "Administration · arrivée 08h–09h",
+    label: "Administration / RH · 8h",
     start: "08:00",
     end: "18:00",
     lunchMin: 60,
@@ -1394,9 +1394,11 @@ function resolveShiftPreset(code) {
     lateAfter,
     earliestEnd: end,
     flexArrival,
-    label: flexArrival
+    label: base.code === "adm"
       ? `${deptName} · arrivée ${formatShiftRange(start, delayAfter)} · ${plannedHours}h`
-      : `${deptName} · ${formatShiftRange(start, end)}`
+      : flexArrival
+        ? `${deptName} · arrivée ${formatShiftRange(start, delayAfter)} · ${plannedHours}h`
+        : `${deptName} · ${formatShiftRange(start, end)}`
   };
 }
 
@@ -1506,6 +1508,10 @@ function shiftSelectOptions(selected) {
 }
 const FR_HOLIDAYS_2026 = ["2026-01-01", "2026-04-06", "2026-05-01", "2026-05-08", "2026-05-14", "2026-05-25", "2026-07-14", "2026-08-15", "2026-11-01", "2026-11-11", "2026-12-25"];
 const MA_HOLIDAYS_2026 = ["2026-01-01", "2026-01-11", "2026-05-01", "2026-07-30", "2026-08-14", "2026-08-20", "2026-08-21", "2026-11-06", "2026-11-18"];
+const FR_HOLIDAYS_2027 = ["2027-01-01", "2027-03-29", "2027-05-01", "2027-05-06", "2027-05-08", "2027-05-17", "2027-07-14", "2027-08-15", "2027-11-01", "2027-11-11", "2027-12-25"];
+const MA_HOLIDAYS_2027 = ["2027-01-01", "2027-01-11", "2027-05-01", "2027-07-30", "2027-08-14", "2027-08-20", "2027-08-21", "2027-11-06", "2027-11-18"];
+const FR_HOLIDAYS = [...FR_HOLIDAYS_2026, ...FR_HOLIDAYS_2027];
+const MA_HOLIDAYS = [...MA_HOLIDAYS_2026, ...MA_HOLIDAYS_2027];
 const RAMADAN_2026 = { start: "2026-02-18", end: "2026-03-19" };
 const LEAVE_ACCRUAL = { employee: 1.5, manager: 2, codir: 2.5 };
 const ATTESTATION_COOLDOWN_MONTHS = 3;
@@ -3160,6 +3166,7 @@ function collectDelayInboxItems(dailyRows, range, canReview = canRectifyCollabor
   (dailyRows || []).forEach((row) => {
     if (!canReview(row.userId)) return;
     const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
+    if (adminVacationInternalDay(profile, row)) return;
     const stats = analyzeWorkedDay(row, profile);
     if (stats.startDelayMin > 0) pushItem(row, profile, stats, "start", delayCorrectionForDay(row.userId, row.dayKey, "start"));
     if (stats.lunchDelayMin > 0) pushItem(row, profile, stats, "lunch", delayCorrectionForDay(row.userId, row.dayKey, "lunch"));
@@ -3176,6 +3183,7 @@ function collectDelayInboxItems(dailyRows, range, canReview = canRectifyCollabor
     if (!canReview(userId)) return;
     const profile = profileById(userId) || { id: userId, full_name: "Collaborateur" };
     const dayRow = (dailyRows || []).find((row) => row.userId === userId && row.dayKey === dayKey);
+    if (adminVacationInternalDay(profile, dayRow)) return;
     const row = dayRow || { userId, name: profile.full_name, dayKey, startTime: null, punches: [] };
     pushItem(row, profile, analyzeWorkedDay(row, profile), kind, request);
   });
@@ -3982,10 +3990,19 @@ function summarizeTeamPunchesByUser(punches, profiles, startStr, endStr) {
 
   return profiles.map((profile) => {
     const userPunches = byUser.get(profile.id) || [];
+    let workedMs = computeWorkedMsInRange(userPunches, startStr, endStr, profile);
+    if (isAdminVacationProfile(profile)) {
+      const punchedDays = new Set(userPunches.map((punch) => companyDateKey(punch.time)).filter(Boolean));
+      eachDateKey(startStr, endStr, (dayKey) => {
+        if (punchedDays.has(dayKey)) return;
+        if (!shouldCreditAdminVacationDay(profile, dayKey, null)) return;
+        workedMs += (Number(getActiveShift(profile, dayKey).plannedHours) || 8) * 3600000;
+      });
+    }
     return {
       profile,
       punchCount: userPunches.length,
-      workedMs: computeWorkedMsInRange(userPunches, startStr, endStr, profile)
+      workedMs
     };
   });
 }
@@ -4046,7 +4063,7 @@ function summarizeTeamPunchesByDay(teamPunchesRows, startStr, endStr) {
     });
   });
 
-  return [...byUserDay.values()]
+  const summarized = [...byUserDay.values()]
     .map((entry) => {
       const summary = getDayShiftSummaryFromPunches(entry.punches, profileById(entry.userId));
       const workLocation = summary.workLocation
@@ -4059,7 +4076,8 @@ function summarizeTeamPunchesByDay(teamPunchesRows, startStr, endStr) {
         matricule: getProfileMatricule(entry.userId),
         managerName: getManagerNameForProfile(entry.userId)
       };
-    })
+    });
+  return appendAdminVacationCreditDays(summarized, teamPunchesRows, startStr, endStr)
     .sort((a, b) => {
       const dayCmp = b.dayKey.localeCompare(a.dayKey);
       if (dayCmp !== 0) return dayCmp;
@@ -4991,7 +5009,7 @@ const PRESENCE_MODES = new Set(["onsite", "remote", "leave", "absent", "travel"]
 
 function isSharedOfficeHoliday(dayKey) {
   const key = String(dayKey || "").slice(0, 10);
-  return FR_HOLIDAYS_2026.includes(key) || MA_HOLIDAYS_2026.includes(key);
+  return FR_HOLIDAYS.includes(key) || MA_HOLIDAYS.includes(key) || key.slice(5) === "01-01";
 }
 
 function rememberPresenceChange(userId, dates, mode, destination, previous) {
@@ -8091,11 +8109,26 @@ function computeWorkedHours(punches, profile = appData.profile) {
     .filter((session) => session.start >= fromTime.getTime())
     .reduce((total, session) => total + (session.end - session.start), 0);
 
-  return {
+  const totals = {
     today: sumFrom(todayStart),
     week: sumFrom(weekStart),
     month: sumFrom(monthStart)
   };
+  if (!isAdminVacationProfile(profile)) return totals;
+  const punchedDays = new Set((punches || []).map((punch) => companyDateKey(punch.time || punch.punched_at)).filter(Boolean));
+  const addCredit = (fromDate) => {
+    let extra = 0;
+    eachDateKey(toDateKey(fromDate), companyDateKey(), (dayKey) => {
+      if (punchedDays.has(dayKey)) return;
+      if (!shouldCreditAdminVacationDay(profile, dayKey, null)) return;
+      extra += (Number(getActiveShift(profile, dayKey).plannedHours) || 8) * 3600000;
+    });
+    return extra;
+  };
+  totals.today += addCredit(todayStart);
+  totals.week += addCredit(weekStart);
+  totals.month += addCredit(monthStart);
+  return totals;
 }
 
 function computeBreakDuration(punches, fromTime = null, profile = appData.profile) {
@@ -9348,6 +9381,7 @@ function shouldTriggerLateReminder() {
   const now = new Date();
   const dayKey = toDateKey(now);
   if (!isWorkingDayKey(dayKey)) return null;
+  if (isAdminVacationProfile(appData.profile)) return null;
 
   const shift = getActiveShift();
   const startMin = shiftArrivalLimitMin(shift);
@@ -11611,7 +11645,7 @@ function renderGtaSettingsSection() {
               <option value="${entry.id}"${timezone === entry.id ? " selected" : ""}>${escapeHtml(entry.label)}</option>`).join("")}
           </select>
       </label>
-        <p class="hierarchy-meta">Les heures de pointage et la chronologie s'affichent dans ce fuseau, quel que soit le fuseau du navigateur. R&amp;D et Administration / RH : arrivée possible de 08:00 à 09:00, 8 h de travail, retard à partir de 09:01.</p>
+        <p class="hierarchy-meta">Les heures de pointage et la chronologie s'affichent dans ce fuseau, quel que soit le fuseau du navigateur. R&amp;D : arrivée possible de 08:00 à 09:00, 8 h de travail, retard à partir de 09:01. Administration / RH : s'ils cliquent sur J'arrive, le compteur et les retards suivent le pointage ; sinon la règle interne applique 8 h en fin de vacation, sans retard.</p>
         <div class="table-wrap">
           <table class="gta-shift-table">
             <thead>
@@ -11817,12 +11851,12 @@ function edsBucketForLeave(type) {
 }
 
 function earlyLeaveMinutes(row, profile) {
+  if (row?.adminVacationCredit) return 0;
   if (!row.endTime) return 0;
   const importedHours = importedPlannedHours(profile?.id || row.userId, row.dayKey);
   if (importedHours === 0) return 0;
   const shift = getActiveShift(profile, row.dayKey);
-  const end = new Date(row.endTime);
-  const endMin = end.getHours() * 60 + end.getMinutes();
+  const endMin = Math.floor(companyMinutesOfDay(row.endTime));
   const expected = minutesFromHhmm(shift.earliestEnd || shift.end);
   return Math.max(0, expected - endMin);
 }
@@ -12684,7 +12718,7 @@ const PLANNING_DEPTS = [
   { id: "rnd", label: "R&D", hint: "Arrivée 08h–09h · 8h de travail · retard après 09h · 3 j. de télétravail par semaine." },
   { id: "cs", label: "CS", hint: "08h–17h · 2 j. de télétravail par semaine." },
   { id: "ces", label: "CES", hint: "08h–17h · 2 j. de télétravail par semaine." },
-  { id: "adm", label: "Administration", hint: "Arrivée 08h–09h · 8h de travail · retard après 09h · 2 j. de télétravail par semaine." }
+  { id: "adm", label: "Administration", hint: "8h de travail · J'arrive = compteur et retards · sans clic = règle interne · 2 j. de télétravail par semaine." }
 ];
 
 const PLANNING_CODES = [
@@ -13996,6 +14030,8 @@ const PLANNING_AI_FROM = "2026-12-24";
 function isUnjustifiedAbsenceDay(profile, dayKey, options = {}) {
   if (String(dayKey || "").slice(0, 10) < PLANNING_AI_FROM) return false;
   if (!profile?.id || !profileActiveOnDay(profile, dayKey) || !planningArrivalDue(profile, dayKey)) return false;
+  if (isHolidayKey(dayKey, profile)) return false;
+  if (isAdminVacationProfile(profile)) return false;
   let slots = options.slots;
   if (slots === undefined) {
     const found = planningDaySlots(profile.id, dayKey);
@@ -14530,13 +14566,14 @@ function buildPlanningModel(options = {}) {
         ? slots.reduce((total, item) => total + Number(item.hours || 0), 0)
         : null;
       const plannedAbsence = Boolean(slots && slots.some((item) => PLANNING_ABSENCE_CODES.has(item.kind)));
-      const working = plannedHours == null ? isWorkingDayKey(dayKey, profile) : (plannedHours > 0 || plannedAbsence);
       const dayRow = dailyByKey.get(`${profile.id}|${dayKey}`) || null;
       const weekend = isWeekendDate(parseLocalDate(dayKey));
+      const holiday = isHolidayKey(dayKey, profile);
+      const working = holiday ? false : (plannedHours == null ? isWorkingDayKey(dayKey, profile) : (plannedHours > 0 || plannedAbsence));
       const dayLeaves = weekend ? [] : userLeaves.filter((item) => leaveCoversPlanningDay(item, dayKey));
       const codes = [];
       const notes = [];
-      if (!slots && isHolidayKey(dayKey, profile)) {
+      if (holiday) {
         codes.push("FER");
         notes.push(`Jour férié ${holidayCalendarLabel(getHolidayCalendar(profile))}`);
       }
@@ -14583,6 +14620,7 @@ function buildPlanningModel(options = {}) {
           logs.push({ dayKey, name: profile.full_name, kind: "RE", detail: `${stats.delayMin} min`, source: "pointage" });
           gapAgents.delay.add(profile.id);
         }
+        if (dayRow.adminVacationCredit) notes.push("8h Administration / RH");
         if (!flexible && working) {
           const early = earlyLeaveMinutes(dayRow, profile);
           if (early > 0) {
@@ -14636,9 +14674,11 @@ function buildPlanningModel(options = {}) {
       if (!unjustifiedPending && !displayCodes.length && working && !dayLeaves.length && !plannedAbsence && slots && plannedHours > 0) {
         displayCodes.push(slots.some((item) => item.kind === "TT") ? "TT" : "PR");
       }
-      const shownCodes = weekend
-        ? displayCodes.filter((code) => code === "FER" || code === "PR" || code === "TT" || code === "DE" || code === "RE" || code === "DP")
-        : displayCodes;
+      const shownCodes = holiday
+        ? ["FER"]
+        : weekend
+          ? displayCodes.filter((code) => code === "FER" || code === "PR" || code === "TT" || code === "DE" || code === "RE" || code === "DP")
+          : displayCodes;
       cells[dayKey] = {
         codes: shownCodes,
         title: weekend && !shownCodes.length ? "Jour OFF" : notes.join(" · "),
@@ -15777,7 +15817,7 @@ function renderPlanningAssignPanel() {
             <option value="">Inchangée</option>
             <option value="cs"${assign.shiftCode === "cs" ? " selected" : ""}>CS · 08h–17h</option>
             <option value="ces"${assign.shiftCode === "ces" ? " selected" : ""}>CES · 08h–17h</option>
-            <option value="adm"${assign.shiftCode === "adm" ? " selected" : ""}>Administration · arrivée 08h–09h</option>
+            <option value="adm"${assign.shiftCode === "adm" ? " selected" : ""}>Administration / RH · 8h</option>
             <option value="rnd"${assign.shiftCode === "rnd" ? " selected" : ""}>R&amp;D · arrivée 08h–09h</option>
           </select>
         </label>
@@ -15924,6 +15964,7 @@ function rndOnsiteDay(weekNumber, weekdayIndex) {
 
 const RND_HOLIDAY_NAMES = {
   "2026-01-01": "Nouvel an",
+  "2027-01-01": "Nouvel an",
   "2026-01-11": "Manifeste de l'indépendance",
   "2026-05-01": "Fête du Travail",
   "2026-07-30": "Fête du Trône",
@@ -16549,7 +16590,8 @@ function buildGlobalDashboardData() {
 }
 
 function isFrenchHolidayKey(dayKey) {
-  return FR_HOLIDAYS_2026.includes(String(dayKey || "").slice(0, 10));
+  const key = String(dayKey || "").slice(0, 10);
+  return FR_HOLIDAYS.includes(key) || key.slice(5) === "01-01";
 }
 
 function isAbsenceRateExcludedLeave(type) {
@@ -19655,7 +19697,7 @@ function getHolidayCalendar(profile = appData.profile) {
 }
 
 function holidaysForCalendar(calendar) {
-  return normalizeHolidayCalendar(calendar) === "fr" ? FR_HOLIDAYS_2026 : MA_HOLIDAYS_2026;
+  return normalizeHolidayCalendar(calendar) === "fr" ? FR_HOLIDAYS : MA_HOLIDAYS;
 }
 
 function holidaySet(profile = appData.profile) {
@@ -19663,7 +19705,9 @@ function holidaySet(profile = appData.profile) {
 }
 
 function isHolidayKey(dayKey, profile = appData.profile) {
-  return holidaySet(profile).has(dayKey);
+  const key = String(dayKey || "").slice(0, 10);
+  if (key.slice(5) === "01-01") return true;
+  return holidaySet(profile).has(key);
 }
 
 function isWorkingDayKey(dayKey, profile = appData.profile) {
@@ -19922,6 +19966,115 @@ function approvedOvertimeHours(userId, dayKey) {
     .reduce((total, item) => total + Number(item.hours || 0), 0);
 }
 
+function isAdminVacationProfile(profile) {
+  return planningDeptOf(profile || {}) === "adm";
+}
+
+function adminVacationInternalDay(profile, row) {
+  if (!isAdminVacationProfile(profile)) return false;
+  if (row?.adminVacationCredit) return true;
+  return !(row?.punches || []).length;
+}
+
+function adminVacationShiftEnded(profile, dayKey) {
+  const key = String(dayKey || "").slice(0, 10);
+  const today = companyDateKey();
+  if (!key || key > today) return false;
+  if (key < today) return true;
+  return companyMinutesOfDay(new Date()) >= minutesFromHhmm(getActiveShift(profile, key).end);
+}
+
+function planningPresenceSlots(userId, dayKey) {
+  const slots = planningDaySlots(userId, dayKey);
+  if (!slots.length) return null;
+  if (slots.some((item) => PLANNING_ABSENCE_CODES.has(String(item.kind || "").toUpperCase()))) return null;
+  const presence = slots.filter((item) => {
+    const kind = String(item.kind || "").toUpperCase();
+    return (kind === "PR" || kind === "TT") && Number(item.hours || 0) > 0;
+  });
+  return presence.length ? presence : null;
+}
+
+function shouldCreditAdminVacationDay(profile, dayKey, dayRow) {
+  if (!isAdminVacationProfile(profile) || !profile?.id) return false;
+  if (!profileActiveOnDay(profile, dayKey) || !adminVacationShiftEnded(profile, dayKey)) return false;
+  if (isHolidayKey(dayKey, profile)) return false;
+  if (dayRow && ((dayRow.punches || []).length || Number(dayRow.workedMs) > 0)) return false;
+  const leaves = getPlanningLeaves().filter((item) => (
+    (item.userId || item.user_id) === profile.id && leaveCoversPlanningDay(item, dayKey)
+  ));
+  if (leaves.length) return false;
+  return Boolean(planningPresenceSlots(profile.id, dayKey));
+}
+
+function adminVacationCreditRow(profile, dayKey) {
+  const shift = getActiveShift(profile, dayKey);
+  const slots = planningPresenceSlots(profile.id, dayKey) || [];
+  const remote = slots.some((item) => String(item.kind || "").toUpperCase() === "TT");
+  const plannedHours = Number(shift.plannedHours) || 8;
+  return {
+    userId: profile.id,
+    name: profile.full_name,
+    email: profile.email,
+    dayKey,
+    punches: [],
+    startTime: companyDateTimeIso(dayKey, shift.start),
+    endTime: companyDateTimeIso(dayKey, shift.end),
+    autoOut: false,
+    breakDurationMs: (Number(shift.lunchMin) || 60) * 60000,
+    workedMs: plannedHours * 3600000,
+    workLocation: remote ? "remote" : "onsite",
+    isDayClosed: true,
+    hasStarted: true,
+    isToday: dayKey === companyDateKey(),
+    matricule: getProfileMatricule(profile.id),
+    managerName: getManagerNameForProfile(profile.id),
+    adminVacationCredit: true
+  };
+}
+
+function adminVacationCreditProfiles(teamPunchesRows) {
+  const ids = new Set();
+  const add = (profile) => {
+    if (profile?.id) ids.add(profile.id);
+  };
+  add(appData.profile);
+  (getTeamPunchProfiles() || []).forEach(add);
+  (getReportProfiles() || []).forEach(add);
+  (teamPunchesRows || []).forEach((row) => {
+    const userId = normalizeTeamPunchRow(row).userId;
+    if (userId) ids.add(userId);
+  });
+  return [...ids]
+    .map((id) => profileById(id) || (appData.profile?.id === id ? appData.profile : null))
+    .filter((profile) => isAdminVacationProfile(profile));
+}
+
+function eachDateKey(startStr, endStr, visit) {
+  const cursor = parseLocalDate(startStr);
+  const end = parseLocalDate(endStr);
+  if (Number.isNaN(cursor.getTime()) || Number.isNaN(end.getTime())) return;
+  while (cursor <= end) {
+    visit(toDateKey(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+}
+
+function appendAdminVacationCreditDays(dailyRows, teamPunchesRows, startStr, endStr) {
+  const rows = [...(dailyRows || [])];
+  const existing = new Set(rows.map((row) => `${row.userId}|${row.dayKey}`));
+  adminVacationCreditProfiles(teamPunchesRows).forEach((profile) => {
+    eachDateKey(startStr, endStr, (dayKey) => {
+      const key = `${profile.id}|${dayKey}`;
+      if (existing.has(key)) return;
+      if (!shouldCreditAdminVacationDay(profile, dayKey, null)) return;
+      rows.push(adminVacationCreditRow(profile, dayKey));
+      existing.add(key);
+    });
+  });
+  return rows;
+}
+
 function analyzeWorkedDay(row, profile) {
   const dayKey = row.dayKey;
   const shift = getActiveShift(profile, dayKey);
@@ -19930,12 +20083,15 @@ function analyzeWorkedDay(row, profile) {
     ? (isWorkingDayKey(dayKey, profile) ? shift.plannedHours : 0)
     : importedHours;
   const plannedMs = plannedHours * 3600000;
-  const realizedMs = row.workedMs || 0;
+  const adminInternal = adminVacationInternalDay(profile, row);
+  const realizedMs = adminInternal && row?.adminVacationCredit
+    ? (Number(shift.plannedHours) || 8) * 3600000
+    : (row.workedMs || 0);
   const startMin = row.startTime ? Math.floor(companyMinutesOfDay(row.startTime)) : null;
   const shiftStart = shiftArrivalLimitMin(shift);
-  const startDelayMin = plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - shiftStart);
+  const startDelayMin = adminInternal || plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - shiftStart);
   const breakMin = Math.round((Number(row.breakDurationMs) || 0) / 60000);
-  const lunchDelayMin = plannedMs <= 0 ? 0 : Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
+  const lunchDelayMin = adminInternal || plannedMs <= 0 ? 0 : Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
   const delayMin = startDelayMin + lunchDelayMin;
   const missingMs = Math.max(0, plannedMs - realizedMs);
   const extraMs = Math.max(0, realizedMs - plannedMs);
@@ -22720,6 +22876,7 @@ function buildDemoLoadActivity(profiles) {
         created_at: `${dayKey}T07:00:00.000Z`
       });
       if (dayKey > todayKey) return;
+      if (planningDeptOf(profile) === "adm" && profile.id !== "u-talent") return;
       const stamp = (hour, minute) => companyDateTimeIso(dayKey, `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
       const meta = { full_name: profile.full_name, email: profile.email };
       const rnd = profile.shift_code === "rnd";
@@ -22733,7 +22890,7 @@ function buildDemoLoadActivity(profiles) {
 }
 
 function demoLoadDataset(baseProfiles) {
-  const key = `${toDateKey(new Date())}|${DEMO_LOAD_HEADCOUNT}`;
+  const key = `${toDateKey(new Date())}|${DEMO_LOAD_HEADCOUNT}|adm-clock-or-internal`;
   if (demoLoadCache.key === key && demoLoadCache.profiles) {
     return {
       profiles: demoLoadCache.profiles.map((profile) => ({ ...profile })),
@@ -22818,7 +22975,7 @@ function hydrateDemoWorkspace() {
     if (row.user_id === me.id && String(row.punch_type) === "out" && String(row.id || "").includes(toDateKey(new Date()))) return false;
     if (demoNoShowKey && row.user_id === "u-emma" && String(row.id || "").includes(demoNoShowKey)) return false;
     if (demoNoShowKey && row.user_id === "u-yanis" && String(row.id || "").includes(demoNoShowKey)) return false;
-    if (demoNoShowKey && ["u-hugo", "u-chloe", "u-assistant-rh", "u-talent"].includes(row.user_id) && String(row.id || "").includes(demoNoShowKey)) return false;
+    if (demoNoShowKey && ["u-hugo", "u-chloe", "u-talent"].includes(row.user_id) && String(row.id || "").includes(demoNoShowKey)) return false;
     return true;
   });
   if (demoNoShowKey) {
@@ -22833,7 +22990,6 @@ function hydrateDemoWorkspace() {
     const demoFlexDays = [
       { id: "u-hugo", start: "08:20", out: "17:20" },
       { id: "u-chloe", start: "09:01", out: "18:01" },
-      { id: "u-assistant-rh", start: "08:30", out: "17:30" },
       { id: "u-talent", start: "09:15", out: "18:15" }
     ];
     demoFlexDays.forEach((item) => {
