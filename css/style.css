@@ -6363,6 +6363,34 @@ tbody tr:hover td { background: var(--surface-2); }
   gap: 14px;
 }
 
+.global-dept-list {
+  max-height: 268px;
+  overflow-y: auto;
+  padding-right: 8px;
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: color-mix(in srgb, var(--forest) 70%, #8eb0e0) var(--surface-2);
+}
+
+.global-dept-list::-webkit-scrollbar {
+  width: 12px;
+}
+
+.global-dept-list::-webkit-scrollbar-track {
+  background: var(--surface-2);
+  border-radius: 999px;
+}
+
+.global-dept-list::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--forest) 62%, #93b4e4);
+  border-radius: 999px;
+  border: 3px solid var(--surface-2);
+}
+
+.global-dept-list::-webkit-scrollbar-thumb:hover {
+  background: var(--forest-mid);
+}
+
 .global-top-row,
 .global-dept-row {
   display: grid;

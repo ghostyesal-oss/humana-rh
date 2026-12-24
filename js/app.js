@@ -17232,7 +17232,7 @@ function renderGlobalDepartments(data) {
   return `
     <article class="card global-dept-card">
       <h3>Charge par département</h3>
-      <ul class="global-dept-list">${rows}</ul>
+      <ul class="global-dept-list" tabindex="0" aria-label="Charge par département">${rows}</ul>
     </article>`;
 }
 
