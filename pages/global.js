@@ -24,7 +24,7 @@
       return `
         ${tabs}
         <p class="data-note">Absentéisme · Périmètre : ${H.escapeHtml(typeof H.absenteeismScopeLabel === "function" ? H.absenteeismScopeLabel() : "vue globale")} · ${data.profiles.length} collaborateur${data.profiles.length > 1 ? "s" : ""} · Du ${H.formatDate(data.range.start)} au ${H.formatDate(data.range.end)}.</p>
-        ${H.renderAbsenteeismPanel()}`;
+        ${H.renderAbsenteeismPanel(data)}`;
     }
 
     const data = H.buildGlobalDashboardData();

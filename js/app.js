@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h131";
+const PAGE_MODULE_REV = "h132";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -1345,8 +1345,15 @@ function formatShiftRange(start, end) {
   return `${hhmmToLabel(start)}–${hhmmToLabel(end)}`;
 }
 
+let configuredShiftHoursMemo = { ref: null, hours: null };
+
 function getConfiguredShiftHours() {
-  return normalizeShiftHours(appData.shiftHours);
+  if (configuredShiftHoursMemo.ref === appData.shiftHours && configuredShiftHoursMemo.hours) {
+    return configuredShiftHoursMemo.hours;
+  }
+  const hours = normalizeShiftHours(appData.shiftHours);
+  configuredShiftHoursMemo = { ref: appData.shiftHours, hours };
+  return hours;
 }
 
 function shiftArrivalLimit(shift) {
@@ -1365,14 +1372,21 @@ function shiftArrivalWindowLabel(shift) {
   return limit;
 }
 
+let shiftPresetMemo = { hoursRef: null, byCode: new Map() };
+
 function resolveShiftPreset(code) {
   const key = String(code || "").toLowerCase();
+  const hours = getConfiguredShiftHours();
+  if (shiftPresetMemo.hoursRef !== hours) {
+    shiftPresetMemo = { hoursRef: hours, byCode: new Map() };
+  }
+  if (shiftPresetMemo.byCode.has(key)) return { ...shiftPresetMemo.byCode.get(key) };
   const base = SHIFT_PRESETS[key] || SHIFT_PRESETS.cs;
-  const hours = getConfiguredShiftHours()[base.code] || { start: base.start, end: base.end };
+  const configured = hours[base.code] || { start: base.start, end: base.end };
   const flexArrival = Boolean(base.flexArrival);
-  let start = hours.start || base.start;
+  let start = configured.start || base.start;
   if (flexArrival && base.code === "rnd" && start === "09:00") start = "08:00";
-  let end = hours.end || base.end;
+  let end = configured.end || base.end;
   if (flexArrival && base.code === "adm" && end === "17:00") end = "18:00";
   const startMin = minutesFromHhmm(start);
   const endMin = minutesFromHhmm(end);
@@ -1385,7 +1399,7 @@ function resolveShiftPreset(code) {
   const lateAfterMin = flexArrival ? minutesFromHhmm(delayAfter) : startMin + 15;
   const lateAfter = `${String(Math.floor(lateAfterMin / 60) % 24).padStart(2, "0")}:${String(lateAfterMin % 60).padStart(2, "0")}`;
   const deptName = (SHIFT_DEPT_META.find((entry) => entry.code === base.code) || {}).name || base.code.toUpperCase();
-  return {
+  const preset = {
     ...base,
     start,
     end,
@@ -1400,6 +1414,8 @@ function resolveShiftPreset(code) {
         ? `${deptName} · arrivée ${formatShiftRange(start, delayAfter)} · ${plannedHours}h`
         : `${deptName} · ${formatShiftRange(start, end)}`
   };
+  shiftPresetMemo.byCode.set(key, preset);
+  return { ...preset };
 }
 
 const VACATION_CODES = ["cs", "ces", "rnd", "adm"];
@@ -2516,8 +2532,18 @@ function getDefaultTeamPunchRange() {
   };
 }
 
+let profileByIdMemo = { ref: null, size: -1, map: new Map() };
+
 function profileById(profileId) {
-  return appData.orgProfiles.find((profile) => profile.id === profileId);
+  const list = appData.orgProfiles || [];
+  if (profileByIdMemo.ref !== list || profileByIdMemo.size !== list.length) {
+    const map = new Map();
+    list.forEach((profile) => {
+      if (profile?.id) map.set(profile.id, profile);
+    });
+    profileByIdMemo = { ref: list, size: list.length, map };
+  }
+  return profileByIdMemo.map.get(profileId);
 }
 
 function getManagerNameForProfile(userId) {
@@ -4452,6 +4478,33 @@ async function loadTeamPunches(filters) {
     end: resolved.end || getDefaultTeamPunchRange().end
   };
   const range = currentPage === "global" ? globalMetricsSpan(baseRange) : baseRange;
+  if (currentPage === "global") {
+    const rows = await withSupabaseRetry(() => loadPlanningRangeRows(
+      (slice) => fetchPlanningRows(
+        () => supabaseClient
+          .from("time_punches")
+          .select(PUNCH_TEAM_COLUMNS)
+          .gte("punched_at", `${slice.start}T00:00:00`)
+          .lte("punched_at", `${shiftDateKey(slice.end, 1)}T00:01:00`)
+          .order("punched_at", { ascending: false })
+          .limit(PLANNING_PUNCH_WINDOW_LIMIT),
+        resolved.userId ? [resolved.userId] : userIds,
+        PLANNING_PUNCH_WINDOW_LIMIT
+      ),
+      { start: range.start, end: range.end },
+      PLANNING_PUNCH_WINDOW_LIMIT
+    ));
+    const seen = new Set();
+    appData.teamPunches = [];
+    (rows || []).forEach((row) => {
+      const key = row?.id || `${row?.user_id}|${row?.punched_at}|${row?.punch_type}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      appData.teamPunches.push(row);
+    });
+    return appData.teamPunches;
+  }
+
   let query = supabaseClient
     .from("time_punches")
     .select(PUNCH_TEAM_COLUMNS)
@@ -4633,10 +4686,20 @@ function mergeLeaveRequestLists(ownList, teamList) {
   return [...merged.values()];
 }
 
+let mergedLeaveMemo = { ownSrc: null, teamSrc: null, rows: null };
+let planningLeavesMemo = { merged: null, rows: null };
+
 function getMergedLeaveRequests() {
-  const own = getLeaveRequests();
-  const team = (appData.teamLeaveRequests || []).map((row) => (row.type ? row : normalizeTeamLeaveRequest(row)));
-  return mergeLeaveRequestLists(own, team);
+  const ownSrc = usesDatabase() ? appData.leaveRequests : getLeaveRequests();
+  const teamSrc = appData.teamLeaveRequests || [];
+  if (mergedLeaveMemo.rows && mergedLeaveMemo.ownSrc === ownSrc && mergedLeaveMemo.teamSrc === teamSrc) {
+    return mergedLeaveMemo.rows;
+  }
+  const own = usesDatabase() ? getLeaveRequests() : ownSrc;
+  const team = teamSrc.map((row) => (row.type ? row : normalizeTeamLeaveRequest(row)));
+  const rows = mergeLeaveRequestLists(own, team);
+  mergedLeaveMemo = { ownSrc, teamSrc, rows };
+  return rows;
 }
 
 function getCalendarLeaveRequests() {
@@ -7015,6 +7078,10 @@ function loadStore(key, fallback) {
 }
 
 function saveStore(key, value) {
+  if (key === "leaveRequests") demoLeaveRequestsMemo = { key: "", rows: null };
+  if (key === "overtimeRequests" || key === "punchCorrections" || key === "activityEntries") {
+    demoGtaStoreMemo.delete(`${storagePrefix()}|${key}`);
+  }
   localStorage.setItem(storagePrefix() + key, JSON.stringify(value));
 }
 
@@ -7068,6 +7135,8 @@ function getPunches() {
   return loadStore("punches", []);
 }
 
+let demoLeaveRequestsMemo = { key: "", rows: null };
+
 function getLeaveRequests() {
   if (usesDatabase()) {
     return appData.leaveRequests.map((request) => ({
@@ -7088,7 +7157,11 @@ function getLeaveRequests() {
       created: request.created_at
     }));
   }
-  return loadStore("leaveRequests", []);
+  const key = storagePrefix();
+  if (demoLeaveRequestsMemo.rows && demoLeaveRequestsMemo.key === key) return demoLeaveRequestsMemo.rows;
+  const rows = loadStore("leaveRequests", []);
+  demoLeaveRequestsMemo = { key, rows };
+  return rows;
 }
 
 function getAttestationRequests() {
@@ -11645,7 +11718,7 @@ function renderGtaSettingsSection() {
               <option value="${entry.id}"${timezone === entry.id ? " selected" : ""}>${escapeHtml(entry.label)}</option>`).join("")}
           </select>
       </label>
-        <p class="hierarchy-meta">Les heures de pointage et la chronologie s'affichent dans ce fuseau, quel que soit le fuseau du navigateur. R&amp;D : arrivée possible de 08:00 à 09:00, 8 h de travail, retard à partir de 09:01. Administration / RH : s'ils cliquent sur J'arrive, le compteur et les retards suivent le pointage ; sinon la règle interne applique 8 h en fin de vacation, sans retard.</p>
+        <p class="hierarchy-meta">Les heures de pointage et la chronologie s'affichent dans ce fuseau, quel que soit le fuseau du navigateur. R&amp;D : arrivée possible de 08:00 à 09:00, 8 h de travail, retard à partir de 09:01. Administration / RH et les postes Directeur / Directrice : s'ils cliquent sur J'arrive, le compteur et les retards suivent le pointage ; sinon la règle interne applique 8 h en fin de vacation, sans retard.</p>
         <div class="table-wrap">
           <table class="gta-shift-table">
             <thead>
@@ -13984,7 +14057,11 @@ function planningLeaveCode(type) {
 }
 
 function getPlanningLeaves() {
-  return getMergedLeaveRequests().filter(edsLeaveApproved);
+  const merged = getMergedLeaveRequests();
+  if (planningLeavesMemo.rows && planningLeavesMemo.merged === merged) return planningLeavesMemo.rows;
+  const rows = merged.filter(edsLeaveApproved);
+  planningLeavesMemo = { merged, rows };
+  return rows;
 }
 
 function leaveCoversPlanningDay(item, dayKey) {
@@ -14620,7 +14697,7 @@ function buildPlanningModel(options = {}) {
           logs.push({ dayKey, name: profile.full_name, kind: "RE", detail: `${stats.delayMin} min`, source: "pointage" });
           gapAgents.delay.add(profile.id);
         }
-        if (dayRow.adminVacationCredit) notes.push("8h Administration / RH");
+        if (dayRow.adminVacationCredit) notes.push("8h règle interne");
         if (!flexible && working) {
           const early = earlyLeaveMinutes(dayRow, profile);
           if (early > 0) {
@@ -16469,14 +16546,54 @@ function renderPlanningGaps(model) {
 
 /* reportsPage() moved to pages/reports.js */
 
+let globalDashboardMemo = { key: "", data: null };
+let absenteeismMemo = { key: "", data: null };
+
+function globalReportMemoKey() {
+  const filters = ensureGlobalFilters();
+  const absence = typeof ensureAbsenteeismFilters === "function" ? ensureAbsenteeismFilters() : {};
+  return [
+    filters.start,
+    filters.end,
+    filters.scope,
+    filters.dept,
+    (filters.personIds || []).join(","),
+    (filters.managerIds || []).join(","),
+    (filters.roles || []).join(","),
+    absence.scope || "",
+    absence.group || "",
+    (absence.types || []).join(","),
+    (absence.bus || []).join(","),
+    (absence.personIds || []).join(","),
+    (absence.managerIds || []).join(","),
+    (absence.roles || []).join(","),
+    dataStamp.teamPunches || 0,
+    dataStamp.planningEntries || 0,
+    dataStamp.teamLeave || 0,
+    dataStamp.leave || 0,
+    (appData.teamPunches || []).length,
+    (appData.planningEntries || []).length,
+    (appData.teamLeaveRequests || []).length,
+    (appData.orgProfiles || []).length,
+    companyDateKey(),
+    appData.companyTimezone || "",
+    globalReportTab || ""
+  ].join("|");
+}
+
 function buildGlobalDashboardData() {
+  const memoKey = globalReportMemoKey();
+  if (globalDashboardMemo.key === memoKey && globalDashboardMemo.data) return globalDashboardMemo.data;
   const range = getGlobalFilterRange();
   const scope = getGlobalScope();
   const dept = getGlobalDept();
   const profiles = getGlobalDashboardProfiles();
   const profileIds = new Set(profiles.map((profile) => profile.id));
-  const dailyRows = summarizeTeamPunchesByDay(appData.teamPunches || [], range.start, range.end)
-    .filter((row) => profileIds.has(row.userId));
+  const span = globalMetricsSpan(range);
+  const spanDaily = summarizeTeamPunchesByDay(appData.teamPunches || [], span.start, span.end);
+  const dailyRows = spanDaily.filter((row) => (
+    profileIds.has(row.userId) && row.dayKey >= range.start && row.dayKey <= range.end
+  ));
 
   const rowsWithStats = dailyRows
     .filter((row) => row.hasStarted)
@@ -16553,7 +16670,7 @@ function buildGlobalDashboardData() {
     .sort((a, b) => b.workedMs - a.workedMs);
 
   const scopeUserIds = new Set(profiles.map((profile) => profile.id));
-  const absenceRows = buildGlobalAbsenceRows(profiles, range);
+  const absenceRows = buildGlobalAbsenceRows(profiles, range, spanDaily);
   const absenceRate = computeAbsenceRateFromRows(absenceRows);
 
   const correctionStats = (getPunchCorrections() || []).reduce((acc, item) => {
@@ -16569,7 +16686,7 @@ function buildGlobalDashboardData() {
     return acc;
   }, { total: 0, pending: 0, approved: 0, refused: 0 });
 
-  return {
+  const data = {
     range,
     scope,
     dept,
@@ -16587,6 +16704,8 @@ function buildGlobalDashboardData() {
     absenceRate,
     absenceRows
   };
+  globalDashboardMemo = { key: memoKey, data };
+  return data;
 }
 
 function isFrenchHolidayKey(dayKey) {
@@ -16659,6 +16778,22 @@ function leavesForDay(leaves, userId, dayKey) {
   return (leaves || []).filter((item) => (
     (item.userId || item.user_id) === userId && leaveCoversPlanningDay(item, dayKey)
   ));
+}
+
+function indexLeavesByUser(leaves) {
+  const map = new Map();
+  (leaves || []).forEach((item) => {
+    const userId = item.userId || item.user_id;
+    if (!userId) return;
+    const list = map.get(userId) || [];
+    list.push(item);
+    map.set(userId, list);
+  });
+  return map;
+}
+
+function leavesForIndexedDay(leavesByUser, userId, dayKey) {
+  return (leavesByUser.get(userId) || []).filter((item) => leaveCoversPlanningDay(item, dayKey));
 }
 
 function slotHoursOfKind(slots, kind) {
@@ -16742,10 +16877,10 @@ function emptyGlobalAbsenceRow(profile) {
   };
 }
 
-function buildGlobalAbsenceRows(profiles, range) {
+function buildGlobalAbsenceRows(profiles, range, dailyRows) {
   const span = globalMetricsSpan(range);
-  const leaves = collectApprovedLeaves();
-  const dailyMap = indexDailyPunches(summarizeTeamPunchesByDay(appData.teamPunches || [], span.start, span.end));
+  const leavesByUser = indexLeavesByUser(collectApprovedLeaves());
+  const dailyMap = indexDailyPunches(dailyRows || summarizeTeamPunchesByDay(appData.teamPunches || [], span.start, span.end));
   const start = parseLocalDate(span.start);
   const end = parseLocalDate(span.end);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
@@ -16765,7 +16900,7 @@ function buildGlobalAbsenceRows(profiles, range) {
       const inYtd = dayKey >= span.ytd.start && dayKey <= span.ytd.end;
       if (!inPeriod && !inPrev && !inYtd) continue;
 
-      const dayLeaves = leavesForDay(leaves, profile.id, dayKey);
+      const dayLeaves = leavesForIndexedDay(leavesByUser, profile.id, dayKey);
       const dayRow = dailyMap.get(`${profile.id}|${dayKey}`) || null;
       const slots = planningDaySlots(profile.id, dayKey);
       const rate = absenceRateDayContribution(profile, dayKey, dayLeaves, dayRow);
@@ -17563,16 +17698,21 @@ function absenteeismFilterOptions() {
 }
 
 function buildAbsenteeismRows(profiles, range) {
-  const leaves = collectApprovedLeaves();
+  const leavesByUser = indexLeavesByUser(collectApprovedLeaves());
   const dailyRows = summarizeTeamPunchesByDay(appData.teamPunches || [], range.start, range.end);
   const dailyMap = indexDailyPunches(dailyRows);
+  const dailyByUser = new Map();
+  dailyRows.forEach((row) => {
+    const list = dailyByUser.get(row.userId) || [];
+    list.push(row);
+    dailyByUser.set(row.userId, list);
+  });
   const rows = [];
   const covered = new Set();
 
   (profiles || []).forEach((profile) => {
-    leaves.forEach((item) => {
-      const userId = item.userId || item.user_id;
-      if (userId !== profile.id || !leaveOverlapsRange(item, range)) return;
+    (leavesByUser.get(profile.id) || []).forEach((item) => {
+      if (!leaveOverlapsRange(item, range)) return;
       const duration = absenceLeaveDurationInRange(profile, item, range);
       if (!(duration > 0)) return;
       const start = leaveDateKey(item.start || item.start_date);
@@ -17598,7 +17738,7 @@ function buildAbsenteeismRows(profiles, range) {
       const dayKey = toDateKey(cursor);
       cursor.setDate(cursor.getDate() + 1);
       if (!profileActiveOnDay(profile, dayKey)) continue;
-      const dayLeaves = leavesForDay(leaves, profile.id, dayKey);
+      const dayLeaves = leavesForIndexedDay(leavesByUser, profile.id, dayKey);
       const dayRow = dailyMap.get(`${profile.id}|${dayKey}`) || null;
       const slots = planningDaySlots(profile.id, dayKey);
       const planned = absenteeismPlannedHours(profile, dayKey);
@@ -17657,7 +17797,7 @@ function buildAbsenteeismRows(profiles, range) {
 
   const worked = new Map();
   (profiles || []).forEach((profile) => {
-    worked.set(profile.id, countAbsenteeismWorkedDays(profile, range, dailyRows));
+    worked.set(profile.id, countAbsenteeismWorkedDays(profile, range, dailyByUser.get(profile.id) || []));
   });
   return rows
     .map((row) => ({ ...row, workedDays: worked.get(row.userId) || 0 }))
@@ -17677,6 +17817,8 @@ function filterAbsenteeismRows(rows) {
 }
 
 function buildAbsenteeismData() {
+  const memoKey = globalReportMemoKey();
+  if (absenteeismMemo.key === memoKey && absenteeismMemo.data) return absenteeismMemo.data;
   const range = getGlobalFilterRange();
   const pool = getGlobalPoolProfiles();
   const profiles = getAbsenteeismProfiles();
@@ -17693,7 +17835,7 @@ function buildAbsenteeismData() {
   rows.forEach((row) => {
     if (byGroup[row.group] != null) byGroup[row.group] += Number(row.duration) || 0;
   });
-  return {
+  const data = {
     range,
     profiles,
     rows,
@@ -17708,6 +17850,8 @@ function buildAbsenteeismData() {
       byGroup
     }
   };
+  absenteeismMemo = { key: memoKey, data };
+  return data;
 }
 
 function absenteeismTypeFilterLabel() {
@@ -17852,8 +17996,7 @@ function renderAbsenteeismTable(data) {
     </article>`;
 }
 
-function renderAbsenteeismPanel() {
-  const data = buildAbsenteeismData();
+function renderAbsenteeismPanel(data = buildAbsenteeismData()) {
   const filters = ensureAbsenteeismFilters();
   const global = ensureGlobalFilters();
   const options = data.options;
@@ -19700,8 +19843,14 @@ function holidaysForCalendar(calendar) {
   return normalizeHolidayCalendar(calendar) === "fr" ? FR_HOLIDAYS : MA_HOLIDAYS;
 }
 
+const holidaySetMemo = new Map();
+
 function holidaySet(profile = appData.profile) {
-  return new Set(holidaysForCalendar(getHolidayCalendar(profile)));
+  const calendar = getHolidayCalendar(profile);
+  if (!holidaySetMemo.has(calendar)) {
+    holidaySetMemo.set(calendar, new Set(holidaysForCalendar(calendar)));
+  }
+  return holidaySetMemo.get(calendar);
 }
 
 function isHolidayKey(dayKey, profile = appData.profile) {
@@ -19933,9 +20082,15 @@ function hasOverlappingLeave(start, end, ignoreId = "") {
   });
 }
 
+const demoGtaStoreMemo = new Map();
+
 function getGtaStore(key, fallback = []) {
   if (usesDatabase()) return appData[key] || fallback;
-  return loadStore(key, fallback);
+  const cacheKey = `${storagePrefix()}|${key}`;
+  if (demoGtaStoreMemo.has(cacheKey)) return demoGtaStoreMemo.get(cacheKey);
+  const rows = loadStore(key, fallback);
+  demoGtaStoreMemo.set(cacheKey, rows);
+  return rows;
 }
 
 function saveGtaStore(key, value) {
@@ -19966,8 +20121,13 @@ function approvedOvertimeHours(userId, dayKey) {
     .reduce((total, item) => total + Number(item.hours || 0), 0);
 }
 
+function isDirectorJobProfile(profile) {
+  const title = foldAbsenceText(`${profile?.job_title || ""} ${profile?.job_profile || ""}`);
+  return /(^|[^a-z])directeur([^a-z]|$)/.test(title) || /(^|[^a-z])directrice([^a-z]|$)/.test(title);
+}
+
 function isAdminVacationProfile(profile) {
-  return planningDeptOf(profile || {}) === "adm";
+  return planningDeptOf(profile || {}) === "adm" || isDirectorJobProfile(profile);
 }
 
 function adminVacationInternalDay(profile, row) {
@@ -19995,14 +20155,16 @@ function planningPresenceSlots(userId, dayKey) {
   return presence.length ? presence : null;
 }
 
-function shouldCreditAdminVacationDay(profile, dayKey, dayRow) {
+function shouldCreditAdminVacationDay(profile, dayKey, dayRow, leavesByUser) {
   if (!isAdminVacationProfile(profile) || !profile?.id) return false;
   if (!profileActiveOnDay(profile, dayKey) || !adminVacationShiftEnded(profile, dayKey)) return false;
   if (isHolidayKey(dayKey, profile)) return false;
   if (dayRow && ((dayRow.punches || []).length || Number(dayRow.workedMs) > 0)) return false;
-  const leaves = getPlanningLeaves().filter((item) => (
-    (item.userId || item.user_id) === profile.id && leaveCoversPlanningDay(item, dayKey)
-  ));
+  const leaves = leavesByUser
+    ? leavesForIndexedDay(leavesByUser, profile.id, dayKey)
+    : getPlanningLeaves().filter((item) => (
+      (item.userId || item.user_id) === profile.id && leaveCoversPlanningDay(item, dayKey)
+    ));
   if (leaves.length) return false;
   return Boolean(planningPresenceSlots(profile.id, dayKey));
 }
@@ -20042,7 +20204,7 @@ function adminVacationCreditProfiles(teamPunchesRows) {
   (getTeamPunchProfiles() || []).forEach(add);
   (getReportProfiles() || []).forEach(add);
   (teamPunchesRows || []).forEach((row) => {
-    const userId = normalizeTeamPunchRow(row).userId;
+    const userId = row?.user_id || row?.userId;
     if (userId) ids.add(userId);
   });
   return [...ids]
@@ -20063,11 +20225,12 @@ function eachDateKey(startStr, endStr, visit) {
 function appendAdminVacationCreditDays(dailyRows, teamPunchesRows, startStr, endStr) {
   const rows = [...(dailyRows || [])];
   const existing = new Set(rows.map((row) => `${row.userId}|${row.dayKey}`));
+  const leavesByUser = indexLeavesByUser(getPlanningLeaves());
   adminVacationCreditProfiles(teamPunchesRows).forEach((profile) => {
     eachDateKey(startStr, endStr, (dayKey) => {
       const key = `${profile.id}|${dayKey}`;
       if (existing.has(key)) return;
-      if (!shouldCreditAdminVacationDay(profile, dayKey, null)) return;
+      if (!shouldCreditAdminVacationDay(profile, dayKey, null, leavesByUser)) return;
       rows.push(adminVacationCreditRow(profile, dayKey));
       existing.add(key);
     });
@@ -22876,7 +23039,7 @@ function buildDemoLoadActivity(profiles) {
         created_at: `${dayKey}T07:00:00.000Z`
       });
       if (dayKey > todayKey) return;
-      if (planningDeptOf(profile) === "adm" && profile.id !== "u-talent") return;
+      if ((planningDeptOf(profile) === "adm" && profile.id !== "u-talent") || isDirectorJobProfile(profile)) return;
       const stamp = (hour, minute) => companyDateTimeIso(dayKey, `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
       const meta = { full_name: profile.full_name, email: profile.email };
       const rnd = profile.shift_code === "rnd";
@@ -22890,7 +23053,7 @@ function buildDemoLoadActivity(profiles) {
 }
 
 function demoLoadDataset(baseProfiles) {
-  const key = `${toDateKey(new Date())}|${DEMO_LOAD_HEADCOUNT}|adm-clock-or-internal`;
+  const key = `${toDateKey(new Date())}|${DEMO_LOAD_HEADCOUNT}|adm-director-internal`;
   if (demoLoadCache.key === key && demoLoadCache.profiles) {
     return {
       profiles: demoLoadCache.profiles.map((profile) => ({ ...profile })),
