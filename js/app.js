@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h137";
+const PAGE_MODULE_REV = "h138";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -6082,7 +6082,7 @@ function renderUserAccountSection() {
       ${renderAdminAssignPanel(userPage.total)}
       <article class="card admin-sftp-card">
         <h3>Récupération Core RH</h3>
-        <p class="hierarchy-meta">Trois familles : employés (EMP), managers (MNG), absences (VAL_ABS), en .csv ou .csv.asc déchiffré. Chaque famille est lue de la plus ancienne à la plus récente, dans le dossier et ses sous-dossiers. Tous les fichiers de chaque famille sont lus. Chaque ligne lit Cutoff Date, Start Date et End Date. Chaque période du fichier reste une ligne, même si le numéro d'incident est le même. Deux absences le même jour restent deux lignes. Une absence déjà connue est remplacée par la dernière valeur récupérée, y compris si le type a changé. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
+        <p class="hierarchy-meta">Trois familles : employés (EMP), managers (MNG), absences (VAL_ABS), en .csv ou .csv.asc déchiffré. Chaque famille est lue de la plus ancienne à la plus récente, dans le dossier et ses sous-dossiers. Tous les fichiers de chaque famille sont lus. Chaque ligne lit Cutoff Date, Start Date et End Date. Chaque période du fichier reste une ligne, même si le numéro d'incident est le même. Deux absences le même jour restent deux lignes. Une absence déjà connue est remplacée par la dernière valeur récupérée, y compris si le type a changé. Une ligne Record Type Delete retire l'absence du planning. Une ligne déjà identique est ignorée. Une personne inactive ou avec une date de sortie est conservée. Une case vide n'efface pas une valeur déjà connue. Ce bouton sert à un essai ou à un rattrapage.</p>
         <p class="hierarchy-meta" id="admin-sftp-status">Lecture du réglage…</p>
         <div class="admin-sftp-actions">
           <button type="button" class="outline-button" id="admin-sftp-run">Récupérer maintenant</button>

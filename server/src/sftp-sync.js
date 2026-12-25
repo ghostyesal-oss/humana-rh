@@ -626,6 +626,7 @@ async function doRun(trigger) {
       absenceInserted: 0,
       absenceUpdated: 0,
       absenceSkipped: 0,
+      absenceDeleted: 0,
       absenceUnknown: 0,
       absenceFailed: 0,
       absenceDropped: 0,
@@ -673,6 +674,7 @@ async function doRun(trigger) {
         continue;
       }
       summary.absenceDropped += Math.max(0, countAbsenceRows(grid) - incoming.length);
+      summary.absenceDeleted = summary.absenceDeleted || 0;
       const profiles = await loadProfiles();
       const hrUpdates = absenceHrIdUpdates(incoming, profiles);
       for (const item of hrUpdates) {
@@ -724,6 +726,12 @@ async function doRun(trigger) {
                 item.core_incident_id || null
               ]
             );
+          } else if (item.action === "delete") {
+            await adminQuery(
+              `delete from public.leave_requests
+               where id = $1 and core_incident_id is not null`,
+              [item.id]
+            );
           } else if (item.action === "update") {
             await adminQuery(
               `update public.leave_requests
@@ -753,6 +761,7 @@ async function doRun(trigger) {
       summary.absenceInserted += plan.summary.insert;
       summary.absenceUpdated += plan.summary.update;
       summary.absenceSkipped += plan.summary.skip;
+      summary.absenceDeleted = (summary.absenceDeleted || 0) + (plan.summary.delete || 0);
       summary.absenceUnknown += plan.summary.unknown;
     }
   } finally {
@@ -762,7 +771,7 @@ async function doRun(trigger) {
     at: new Date().toISOString(),
     trigger,
     ok: true,
-    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées, ${summary.left} départs conservés (prévu ou déjà parti). Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue${summary.absenceDropped ? `, ${summary.absenceDropped} lignes illisibles` : ""}${summary.absenceFailed ? `, ${summary.absenceFailed} en erreur` : ""}.`,
+    message: `Employés : ${summary.read} lignes, ${summary.updated} mises à jour, ${summary.inserted} ajoutées, ${summary.skipped} ignorées, ${summary.left} départs conservés (prévu ou déjà parti). Managers : ${summary.managerUpdated} liens, ${summary.managerSkipped} déjà à jour. Absences : ${summary.absenceInserted} ajoutées au calendrier, ${summary.absenceUpdated} mises à jour, ${summary.absenceDeleted || 0} retirées, ${summary.absenceSkipped} inchangées, ${summary.absenceUnknown} sans personne connue${summary.absenceDropped ? `, ${summary.absenceDropped} lignes illisibles` : ""}${summary.absenceFailed ? `, ${summary.absenceFailed} en erreur` : ""}.`,
     summary,
     file: summary.files.join(", ")
   };

@@ -61,9 +61,15 @@ export function dateKey(value) {
   return parseHrDate(value) || String(value).slice(0, 10);
 }
 
+function compactSafe(text) {
+  return String(text || "").replace(/\s+/g, "");
+}
+
 function headerKey(raw, seen) {
   const text = foldText(raw).replace(/[_/]+/g, " ").replace(/\s+/g, " ").replace(/\.+$/g, "");
-  if (!text || text === "changes" || text === "cambios" || text === "tipo de registro") return "";
+  if (!text || text === "changes" || text === "cambios") return "";
+  if (text === "record type" || text === "type enregistrement" || text === "tipo de registro" || compactSafe(text) === "recordtype") return "recordType";
+  if (text === "id") return "recordId";
   const compact = text.replace(/\s+/g, "");
   if (
     text === "fecha de corte" || text === "cut-off date" || text === "cutoff date" || text === "cut off date"
@@ -158,8 +164,8 @@ function headerKey(raw, seen) {
   ) return "endDate";
   if (text === "start time") return "startTime";
   if (text === "end time") return "endTime";
-  if (text === "time unit") return "timeUnit";
-  if (text === "unit of time id") return "unitOfTimeId";
+  if (text === "time unit" || text === "unit of time") return "timeUnit";
+  if (text === "unit of time id" || text === "id time unit") return "unitOfTimeId";
   if (text === "units") return "units";
   return "";
 }
@@ -710,9 +716,13 @@ function stableIncidentId(value) {
   return text;
 }
 
+function storedIncidentIdentity(coreIncidentId) {
+  return stableIncidentId(String(coreIncidentId || "").split("|")[0]);
+}
+
 function absenceKey(row) {
   return [
-    stableIncidentId(row.incidentId),
+    stableIncidentId(row.incidentId) || stableIncidentId(row.recordId),
     row.matricule || "",
     row.cutoff || "",
     row.start || "",
@@ -721,6 +731,14 @@ function absenceKey(row) {
     row.unit || "",
     row.leaveType || row.incidentName || ""
   ].join("|");
+}
+
+function absenceRecordDeleted(value) {
+  const text = foldText(value);
+  if (!text) return false;
+  return text === "delete" || text === "deleted" || text === "suppression" || text === "supprime"
+    || text === "supprimer" || text === "cancel" || text === "cancelled" || text === "canceled"
+    || text === "remove" || text === "removed" || text.startsWith("delete");
 }
 
 export function absenceFromCells(cells, keys) {
@@ -752,7 +770,10 @@ export function absenceFromCells(cells, keys) {
   return {
     matricule: matricule || coreId,
     coreId,
-    incidentId: stableIncidentId(raw.incidentId),
+    recordId: String(raw.recordId || "").trim(),
+    recordType: String(raw.recordType || "").trim(),
+    deleted: absenceRecordDeleted(raw.recordType),
+    incidentId: stableIncidentId(raw.incidentId) || stableIncidentId(raw.recordId),
     incidentName,
     leaveType: canonicalAbsenceType(incidentName),
     cutoff,
@@ -831,7 +852,7 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
     list.push(item);
     byDay.set(day, list);
   });
-  const summary = { read: incomingRows.length, insert: 0, update: 0, skip: 0, unknown: 0 };
+  const summary = { read: incomingRows.length, insert: 0, update: 0, delete: 0, skip: 0, unknown: 0 };
   incomingRows.forEach((incoming) => {
     const person = findProfileByMatricule(byMatricule, incoming.matricule)
       || findProfileByMatricule(byMatricule, incoming.coreId);
@@ -842,17 +863,45 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
     const id = `${person.id}|${incoming.key}`;
     let current = state.get(id);
     if (!current) {
+      const incomingIdentity = stableIncidentId(incoming.incidentId) || stableIncidentId(incoming.recordId);
+      if (incomingIdentity) {
+        const matches = [...state.values()].filter((item) =>
+          item.user_id === person.id
+          && (item.action === "keep" || item.action === "skip" || item.action === "update" || item.action === "insert")
+          && storedIncidentIdentity(item.core_incident_id) === incomingIdentity
+        );
+        if (matches.length === 1) current = matches[0];
+      }
+    }
+    if (!current) {
       const day = `${person.id}|${incoming.start}|${incoming.end}`;
-      const sameDay = (byDay.get(day) || []).filter((item) => item.action === "keep");
+      const sameDay = (byDay.get(day) || []).filter((item) => item.action === "keep" || item.action === "skip" || item.action === "update");
       const reusable = sameDay.filter((item) => {
         if (item.core_incident_id === incoming.key) return true;
-        if (sameDay.length !== 1) return false;
-        const existingIdentity = stableIncidentId(item.core_incident_id);
-        const incomingIdentity = stableIncidentId(incoming.incidentId);
+        const existingIdentity = storedIncidentIdentity(item.core_incident_id);
+        const incomingIdentity = stableIncidentId(incoming.incidentId) || stableIncidentId(incoming.recordId);
         if (existingIdentity && incomingIdentity && existingIdentity !== incomingIdentity) return false;
-        return true;
+        if (sameDay.length === 1) return true;
+        return (item.leave_type || "") === (incoming.leaveType || canonicalAbsenceType(incoming.incidentName));
       });
       if (reusable.length === 1) current = reusable[0];
+    }
+    if (incoming.deleted) {
+      if (!current || current.action === "delete") {
+        summary.skip += 1;
+        return;
+      }
+      if (current.action === "insert") {
+        state.delete(`${current.user_id}|${current.core_incident_id}`);
+        summary.insert = Math.max(0, summary.insert - 1);
+      } else if (current.action === "update") {
+        summary.update = Math.max(0, summary.update - 1);
+      } else if (current.action === "skip") {
+        summary.skip = Math.max(0, summary.skip - 1);
+      }
+      current.action = "delete";
+      summary.delete += 1;
+      return;
     }
     if (!current) {
       summary.insert += 1;
@@ -904,7 +953,7 @@ export function planAbsenceSync(incomingRows, profiles, existingRows) {
     current.core_incident_id = incoming.key;
   });
   return {
-    planned: [...state.values()].filter((item) => item.action === "insert" || item.action === "update"),
+    planned: [...state.values()].filter((item) => item.action === "insert" || item.action === "update" || item.action === "delete"),
     summary
   };
 }
