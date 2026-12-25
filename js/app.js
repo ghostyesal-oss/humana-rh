@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h134";
+const PAGE_MODULE_REV = "h135";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -3514,6 +3514,12 @@ async function upsertPunchAt(userId, dayKey, kind, hhmm, existingRows = []) {
         .update({ punched_at: punchedAt })
         .eq("id", current.id);
       if (error) throw error;
+      if (current) {
+        current.punched_at = punchedAt;
+        current.punch_type = kind;
+        if (current.time) current.time = punchedAt;
+      }
+      noteTeamPunchesChanged();
       return { id: current.id, action: "update" };
     }
     await insertTimePunch({
@@ -3521,12 +3527,14 @@ async function upsertPunchAt(userId, dayKey, kind, hhmm, existingRows = []) {
       punch_type: kind,
       punched_at: punchedAt
     });
+    noteTeamPunchesChanged();
     return { action: "insert" };
   }
   const punches = appData.teamPunches || [];
   if (current) {
     current.punched_at = punchedAt;
     current.punch_type = kind;
+    if (current.time) current.time = punchedAt;
   } else {
     const profile = profileById(userId);
     punches.push({
@@ -3539,6 +3547,7 @@ async function upsertPunchAt(userId, dayKey, kind, hhmm, existingRows = []) {
     });
     appData.teamPunches = punches;
   }
+  noteTeamPunchesChanged();
   return { action: current ? "update" : "insert" };
 }
 
@@ -10953,6 +10962,13 @@ function invalidateDataKeys(keys) {
   if ((keys || []).some((key) => key === "teamPunches" || key === "teamLeave" || key === "planningEntries")) {
     planningModelMemo = { key: "", model: null };
   }
+}
+
+function noteTeamPunchesChanged() {
+  dataStamp.teamPunches = Date.now();
+  planningModelMemo = { key: "", model: null };
+  globalDashboardMemo = { key: "", data: null };
+  absenteeismMemo = { key: "", data: null };
 }
 
 function resolveActionReloadKeys(reload, page = currentPage) {
