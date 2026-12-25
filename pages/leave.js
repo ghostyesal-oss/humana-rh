@@ -8,12 +8,12 @@
       return `<article class="card"><p class="empty-state">L'onglet Congés n'est pas disponible pour votre profil.</p></article>`;
     }
 
-    const requests = H.getLeaveRequests();
+    const requests = H.getLeaveRequests().filter((request) => H.isLeaveCalendarAbsence(request));
     const mineRequests = H.hasOrgWideAccess() || H.hasDirectReports()
       ? requests
       : requests.filter((request) => (request.userId || request.user_id) === H.session?.user?.id);
     const balances = H.getLeaveBalances();
-    const pendingAll = H.pendingLeaveForValidator();
+    const pendingAll = H.pendingLeaveForValidator().filter((request) => H.isLeaveCalendarAbsence(request));
     const pendingPage = H.paginateList("leave-pending", H.filterTableRows("leave-pending", pendingAll, (request) => [
       request.name,
       H.profileSearchText(H.profileById(request.userId || request.user_id)),

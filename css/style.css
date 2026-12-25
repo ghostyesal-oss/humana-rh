@@ -3240,6 +3240,67 @@ tbody tr:hover td { background: var(--surface-2); }
   color: var(--text-muted);
 }
 
+.leave-cal-cell[data-date] {
+  cursor: default;
+}
+
+.leave-cal-cell.has-absences {
+  cursor: pointer;
+}
+
+.leave-cal-tip {
+  position: fixed;
+  z-index: 1200;
+  width: 280px;
+  max-width: calc(100vw - 16px);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.leave-cal-tip.is-pinned {
+  pointer-events: auto;
+}
+
+.leave-cal-tip-list {
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.leave-cal-tip[hidden] {
+  display: none;
+}
+
+.leave-cal-tip-date {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.leave-cal-tip-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.leave-cal-tip-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.leave-cal-tip-row span {
+  color: var(--text-muted);
+}
+
 .leave-cal-legend {
   display: flex;
   flex-wrap: wrap;

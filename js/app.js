@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h138";
+const PAGE_MODULE_REV = "h142";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -180,6 +180,7 @@ let leaveCalendarMonth = null;
 let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, assignValueMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, correctionsOpen: true, justifiedOpen: false, aiOpen: false, detailOpen: false };
 let planningLoadKey = "";
 let planningDataScoped = false;
+let teamLeaveLoadedRange = { start: "", end: "" };
 let planningModelMemo = { key: "", model: null };
 let planningPunchHydration = 0;
 let planningPunchesPending = false;
@@ -4679,6 +4680,7 @@ function leaveQueryRange(monthRef = getLeaveCalendarMonth()) {
 async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth(), userIdsOverride) {
   if (!canViewTeamLeaveCalendar()) {
     appData.teamLeaveRequests = [];
+    teamLeaveLoadedRange = { start: "", end: "" };
     return [];
   }
 
@@ -4694,6 +4696,7 @@ async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth(), userIds
 
   if (Array.isArray(userIds) && !userIds.length) {
     appData.teamLeaveRequests = [];
+    teamLeaveLoadedRange = { start: "", end: "" };
     return [];
   }
 
@@ -4728,6 +4731,7 @@ async function loadTeamLeaveRequests(monthRef = getLeaveCalendarMonth(), userIds
   });
 
   appData.teamLeaveRequests = result || [];
+  teamLeaveLoadedRange = { start: monthStart, end: monthEnd };
   return appData.teamLeaveRequests;
 }
 
@@ -4789,13 +4793,18 @@ function getCalendarLeaveRequests() {
       };
     });
 
-  if (!canViewTeamLeaveCalendar()) return own;
+  if (!canViewTeamLeaveCalendar()) return own.filter(isLeaveCalendarAbsence);
 
   const team = (appData.teamLeaveRequests || [])
     .map(normalizeTeamLeaveRequest)
     .filter((request) => isLeaveStatusVisible(request.status));
 
-  return mergeLeaveRequestLists(own, team);
+  return mergeLeaveRequestLists(own, team).filter(isLeaveCalendarAbsence);
+}
+
+function isLeaveCalendarAbsence(request) {
+  const key = leaveTypeKey(request?.type || request?.leave_type);
+  return key === "cp" || key === "unpaid" || key === "recup" || key === "maternity" || key === "paternity";
 }
 
 function isDateInLeaveRange(dayKey, start, end) {
@@ -4807,6 +4816,132 @@ function isDateInLeaveRange(dayKey, start, end) {
 
 function getLeaveEventsForDay(dayKey, requests) {
   return requests.filter((request) => isDateInLeaveRange(dayKey, request.start, request.end));
+}
+
+function leaveCalendarLastName(event) {
+  const profile = profileById(event?.userId || event?.user_id);
+  const stored = String(profile?.last_name || profile?.lastName || "").trim();
+  if (stored) return stored;
+  const parts = splitFullName(event?.name || profile?.full_name || "");
+  return parts.last || parts.first || "Congé";
+}
+
+function leaveCalendarDurationLabel(event) {
+  if (leaveIsHoursUnit(event)) return `${event.hours || 0} h`;
+  const days = Number(event?.days);
+  if (Number.isFinite(days) && days > 0) return `${days} j`;
+  return "";
+}
+
+function leaveCalendarDayTipHtml(dayKey, events) {
+  const rows = (events || []).map((event) => {
+    const duration = leaveCalendarDurationLabel(event);
+    const period = `${formatDate(event.start)} – ${formatDate(event.end)}`;
+    return `
+      <div class="leave-cal-tip-row">
+        <strong>${escapeHtml(leaveCalendarLastName(event))}</strong>
+        <span>${escapeHtml(event.type || "Congé")}</span>
+        <span>${escapeHtml(period)}${duration ? ` · ${escapeHtml(duration)}` : ""}</span>
+        <span>${escapeHtml(event.status || "")}</span>
+        ${event.motif ? `<span>${escapeHtml(event.motif)}</span>` : ""}
+      </div>`;
+  }).join("");
+  return `<strong class="leave-cal-tip-date">${escapeHtml(formatDate(dayKey))}</strong><div class="leave-cal-tip-list">${rows}</div>`;
+}
+
+let leaveCalendarTipPinned = false;
+
+function hideLeaveCalendarTip(force = false) {
+  if (leaveCalendarTipPinned && !force) return;
+  const tip = document.querySelector(".leave-cal-tip");
+  if (tip) {
+    tip.hidden = true;
+    tip.classList.remove("is-pinned");
+    tip.dataset.date = "";
+  }
+  leaveCalendarTipPinned = false;
+}
+
+function openLeaveCalendarDay(cell, pinned) {
+  const dayKey = cell.getAttribute("data-date");
+  const events = getLeaveEventsForDay(dayKey, getCalendarLeaveRequests());
+  const tip = document.querySelector(".leave-cal-tip");
+  if (!tip) return;
+  if (!events.length) {
+    hideLeaveCalendarTip(true);
+    return;
+  }
+  tip.innerHTML = leaveCalendarDayTipHtml(dayKey, events);
+  tip.hidden = false;
+  tip.dataset.date = dayKey;
+  tip.classList.toggle("is-pinned", pinned);
+  leaveCalendarTipPinned = pinned;
+  placeLeaveCalendarTip(tip, cell);
+}
+
+function placeLeaveCalendarTip(tip, cell) {
+  const rect = cell.getBoundingClientRect();
+  const width = tip.offsetWidth || 240;
+  const height = tip.offsetHeight || 80;
+  let left = rect.left;
+  let top = rect.bottom + 6;
+  if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+  if (left < 8) left = 8;
+  if (top + height > window.innerHeight - 8) top = rect.top - height - 6;
+  if (top < 8) top = 8;
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+function bindLeaveCalendarHover() {
+  hideLeaveCalendarTip(true);
+  const cells = document.querySelectorAll(".leave-cal-cell[data-date]");
+  if (!cells.length) return;
+  let tip = document.querySelector(".leave-cal-tip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.className = "leave-cal-tip";
+    tip.hidden = true;
+    tip.setAttribute("role", "tooltip");
+    document.body.appendChild(tip);
+  }
+  if (!tip.dataset.bound) {
+    tip.dataset.bound = "1";
+    document.addEventListener("click", (event) => {
+      if (!leaveCalendarTipPinned) return;
+      if (event.target.closest(".leave-cal-tip, .leave-cal-cell[data-date]")) return;
+      hideLeaveCalendarTip(true);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") hideLeaveCalendarTip(true);
+    });
+  }
+  cells.forEach((cell) => {
+    cell.addEventListener("mouseenter", () => {
+      if (leaveCalendarTipPinned) return;
+      openLeaveCalendarDay(cell, false);
+    });
+    cell.addEventListener("mouseleave", () => hideLeaveCalendarTip());
+    cell.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const dayKey = cell.getAttribute("data-date");
+      const events = getLeaveEventsForDay(dayKey, getCalendarLeaveRequests());
+      if (!events.length) {
+        hideLeaveCalendarTip(true);
+        return;
+      }
+      if (leaveCalendarTipPinned && tip.dataset.date === dayKey) {
+        hideLeaveCalendarTip(true);
+        return;
+      }
+      openLeaveCalendarDay(cell, true);
+    });
+    cell.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      cell.click();
+    });
+  });
 }
 
 function leaveTypeColorClass(type) {
@@ -4856,13 +4991,12 @@ function renderLeaveCalendar() {
     const isHoliday = isHolidayKey(key);
 
     return `
-      <div class="leave-cal-cell${isToday ? " is-today" : ""}${hasConflict ? " has-conflict" : ""}${isWeekend ? " is-weekend" : ""}${isHoliday ? " is-holiday" : ""}" data-date="${key}">
+      <div class="leave-cal-cell${isToday ? " is-today" : ""}${hasConflict ? " has-conflict" : ""}${isWeekend ? " is-weekend" : ""}${isHoliday ? " is-holiday" : ""}${events.length ? " has-absences" : ""}" data-date="${key}"${events.length ? ` role="button" tabindex="0" aria-label="${escapeHtml(`${formatDate(key)} · ${events.length} absence${events.length > 1 ? "s" : ""}`)}"` : ""}>
         <span class="leave-cal-day">${date.getDate()}</span>
         <div class="leave-cal-events">
           ${events.slice(0, 3).map((event) => `
-            <span class="leave-cal-event ${leaveTypeColorClass(event.type)}${event.status === "A valider" ? " is-pending" : ""}"
-              title="${escapeHtml(event.name)} · ${escapeHtml(event.type)} · ${formatDate(event.start)} - ${formatDate(event.end)}">
-              ${escapeHtml((event.name || "Congé").split(" ")[0])}
+            <span class="leave-cal-event ${leaveTypeColorClass(event.type)}${event.status === "A valider" ? " is-pending" : ""}">
+              ${escapeHtml(leaveCalendarLastName(event))}
             </span>`).join("")}
           ${events.length > 3 ? `<span class="leave-cal-more">+${events.length - 3}</span>` : ""}
         </div>
@@ -4889,11 +5023,9 @@ function renderLeaveCalendar() {
       </div>
       <div class="leave-cal-legend">
         <span class="leave-cal-legend-item"><i class="leave-type-cp"></i> Congés payés</span>
-        <span class="leave-cal-legend-item"><i class="leave-type-special"></i> Événements</span>
         <span class="leave-cal-legend-item"><i class="leave-type-rtt"></i> Récupération</span>
-        <span class="leave-cal-legend-item"><i class="leave-type-sick"></i> Justifiée / familial</span>
-        <span class="leave-cal-legend-item"><i class="leave-type-unpaid"></i> Sans solde / mise à pied</span>
-        <span class="leave-cal-legend-item"><i class="leave-type-unjustified"></i> Injustifiée</span>
+        <span class="leave-cal-legend-item"><i class="leave-type-unpaid"></i> Congé sans solde</span>
+        <span class="leave-cal-legend-item"><i class="leave-type-sick"></i> Maternité / paternité</span>
         <span class="leave-cal-legend-item leave-cal-legend-pending"><i></i> En attente</span>
         ${teamScope ? `<span class="leave-cal-legend-item leave-cal-legend-conflict"><i></i> Conflit d'équipe</span>` : ""}
         <span class="leave-cal-legend-item leave-cal-legend-holiday"><i></i> Férié (${escapeHtml(holidayCalendarLabel(getHolidayCalendar()))})</span>
@@ -7492,7 +7624,7 @@ function pendingHrForValidator() {
 }
 
 function countPendingLeave() {
-  return getLeaveRequests().filter((item) => String(item.status || "").toLowerCase().includes("valider")).length;
+  return getLeaveRequests().filter((item) => isLeaveCalendarAbsence(item) && String(item.status || "").toLowerCase().includes("valider")).length;
 }
 
 function countPendingHrRequests() {
@@ -11887,6 +12019,27 @@ function leaveUnitIsHours(item) {
   return leaveIsHoursUnit(item?.type || item?.leave_type || item);
 }
 
+function edsBalanceLeaveRange() {
+  const today = companyDateKey();
+  const eds = getEdsRange();
+  return { start: "2000-01-01", end: eds.end > today ? eds.end : today };
+}
+
+function edsPaidLeaveTakenByUser(leaves, asOf) {
+  const taken = new Map();
+  (leaves || []).forEach((item) => {
+    const userId = item.userId || item.user_id;
+    if (!userId || !edsLeaveApproved(item)) return;
+    if (leaveTypeKey(item.type || item.leave_type) !== "cp") return;
+    const start = leaveDateKey(item.start || item.start_date);
+    if (!start || start > asOf) return;
+    const days = edsLeaveDays(item, { start: "1970-01-01", end: asOf });
+    if (!(days > 0)) return;
+    taken.set(userId, (taken.get(userId) || 0) + days);
+  });
+  return taken;
+}
+
 function edsLeaveDays(item, range) {
   if (leaveUnitIsHours(item)) {
     const hours = Number(item.hours);
@@ -12710,6 +12863,8 @@ function buildEdsRows() {
   const punches = getReportPunches();
   const daily = summarizeTeamPunchesByDay(punches, range.start, range.end);
   const leaves = getMergedLeaveRequests();
+  const asOf = companyDateKey();
+  const cpTakenByUser = edsPaidLeaveTakenByUser(leaves, asOf);
   return profiles.map((profile) => {
     const days = daily.filter((row) => row.userId === profile.id && profileActiveOnDay(profile, row.dayKey));
     let planned = 0;
@@ -12785,7 +12940,7 @@ function buildEdsRows() {
           : "Actif";
     const seniority = profile.seniority_date || hired;
     const shift = getProfileShift(profile);
-    const cpBalance = accruedLeaveDays(profile);
+    const cpBalance = Math.max(0, accruedLeaveDays(profile) - (cpTakenByUser.get(profile.id) || 0));
     const absenceDays = unjust.qty + just.qty + accident.qty + cp.qty + special.qty + unpaid.qty + maternity.qty + recup.qty;
     const totalHeuresAbs = edsQty(absenceDays * 8 + earlyHours + retardHours);
     const absHorsRetard = edsQty(absenceDays * 8 + earlyHours);
@@ -18691,6 +18846,12 @@ async function loadCollection(key, { force = false } = {}) {
       && currentPage !== "planning" && planningDataScoped) {
     force = true;
   }
+  if (key === "teamLeave" && currentPage === "reports") {
+    const needed = edsBalanceLeaveRange();
+    if (!teamLeaveLoadedRange.start || teamLeaveLoadedRange.start > needed.start || teamLeaveLoadedRange.end < needed.end) {
+      force = true;
+    }
+  }
   if (!force && cacheFresh(key)) {
     const rosterKeys = key === "org" || key === "orgFull" || key === "orgReport";
     if (!(rosterKeys && usesDatabase() && !(appData.orgProfiles || []).length)) return false;
@@ -18749,7 +18910,7 @@ async function loadCollection(key, { force = false } = {}) {
       if (canViewTeamLeaveCalendar()) {
         await loadTeamLeaveRequests(
           currentPage === "reports"
-            ? getEdsRange()
+            ? edsBalanceLeaveRange()
             : currentPage === "planning"
               ? planningMonthRange()
               : currentPage === "global"
@@ -21164,6 +21325,7 @@ function bindPageEvents() {
   bindFilterPanels();
   bindHrDropdowns();
   bindPlanningDeptDropdown();
+  bindLeaveCalendarHover();
   document.querySelectorAll("[data-hr-inbox-filter]").forEach((select) => {
     select.addEventListener("change", () => {
       const key = select.dataset.hrInboxFilter;
@@ -23774,6 +23936,7 @@ window.humanaStartDemo = function (persona) {
     hierarchyDirectReports,
     prepareOrgSearchView,
     pendingLeaveForValidator,
+    isLeaveCalendarAbsence,
     privateFileLinkAttributes,
     profileById,
     punchTypeLabel,
