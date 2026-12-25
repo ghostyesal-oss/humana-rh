@@ -11,7 +11,7 @@
     const monthLabel = model.cursor.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
     const ownPlanning = typeof H.planningOwnView === "function" && H.planningOwnView();
     const onGrid = H.planningState.tab === "grid";
-    const reviews = onGrid ? "" : `
+    const reviews = `
       ${typeof H.renderPlanningCorrectionInbox === "function" ? H.renderPlanningCorrectionInbox(model) : ""}
       ${H.renderPlanningDelayInbox(model)}
       ${H.renderUnjustifiedAbsenceInbox(model)}
