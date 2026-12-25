@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h142";
+const PAGE_MODULE_REV = "h143";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -10794,7 +10794,12 @@ function buildPunchSessions(punchRows) {
     let open = null;
     sorted.forEach((row) => {
       if (row.punch_type === "in") {
-        if (open) sessions.push(finalizeJournalSession(open, null));
+        if (open) {
+          const openDay = companyDateKey(open.inRow.punched_at);
+          const nextDay = companyDateKey(row.punched_at);
+          if (openDay && nextDay && openDay === nextDay) return;
+          sessions.push(finalizeJournalSession(open, null));
+        }
         open = { inRow: row, userId };
         return;
       }
@@ -21366,6 +21371,8 @@ function bindPageEvents() {
     const starting = getClockState().isOut;
     withAction(async () => {
       const punchType = starting ? "in" : "out";
+      if (punchType === "in" && getClockState().isIn) return;
+      if (punchType === "out" && getClockState().isOut) return;
       const meta = await collectJournalMeta();
       if (usesDatabase()) {
         const payload = applyJournalMetaToPayload(buildClockPunchPayload(punchType), meta, punchType);
