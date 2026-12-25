@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h135";
+const PAGE_MODULE_REV = "h136";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -3506,21 +3506,23 @@ async function upsertPunchAt(userId, dayKey, kind, hhmm, existingRows = []) {
   if (!time) return null;
   const punchedAt = companyDateTimeIso(dayKey, time);
   if (!punchedAt) throw new Error("Heure invalide.");
+  const matches = (existingRows || []).filter((row) => punchKindOf(row) === kind);
   const current = pickPunchOfKind(existingRows, kind);
   if (usesDatabase()) {
-    if (current?.id) {
-      const { error } = await supabaseClient
-        .from("time_punches")
-        .update({ punched_at: punchedAt })
-        .eq("id", current.id);
-      if (error) throw error;
-      if (current) {
-        current.punched_at = punchedAt;
-        current.punch_type = kind;
-        if (current.time) current.time = punchedAt;
+    if (matches.length) {
+      for (const row of matches) {
+        if (!row?.id) continue;
+        const { error } = await supabaseClient
+          .from("time_punches")
+          .update({ punched_at: punchedAt })
+          .eq("id", row.id);
+        if (error) throw error;
+        row.punched_at = punchedAt;
+        row.punch_type = kind;
+        if (row.time) row.time = punchedAt;
       }
       noteTeamPunchesChanged();
-      return { id: current.id, action: "update" };
+      return { id: current?.id, action: "update" };
     }
     await insertTimePunch({
       user_id: userId,
@@ -3531,10 +3533,12 @@ async function upsertPunchAt(userId, dayKey, kind, hhmm, existingRows = []) {
     return { action: "insert" };
   }
   const punches = appData.teamPunches || [];
-  if (current) {
-    current.punched_at = punchedAt;
-    current.punch_type = kind;
-    if (current.time) current.time = punchedAt;
+  if (matches.length) {
+    matches.forEach((row) => {
+      row.punched_at = punchedAt;
+      row.punch_type = kind;
+      if (row.time) row.time = punchedAt;
+    });
   } else {
     const profile = profileById(userId);
     punches.push({
@@ -3893,45 +3897,93 @@ function openPunchRectifyDialog(userId, dayKey) {
   document.addEventListener("keydown", onPunchRectifyKeydown);
 }
 
-function computeWorkedMsInRange(punches, startStr, endStr, profile = appData.profile) {
-  const rangeStart = new Date(`${startStr}T00:00:00`).getTime();
-  const rangeEnd = new Date(`${endStr}T23:59:59`).getTime();
-  const sorted = [...punches].sort((a, b) => new Date(a.time) - new Date(b.time));
-  let total = 0;
-  let workStart = null;
+function punchKindOf(punch) {
+  return String(punch?.type || punch?.punch_type || "");
+}
 
-  const now = Date.now();
-  const closeSegment = (rawEnd, punch) => {
-    if (workStart === null) return;
-    let sessionEnd = Math.min(rawEnd, rangeEnd, now);
-    if (sessionNeedsVacationCap(workStart, punch, now)) {
-      sessionEnd = forgottenSessionEndMs(workStart, sessionEnd, profile);
-    }
-    const sessionStart = Math.max(workStart, rangeStart);
-    if (sessionEnd > sessionStart) total += sessionEnd - sessionStart;
-    workStart = null;
-  };
+function punchCalcDayKey(punch) {
+  return punchWorkDayKey(punch) || companyDateKey(punch?.time || punch?.punched_at) || "";
+}
 
-  sorted.forEach((punch) => {
-    const time = punchTimeMs(punch);
-    if (!Number.isFinite(time) || time > now + PUNCH_FUTURE_SLACK_MS) return;
-    if (punch.type === "in" || punch.type === "break_end") {
-      workStart = time;
-      return;
-    }
-    if (punch.type === "break_start" && workStart !== null) {
-      closeSegment(time, null);
-      return;
-    }
-    if (punch.type === "out" && workStart !== null) {
-      closeSegment(time, punch);
-    }
+function punchCalcTimeMs(punch, dayKey) {
+  if (!punch) return NaN;
+  if (isMidnightAutoOut(punch)) return punchTimeMs(punch);
+  const key = dayKey || punchCalcDayKey(punch);
+  const raw = punch.time || punch.punched_at;
+  if (!key || !raw) return punchTimeMs(punch);
+  const hhmm = formatTime(raw);
+  if (!/^\d{2}:\d{2}$/.test(hhmm)) return punchTimeMs(punch);
+  const iso = companyDateTimeIso(key, hhmm);
+  const ms = iso ? new Date(iso).getTime() : NaN;
+  return Number.isFinite(ms) ? ms : punchTimeMs(punch);
+}
+
+function canonicalDayPunches(punches) {
+  const list = [...(punches || [])].sort((left, right) => punchTimeMs(left) - punchTimeMs(right));
+  const firstOf = (kind) => list.find((punch) => punchKindOf(punch) === kind) || null;
+  const lastOut = [...list].reverse().find((punch) => punchKindOf(punch) === "out") || null;
+  return [firstOf("in"), firstOf("break_start"), firstOf("break_end"), lastOut]
+    .filter(Boolean)
+    .sort((left, right) => punchCalcTimeMs(left) - punchCalcTimeMs(right));
+}
+
+function groupPunchesByWorkDay(punches) {
+  const groups = new Map();
+  (punches || []).forEach((punch) => {
+    const dayKey = punchCalcDayKey(punch);
+    if (!dayKey) return;
+    const bucket = groups.get(dayKey) || [];
+    bucket.push(punch);
+    groups.set(dayKey, bucket);
   });
+  return groups;
+}
 
-  if (workStart !== null) {
-    closeSegment(now, null);
-  }
+function companyRangeBounds(startStr, endStr) {
+  const start = companyDayUtcRange(startStr);
+  const end = companyDayUtcRange(endStr);
+  return {
+    start: start ? new Date(start.start).getTime() : new Date(`${startStr}T00:00:00`).getTime(),
+    end: end ? new Date(end.end).getTime() - 1 : new Date(`${endStr}T23:59:59`).getTime()
+  };
+}
 
+function computeWorkedMsInRange(punches, startStr, endStr, profile = appData.profile) {
+  const bounds = companyRangeBounds(startStr, endStr);
+  const now = Date.now();
+  let total = 0;
+  groupPunchesByWorkDay(punches).forEach((dayPunches, dayKey) => {
+    if (dayKey < startStr || dayKey > endStr) return;
+    const sorted = canonicalDayPunches(dayPunches);
+    let workStart = null;
+    const closeSegment = (rawEnd, punch) => {
+      if (workStart === null) return;
+      let sessionEnd = Math.min(rawEnd, bounds.end, now);
+      if (sessionNeedsVacationCap(workStart, punch, now)) {
+        sessionEnd = forgottenSessionEndMs(workStart, sessionEnd, profile);
+      }
+      const sessionStart = Math.max(workStart, bounds.start);
+      if (sessionEnd > sessionStart) total += sessionEnd - sessionStart;
+      workStart = null;
+    };
+    sorted.forEach((punch) => {
+      const time = punchCalcTimeMs(punch, dayKey);
+      if (!Number.isFinite(time) || time > now + PUNCH_FUTURE_SLACK_MS) return;
+      const kind = punchKindOf(punch);
+      if (kind === "in" || kind === "break_end") {
+        workStart = time;
+        return;
+      }
+      if (kind === "break_start" && workStart !== null) {
+        closeSegment(time, null);
+        return;
+      }
+      if (kind === "out" && workStart !== null) {
+        closeSegment(time, punch);
+      }
+    });
+    if (workStart !== null) closeSegment(now, null);
+  });
   return total;
 }
 
@@ -8153,39 +8205,39 @@ function punchesObservedUntil(punches, now = Date.now()) {
 
 function computeWorkedHours(punches, profile = appData.profile) {
   const now = Date.now();
-  const sorted = punchesObservedUntil(punches, now).sort((a, b) => new Date(a.time) - new Date(b.time));
   const sessions = [];
-  let workStart = null;
-
-  const pushSession = (rawEnd, punch) => {
-    if (workStart === null) return;
-    let end = Math.min(rawEnd, now);
-    if (sessionNeedsVacationCap(workStart, punch, now)) {
-      end = forgottenSessionEndMs(workStart, end, profile);
-    }
-    if (end > workStart) sessions.push({ start: workStart, end });
-    workStart = null;
-  };
-
-  sorted.forEach((punch) => {
-    const time = punchTimeMs(punch);
-    if (!Number.isFinite(time)) return;
-    if (punch.type === "in" || punch.type === "break_end") {
-      workStart = time;
-      return;
-    }
-    if (punch.type === "break_start" && workStart !== null) {
-      pushSession(time, null);
-      return;
-    }
-    if (punch.type === "out" && workStart !== null) {
-      pushSession(time, punch);
+  groupPunchesByWorkDay(punches).forEach((dayPunches, dayKey) => {
+    const sorted = canonicalDayPunches(dayPunches);
+    let workStart = null;
+    const pushSession = (rawEnd, punch) => {
+      if (workStart === null) return;
+      let end = Math.min(rawEnd, now);
+      if (sessionNeedsVacationCap(workStart, punch, now)) {
+        end = forgottenSessionEndMs(workStart, end, profile);
+      }
+      if (end > workStart) sessions.push({ start: workStart, end });
+      workStart = null;
+    };
+    sorted.forEach((punch) => {
+      const time = punchCalcTimeMs(punch, dayKey);
+      if (!Number.isFinite(time) || time > now + PUNCH_FUTURE_SLACK_MS) return;
+      const kind = punchKindOf(punch);
+      if (kind === "in" || kind === "break_end") {
+        workStart = time;
+        return;
+      }
+      if (kind === "break_start" && workStart !== null) {
+        pushSession(time, null);
+        return;
+      }
+      if (kind === "out" && workStart !== null) {
+        pushSession(time, punch);
+      }
+    });
+    if (workStart !== null && now > workStart) {
+      pushSession(now, null);
     }
   });
-
-  if (workStart !== null && now > workStart) {
-    pushSession(now, null);
-  }
 
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
@@ -8222,35 +8274,35 @@ function computeWorkedHours(punches, profile = appData.profile) {
 
 function computeBreakDuration(punches, fromTime = null, profile = appData.profile) {
   const now = Date.now();
-  const sorted = punchesObservedUntil(punches, now).sort((a, b) => punchTimeMs(a) - punchTimeMs(b));
-  let breakStart = null;
-  let total = 0;
   const fromMs = fromTime ? new Date(fromTime).getTime() : 0;
-  sorted.forEach((punch, index) => {
-    const time = punchTimeMs(punch);
-    if (!Number.isFinite(time) || time < fromMs) return;
-
-    if (punch.type === "break_start") {
-      breakStart = time;
-      return;
-    }
-
-    if ((punch.type === "break_end" || punch.type === "out") && breakStart !== null) {
-      let end = Math.min(time, now);
-      const nextOut = punch.type === "out" ? punch : sorted.slice(index + 1).find((row) => row.type === "out");
-      if (sessionNeedsVacationCap(breakStart, nextOut && isAutoClockOutPunch(nextOut) ? nextOut : (punch.type === "out" ? punch : null), now)) {
-        end = forgottenSessionEndMs(breakStart, end, profile);
+  let total = 0;
+  groupPunchesByWorkDay(punches).forEach((dayPunches, dayKey) => {
+    const sorted = canonicalDayPunches(dayPunches);
+    let breakStart = null;
+    sorted.forEach((punch, index) => {
+      const time = punchCalcTimeMs(punch, dayKey);
+      if (!Number.isFinite(time) || time < fromMs || time > now + PUNCH_FUTURE_SLACK_MS) return;
+      const kind = punchKindOf(punch);
+      if (kind === "break_start") {
+        breakStart = time;
+        return;
       }
+      if ((kind === "break_end" || kind === "out") && breakStart !== null) {
+        let end = Math.min(time, now);
+        const nextOut = kind === "out" ? punch : sorted.slice(index + 1).find((row) => punchKindOf(row) === "out");
+        if (sessionNeedsVacationCap(breakStart, nextOut && isAutoClockOutPunch(nextOut) ? nextOut : (kind === "out" ? punch : null), now)) {
+          end = forgottenSessionEndMs(breakStart, end, profile);
+        }
+        total += Math.max(0, end - breakStart);
+        breakStart = null;
+      }
+    });
+    if (breakStart !== null) {
+      let end = now;
+      if (sessionNeedsVacationCap(breakStart, null, now)) end = forgottenSessionEndMs(breakStart, end, profile);
       total += Math.max(0, end - breakStart);
-      breakStart = null;
     }
   });
-
-  if (breakStart !== null) {
-    let end = now;
-    if (sessionNeedsVacationCap(breakStart, null, now)) end = forgottenSessionEndMs(breakStart, end, profile);
-    total += Math.max(0, end - breakStart);
-  }
   return total;
 }
 
