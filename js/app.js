@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h136";
+const PAGE_MODULE_REV = "h137";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -184,7 +184,7 @@ let planningModelMemo = { key: "", model: null };
 let planningPunchHydration = 0;
 let planningPunchesPending = false;
 let rndBuOverrides = null;
-const AI_INBOX_PAGE_SIZE = 5;
+const AI_INBOX_PAGE_SIZE = 15;
 const OWN_PUNCH_DAYS = 62;
 const OWN_PUNCH_LIMIT = 1500;
 const PRIVACY_PUNCH_DAYS = 1100;
@@ -243,6 +243,7 @@ function bindFilterPanels() {
 }
 const TABLE_PAGE_SIZE = 5;
 const PLANNING_GRID_PAGE_SIZE = 15;
+const PLANNING_TABLE_PAGE_SIZE = 15;
 const tablePageState = Object.create(null);
 let initialAuthHandled = false;
 
@@ -3294,7 +3295,7 @@ function renderPunchCorrectionInbox(options = {}) {
     formatPunchKind(item.punch_kind || item.punchKind || "in"),
     item.reason
   ].join(" "));
-  const page = paginateList("correction-inbox", filtered);
+  const page = paginateList("correction-inbox", filtered, options.pageSize);
   const countLabel = `${filtered.length} demande${filtered.length > 1 ? "s" : ""}`;
   const body = `
       ${tableSearchBar("correction-inbox", "Nom, prénom, matricule")}
@@ -3375,7 +3376,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
     delayKindLabel(item.kind),
     item.request?.reason
   ].join(" "));
-  const page = paginateList("delay-inbox", filtered);
+  const page = paginateList("delay-inbox", filtered, options.pageSize);
   const delayCount = `${filtered.length} retard${filtered.length > 1 ? "s" : ""}`;
   const inboxTitle = "Retards à valider";
   const delayBody = `
@@ -8060,6 +8061,12 @@ function getDayPunchCorrections(userId, dayKey) {
   return getPunchCorrections().filter((item) => gtaItemUserId(item) === userId && gtaItemDate(item) === dayKey);
 }
 
+function wrapPlanningCell(value) {
+  const text = String(value || "—").trim() || "—";
+  if (text === "—") return "—";
+  return `<span class="planning-cell-wrap">${text.split(/\s*\|\s*/).map((part) => escapeHtml(part)).join("<br>")}</span>`;
+}
+
 function formatDayCorrectionSummary(userId, dayKey) {
   const items = getDayPunchCorrections(userId, dayKey);
   if (!items.length) {
@@ -8604,8 +8611,11 @@ function renderTeamPunchRows(dailyRows, options = {}) {
   const searchKey = options.searchKey || "team-detail";
   const canRectifyOf = typeof options.canRectify === "function" ? options.canRectify : canRectifyCollaboratorPunches;
   const showDelayBreakdown = Boolean(options.showDelayBreakdown);
+  const hideServiceLog = Boolean(options.hideServiceLog);
+  const wrapNotes = Boolean(options.wrapNotes);
+  const colCount = (showDelayBreakdown ? 18 : 16) - (hideServiceLog ? 1 : 0);
   if (!dailyRows.length) {
-    return `<tr><td colspan="${showDelayBreakdown ? 18 : 16}" class="empty-cell">${searchMissText(searchKey, "Aucune activité enregistrée sur cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
+    return `<tr><td colspan="${colCount}" class="empty-cell">${searchMissText(searchKey, "Aucune activité enregistrée sur cette période. Ajustez les filtres, puis actualisez.")}</td></tr>`;
   }
   return dailyRows.map((row) => {
     const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
@@ -8629,10 +8639,10 @@ function renderTeamPunchRows(dailyRows, options = {}) {
         <td>${formatDelayCell(row.userId, row.dayKey, stats.delayMin, canRectify, stats)}</td>`}
         <td>${stats.missingMs ? formatDuration(stats.missingMs) : "—"}</td>
         <td>${stats.payableOtMs ? formatDuration(stats.payableOtMs) : "—"}</td>
-        <td>${formatDayPunchLog(row)}</td>
-        <td>${correction.rectified === "Oui" ? badge("Oui") : escapeHtml(correction.rectified)}</td>
+        ${hideServiceLog ? "" : `<td>${formatDayPunchLog(row)}</td>`}
+        <td>${wrapNotes ? wrapPlanningCell(correction.rectified) : (correction.rectified === "Oui" ? badge("Oui") : escapeHtml(correction.rectified))}</td>
         <td>${escapeHtml(correction.who)}</td>
-        <td>${escapeHtml(correction.motif)}</td>
+        <td>${wrapNotes ? wrapPlanningCell(correction.motif) : escapeHtml(correction.motif)}</td>
         <td>${canRectify
           ? `<button type="button" class="outline-button punch-rectify-btn" data-punch-rectify data-user-id="${escapeHtml(row.userId)}" data-day-key="${escapeHtml(row.dayKey)}">Rectifier</button>`
           : ""}</td>
@@ -8666,12 +8676,14 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
   const punchPageKey = options.pageKey || "team-punches";
   const statusPageKey = options.statusPageKey || (options.pageKey ? `${options.pageKey}-status` : "team-status");
   const showDelayBreakdown = Boolean(options.showDelayBreakdown);
-  const rowOptions = { searchKey, canRectify: options.canRectify, showDelayBreakdown };
+  const hideServiceLog = Boolean(options.hideServiceLog);
+  const wrapNotes = Boolean(options.wrapNotes);
+  const rowOptions = { searchKey, canRectify: options.canRectify, showDelayBreakdown, hideServiceLog, wrapNotes };
   const filtered = filterTableRows(searchKey, dailyRows, (row) => {
     const profile = profileById(row.userId);
     return [row.name, profileSearchText(profile), row.dayKey].join(" ");
   });
-  const page = paginateList(view === "status" ? statusPageKey : punchPageKey, filtered);
+  const page = paginateList(view === "status" ? statusPageKey : punchPageKey, filtered, options.pageSize);
   const shell = options.embedded ? "div" : "article";
   const shellClass = options.embedded ? "team-detail-embedded" : "card table-card page-spacer";
   if (view === "status") {
@@ -8733,7 +8745,7 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
               <th>Retard</th>`}
               <th>Heures manquantes</th>
               <th>HS payables</th>
-              <th>Journal du service</th>
+              ${hideServiceLog ? "" : "<th>Journal du service</th>"}
               <th>Heure rectifiée</th>
               <th>Modifié par</th>
               <th>Motif</th>
@@ -14069,6 +14081,7 @@ function renderPlanningCorrectionInbox(model) {
     userIds: new Set(profiles.map((profile) => profile.id)),
     fold: true,
     guide: "planning-corrections",
+    pageSize: PLANNING_TABLE_PAGE_SIZE,
     intro: `Vacation ${deptLabel}. Demandes de correction d'entrée, de pause ou de sortie. Validez la demande pour appliquer l'horaire, ou refusez-la.`
   });
 }
@@ -14085,6 +14098,7 @@ function renderPlanningDelayInbox(model) {
     canReview: canReviewDelay,
     fold: true,
     guide: "planning-delays",
+    pageSize: PLANNING_TABLE_PAGE_SIZE,
     intro: `Vacation ${deptLabel}. Un traffic manager ou un resource manager voit tous les collaborateurs affectés de cette vacation (R&D, CS, CES ou Administration), y compris ceux en congé. Chaque ligne indique s'il s'agit d'un retard d'arrivée ou d'un retard de pause déjeuner. Validez le retard s'il est réel, ou rectifiez l'horaire concerné.`
   });
 }
@@ -14142,7 +14156,10 @@ function renderPlanningPunchDetail(model) {
           searchKey: "planning-detail",
           pageKey: "planning-detail",
           canRectify: canReviewDelay,
-          showDelayBreakdown: true
+          showDelayBreakdown: true,
+          hideServiceLog: true,
+          wrapNotes: true,
+          pageSize: PLANNING_TABLE_PAGE_SIZE
         })}
       </div>
     </details>`;
@@ -21670,6 +21687,14 @@ function bindPageEvents() {
     button.addEventListener("click", () => {
       const nextTab = button.dataset.planningTab || "grid";
       planningState.tab = nextTab;
+      if (nextTab === "log") {
+        planningState.aiOpen = true;
+        planningState.detailOpen = true;
+      }
+      if (nextTab === "gaps") {
+        planningState.correctionsOpen = true;
+        planningState.delaysOpen = true;
+      }
       renderApp();
     });
   });

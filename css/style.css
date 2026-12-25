@@ -2605,6 +2605,15 @@ button.brand:focus-visible {
   white-space: nowrap;
 }
 
+.planning-cell-wrap {
+  display: block;
+  max-width: 16rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
