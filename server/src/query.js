@@ -1551,11 +1551,17 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
       ibi_operators: "settings.canva",
       eds_payroll: "payroll.import"
     }[key] || "settings.change";
+    const settingDetail = {
+      "settings.tabs": "Visibilité des onglets mise à jour",
+      "settings.studio": "Comptes Studio créateur mis à jour",
+      "settings.canva": "Accès Canva mis à jour",
+      "payroll.import": "Import des éléments de paie"
+    }[settingAction] || `Réglage ${key || "application"} mis à jour`;
     await logSensitiveAccess({
       actor: user,
       action: settingAction,
       table: "app_settings",
-      meta: { key: key || "app_settings" }
+      meta: { key: key || "app_settings", detail: settingDetail }
     });
     return;
   }
@@ -1596,6 +1602,23 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
           : `${AUDITED_PROFILE_LABELS[key]} ${auditValue(prior[key])} → ${auditValue(row[key])}`);
       meta.fields = changes.length ? changes : ["Profil"];
       meta.name = clipLabel(row.full_name);
+      meta.detail = meta.fields.join(", ");
+    }
+    if (table === "profiles" && op === "insert") meta.detail = "Compte créé";
+    if (table === "profiles" && op === "delete") meta.detail = "Compte supprimé";
+    if (table === "leave_requests") {
+      const span = [clipLabel(row.start_date || row.start), clipLabel(row.end_date || row.end)].filter(Boolean).join(" → ");
+      meta.detail = [leaveType || "Congé", status, span].filter(Boolean).join(" · ");
+    }
+    if (table === "delay_reviews") {
+      const day = clipLabel(row.work_date);
+      const kind = clipLabel(row.delay_kind);
+      meta.detail = ["Retard", kind, status, day].filter(Boolean).join(" · ");
+    }
+    if (table === "time_punches") {
+      const day = clipLabel(row.punch_date || String(row.punched_at || "").slice(0, 10));
+      const kind = clipLabel(row.punch_type);
+      meta.detail = ["Pointage", kind, day].filter(Boolean).join(" · ");
     }
     entries.push({
       actor: user,
@@ -1664,7 +1687,7 @@ async function selectAuditLog(user, body) {
       parts.push(`a.at ${filter.op === "gte" ? ">=" : "<="} $${params.length}::timestamptz`);
     }
   }
-  const limit = Math.min(200, Math.max(1, Number(body?.limit) || 200));
+  const limit = Math.min(400, Math.max(1, Number(body?.limit) || 400));
   params.push(limit);
   const { rows } = await adminQuery(
     `select a.id, a.at, a.actor_email, a.action, a.target_table, a.target_user_id, a.meta,

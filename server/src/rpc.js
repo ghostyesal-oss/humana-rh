@@ -9,7 +9,24 @@ function rpcMissing(name) {
   return { data: null, error: { message: `Could not find the function public.${name}` } };
 }
 
-const PERSONAL_EXPORTS = new Set(["export.eds", "export.absences", "export.delays", "export.team", "export.planning"]);
+const PERSONAL_EXPORTS = new Set([
+  "export.eds",
+  "export.absences",
+  "export.delays",
+  "export.team",
+  "export.team.status",
+  "export.planning",
+  "export.global.absences",
+  "export.global.absenteeism",
+  "export.journal",
+  "export.punches",
+  "export.eds.template",
+  "sftp.merged_export"
+]);
+
+function clipAuditText(value, max = 120) {
+  return String(value || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
+}
 
 async function auditPersonalExport(user, args) {
   const action = String(args.action || "");
@@ -19,11 +36,13 @@ async function auditPersonalExport(user, args) {
   const count = Math.max(0, Math.min(100000, Math.round(Number(args.count) || 0)));
   const start = /^\d{4}-\d{2}-\d{2}$/.test(String(args.start || "")) ? String(args.start) : "";
   const end = /^\d{4}-\d{2}-\d{2}$/.test(String(args.end || "")) ? String(args.end) : "";
+  const file = clipAuditText(String(args.file || "").split(/[/\\]/).pop(), 120);
+  const tab = clipAuditText(args.tab, 60);
   await logSensitiveAccess({
     actor: user,
     action,
     table: "reports",
-    meta: { count, start, end }
+    meta: { count, start, end, file, tab, kind: "Export de fichier" }
   });
   return { data: { ok: true }, error: null };
 }

@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h150";
+const PAGE_MODULE_REV = "h151";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -4247,13 +4247,37 @@ function downloadCsv(filename, headers, rows) {
   URL.revokeObjectURL(link.href);
 }
 
-function auditReportExport(action, range, count) {
-  if (!usesDatabase() || !supabaseClient?.rpc) return;
+function currentTabLabel() {
+  const found = NAV_VISIBILITY_PAGES.find((item) => item.id === currentPage);
+  return found?.label || "Application";
+}
+
+function auditReportExport(action, range, count, file = "") {
+  const filename = String(file || "").trim();
+  const tab = currentTabLabel();
+  const detail = auditExportDetail({
+    action,
+    meta: { count: Number(count) || 0, start: range?.start || "", end: range?.end || "", file: filename, tab }
+  });
+  if (!usesDatabase()) {
+    recordLocalAudit(action, detail, filename || "Fichier exporté", {
+      count: Number(count) || 0,
+      start: range?.start || "",
+      end: range?.end || "",
+      file: filename,
+      tab,
+      kind: "Export de fichier"
+    });
+    return;
+  }
+  if (!supabaseClient?.rpc) return;
   supabaseClient.rpc("audit_personal_export", {
     action,
     count: Number(count) || 0,
     start: range?.start || "",
-    end: range?.end || ""
+    end: range?.end || "",
+    file: filename,
+    tab
   }).catch(() => {});
 }
 
@@ -4263,11 +4287,12 @@ function exportPunchDetailCsv(dailyRows, range, kind, filenamePrefix, options = 
     return;
   }
   const prefix = filenamePrefix || (kind === "status" ? "statuts-equipe" : "pointages-equipe");
-  auditReportExport(kind === "status" ? "export.team.status" : "export.team", range, dailyRows.length);
+  const filename = `${prefix}_${range.start}_${range.end}.csv`;
+  auditReportExport(kind === "status" ? "export.team.status" : "export.team", range, dailyRows.length, filename);
 
   if (kind === "status") {
     downloadCsv(
-      `${prefix}_${range.start}_${range.end}.csv`,
+      filename,
       ["Matricule", "Nom", "E-mail", "Date", ...WORK_STATUSES.map((status) => status.label), "Pause déjeuner", "Durée totale"],
       dailyRows.map((row) => {
         const durations = computeDayStatusDurations(row.punches, row.dayKey);
@@ -4287,7 +4312,7 @@ function exportPunchDetailCsv(dailyRows, range, kind, filenamePrefix, options = 
 
   const delayBreakdown = Boolean(options.delayBreakdown);
   downloadCsv(
-    `${prefix}_${range.start}_${range.end}.csv`,
+    filename,
     delayBreakdown
       ? ["Matricule", "Nom", "E-mail", "Manager", "Date", "Lieu", "Début", "Fin", "Pause déjeuner", "Planifié", "Réalisé", "Retard d'arrivée (min)", "Retard pause déj. (min)", "Cumul des retards (min)", "Manquant", "HS payables", "Journal du service", "Heure rectifiée", "Modifié par", "Motif"]
       : ["Matricule", "Nom", "E-mail", "Manager", "Date", "Lieu", "Début", "Fin", "Pause déjeuner", "Planifié", "Réalisé", "Retard (min)", "Manquant", "HS payables", "Journal du service", "Heure rectifiée", "Modifié par", "Motif"],
@@ -6979,8 +7004,9 @@ function exportAdminSftpMergedCsv() {
     return row;
   });
   const stamp = new Date().toISOString().slice(0, 10);
-  downloadCsv(`core-rh-fusion-${stamp}.csv`, headers, rows);
-  auditReportExport("sftp.merged_export", { start: stamp, end: stamp }, rows.length);
+  const filename = `core-rh-fusion-${stamp}.csv`;
+  downloadCsv(filename, headers, rows);
+  auditReportExport("sftp.merged_export", { start: stamp, end: stamp }, rows.length, filename);
 }
 
 function openAdminSftpReport(report) {
@@ -9404,11 +9430,14 @@ function exportPunchHistoryExcel() {
     alert("Aucun pointage à extraire.");
     return;
   }
+  const day = toDateKey(new Date());
+  const filename = `historique-pointages_${day}.csv`;
   downloadCsv(
-    `historique-pointages_${toDateKey(new Date())}.csv`,
+    filename,
     ["Date", "Type", "Lieu", "Heure", "Activité", "Durée activité"],
     rows
   );
+  auditReportExport("export.punches", { start: day, end: day }, rows.length, filename);
 }
 
 function renderHistoryHourScale() {
@@ -11023,6 +11052,8 @@ function journalAuditSortValue(row, key) {
   if (key === "at") return row?.at ? new Date(row.at).getTime() : 0;
   if (key === "actor") return row?.actor_email || "";
   if (key === "target") return auditTargetText(row);
+  if (key === "tab") return auditTabText(row);
+  if (key === "kind") return auditKindText(row);
   if (key === "place") return AUDIT_PLACE[row?.action] || row?.action || "";
   if (key === "detail") return auditDetailText(row);
   return "";
@@ -11082,14 +11113,14 @@ function saveDemoAuditLog(rows) {
   saveStore("auditLog", rows);
 }
 
-function recordLocalAudit(action, detail, target = "") {
+function recordLocalAudit(action, detail, target = "", extra = {}) {
   if (usesDatabase()) return;
   const rows = [{
     id: `local-${Date.now()}`,
     at: new Date().toISOString(),
     actor_email: session?.user?.email || getUserName(),
     action,
-    meta: { detail, target }
+    meta: { detail, target, ...(extra && typeof extra === "object" ? extra : {}) }
   }, ...loadDemoAuditLog()].slice(0, 200);
   saveDemoAuditLog(rows);
   appData.auditLog = rows;
@@ -11123,14 +11154,130 @@ const AUDIT_PLACE = {
   "settings.canva": "Accès Canva",
   "settings.change": "Réglage",
   "payroll.import": "EDS",
+  "leave.create": "Congé",
   "leave.decide": "Congé",
   "absence.justify": "Absence",
   "delay.review": "Retard",
-  "punch.correct": "Pointage"
+  "punch.correct": "Pointage",
+  "bank.write": "Coordonnées bancaires"
 };
+
+const AUDIT_TAB = {
+  "role.change": "Administration",
+  "account.update": "Administration",
+  "account.create": "Administration",
+  "account.delete": "Administration",
+  "account.import": "Administration",
+  "planning.change": "Planning",
+  "settings.tabs": "Administration",
+  "settings.studio": "Studio créateur",
+  "settings.canva": "Administration",
+  "settings.change": "Administration",
+  "payroll.import": "Rapports EDS",
+  "leave.create": "Congés",
+  "leave.decide": "Congés",
+  "absence.justify": "Congés",
+  "delay.review": "Mon équipe",
+  "punch.correct": "Mon équipe",
+  "bank.write": "Informations bancaires",
+  "export.eds": "Rapports EDS",
+  "export.absences": "Rapports EDS",
+  "export.delays": "Rapports EDS",
+  "export.eds.template": "Rapports EDS",
+  "export.team": "Mon équipe",
+  "export.team.status": "Mon équipe",
+  "export.planning": "Planning",
+  "export.global.absences": "Rapport",
+  "export.global.absenteeism": "Rapport",
+  "export.journal": "Journal",
+  "export.punches": "Mon Quotidien Atlas",
+  "sftp.merged_export": "Administration"
+};
+
+const AUDIT_KIND = {
+  "role.change": "Changement de rôle",
+  "account.update": "Modification de profil",
+  "account.create": "Création de compte",
+  "account.delete": "Suppression de compte",
+  "account.import": "Import Core RH",
+  "planning.change": "Modification du planning",
+  "settings.tabs": "Visibilité des onglets",
+  "settings.studio": "Accès Studio créateur",
+  "settings.canva": "Accès Canva",
+  "settings.change": "Réglage",
+  "payroll.import": "Import de paie",
+  "leave.create": "Demande de congé",
+  "leave.decide": "Décision de congé",
+  "absence.justify": "Justification d'absence",
+  "delay.review": "Revue de retard",
+  "punch.correct": "Correction de pointage",
+  "bank.write": "Coordonnées bancaires"
+};
+
+const AUDIT_EXPORT_FILE = {
+  "export.eds": "eds",
+  "export.absences": "absences",
+  "export.delays": "retards",
+  "export.eds.template": "modele-elements-paie.csv",
+  "export.team": "pointages-equipe",
+  "export.team.status": "statuts-equipe",
+  "export.planning": "planning",
+  "export.global.absences": "absences-retards",
+  "export.global.absenteeism": "absenteisme",
+  "export.journal": "journal",
+  "export.punches": "historique-pointages",
+  "sftp.merged_export": "core-rh-fusion"
+};
+
+function auditIsExport(row) {
+  const action = String(row?.action || "");
+  return action.startsWith("export.") || action === "sftp.merged_export";
+}
+
+function auditTabText(row) {
+  const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
+  if (meta.tab) return String(meta.tab);
+  return AUDIT_TAB[row?.action] || AUDIT_PLACE[row?.action] || "Application";
+}
+
+function auditKindText(row) {
+  const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
+  if (meta.kind) return meta.kind === "Export" ? "Export de fichier" : String(meta.kind);
+  if (auditIsExport(row)) return "Export de fichier";
+  return AUDIT_KIND[row?.action] || "Modification";
+}
+
+function auditExportFileName(row) {
+  const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
+  if (meta.file) return String(meta.file);
+  const stem = AUDIT_EXPORT_FILE[row?.action] || "export";
+  if (stem.endsWith(".csv")) return stem;
+  const start = String(meta.start || "").slice(0, 10);
+  const end = String(meta.end || "").slice(0, 10);
+  if (row?.action === "export.planning" && start) return `${stem}-${start.slice(0, 7)}.csv`;
+  if (row?.action === "sftp.merged_export" && start) return `${stem}-${start}.csv`;
+  if (start && end) return `${stem}_${start}_${end}.csv`;
+  if (start) return `${stem}_${start}.csv`;
+  return `${stem}.csv`;
+}
+
+function auditExportDetail(row) {
+  const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
+  const file = auditExportFileName(row);
+  const count = Number(meta.count);
+  const start = String(meta.start || "").slice(0, 10);
+  const end = String(meta.end || "").slice(0, 10);
+  const parts = [`Fichier ${file}`];
+  if (Number.isFinite(count)) parts.push(`${count} ligne${count > 1 ? "s" : ""}`);
+  if (start && end && start === end) parts.push(`le ${start}`);
+  else if (start && end) parts.push(`du ${start} au ${end}`);
+  else if (start) parts.push(`à partir du ${start}`);
+  return parts.join(" · ");
+}
 
 function auditDetailText(row) {
   const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
+  if (auditIsExport(row)) return auditExportDetail(row);
   if (meta.detail) return String(meta.detail);
   if (Array.isArray(meta.fields) && meta.fields.length) return meta.fields.join(", ");
   if (row?.action === "role.change") {
@@ -11139,9 +11286,22 @@ function auditDetailText(row) {
   if (meta.from || meta.to) return `${meta.from || "—"} → ${meta.to || "—"}`;
   if (row?.action === "planning.change") {
     const span = meta.from && meta.to ? `, du ${meta.from} au ${meta.to}` : "";
-    return `${Number(meta.imported) || 0} ligne(s)${span}`;
+    const replaced = Number(meta.replaced) ? `, ${Number(meta.replaced)} remplacée(s)` : "";
+    return `${Number(meta.imported) || 0} ligne(s)${span}${replaced}`;
   }
+  if (row?.action === "account.import") {
+    return `${Number(meta.created) || 0} créé(s), ${Number(meta.updated) || 0} mis à jour, ${Number(meta.managersLinked) || 0} manager(s) lié(s)`;
+  }
+  if (row?.action === "account.create") return "Compte créé";
+  if (row?.action === "account.delete") return "Compte supprimé";
+  if (row?.action === "settings.tabs") return "Visibilité des onglets mise à jour";
+  if (row?.action === "settings.studio") return "Comptes Studio créateur mis à jour";
+  if (row?.action === "settings.canva") return "Accès Canva mis à jour";
+  if (row?.action === "payroll.import") return "Import des éléments de paie";
+  if (row?.action === "bank.write") return "Coordonnées bancaires mises à jour";
+  if (meta.leaveType || meta.status) return [meta.leaveType, meta.status].filter(Boolean).join(" · ");
   if (meta.status) return String(meta.status);
+  if (meta.key) return `Réglage ${meta.key}`;
   return "Modification enregistrée";
 }
 
@@ -11156,6 +11316,7 @@ function auditTargetText(row) {
     || (userId ? profileById(userId)?.full_name : "")
     || row?.target_email;
   if (named) return String(named);
+  if (auditIsExport(row)) return auditExportFileName(row);
   if (Number(meta.users) > 1) return `${meta.users} profils`;
   if (AUDIT_ALL_PROFILES.has(row?.action)) return "Tous les profils";
   return "—";
@@ -11177,7 +11338,8 @@ function renderJournalAuditCard() {
   const rows = filterTableRows("journal-audit", getJournalAuditRows(), (row) => [
     row.actor_email,
     auditTargetText(row),
-    AUDIT_PLACE[row.action] || row.action,
+    auditTabText(row),
+    auditKindText(row),
     auditDetailText(row)
   ].join(" "));
   const auditDir = journalAuditSort.dir === "asc" ? 1 : -1;
@@ -11192,8 +11354,9 @@ function renderJournalAuditCard() {
   const auditColumns = [
     { key: "at", label: "Quand" },
     { key: "actor", label: "Qui" },
-    { key: "target", label: "Profil concerné" },
-    { key: "place", label: "Où" },
+    { key: "tab", label: "Onglet" },
+    { key: "kind", label: "Type" },
+    { key: "target", label: "Profil ou fichier" },
     { key: "detail", label: "Détail" }
   ];
   return `
@@ -11202,7 +11365,7 @@ function renderJournalAuditCard() {
         <h3>Modifications</h3>
         <span class="hierarchy-result-count">${rows.length} ligne${rows.length > 1 ? "s" : ""}</span>
       </div>
-      <p class="hierarchy-meta">Qui a modifié un profil, un rôle, le planning, les onglets, le Studio créateur ou l'accès Canva.</p>
+        <p class="hierarchy-meta">Qui a modifié un profil, un rôle, le planning, les onglets, un congé ou un pointage, et qui a exporté un fichier.</p>
       ${appData.journalAuditError ? `<p class="data-note">${escapeHtml(appData.journalAuditError)}</p>` : ""}
       ${tableSearchBar("journal-audit", "Nom, prénom, matricule", "journal-audit")}
       <div class="table-wrap">
@@ -11217,11 +11380,12 @@ function renderJournalAuditCard() {
                 <tr>
                   <td>${escapeHtml(formatDate(row.at))} ${escapeHtml(formatTime(row.at))}</td>
                   <td><strong>${escapeHtml(row.actor_email || "—")}</strong></td>
+                  <td>${escapeHtml(auditTabText(row))}</td>
+                  <td>${escapeHtml(auditKindText(row))}</td>
                   <td>${escapeHtml(auditTargetText(row))}</td>
-                  <td>${escapeHtml(AUDIT_PLACE[row.action] || "Modification")}</td>
                   <td>${escapeHtml(auditDetailText(row))}</td>
                 </tr>`).join("")
-              : `<tr><td colspan="5" class="empty-cell">${searchMissText("journal-audit", appData.journalAuditError || "Aucune modification sur cette période.")}</td></tr>`}
+              : `<tr><td colspan="6" class="empty-cell">${searchMissText("journal-audit", appData.journalAuditError || "Aucune modification sur cette période.")}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -11244,7 +11408,7 @@ async function loadJournalAudit() {
       .gte("at", journalAuditBound(range.start, false))
       .lte("at", journalAuditBound(range.end, true))
       .order("at", { ascending: false })
-      .limit(200);
+      .limit(400);
     if (error) throw error;
     appData.auditLog = Array.isArray(data) ? data : [];
     appData.journalAuditError = "";
@@ -11476,11 +11640,13 @@ function exportJournalCsv() {
     return;
   }
   const range = getJournalRange();
+  const filename = `journal_${range.start}_${range.end}.csv`;
   downloadCsv(
-    `journal_${range.start}_${range.end}.csv`,
+    filename,
     JOURNAL_COLUMNS.map((column) => column.label),
     sessions.map((session) => JOURNAL_COLUMNS.map((column) => session[column.key]))
   );
+  auditReportExport("export.journal", range, sessions.length, filename);
 }
 
 function renderJournalStatus(status) {
@@ -15338,8 +15504,9 @@ function exportPlanningCsv() {
   });
   const monthKey = model.range.start.slice(0, 7);
   const dept = model.dept && model.dept !== "all" ? `-${model.dept}` : "";
-  downloadCsv(`planning-${monthKey}${dept}.csv`, headers, rows);
-  auditReportExport("export.planning", model.range, rows.length);
+  const filename = `planning-${monthKey}${dept}.csv`;
+  downloadCsv(filename, headers, rows);
+  auditReportExport("export.planning", model.range, rows.length, filename);
 }
 
 /* planningPage() moved to pages/planning.js */
@@ -17797,9 +17964,10 @@ function exportGlobalAbsenceCsv() {
     alert("Aucun collaborateur à exporter.");
     return;
   }
-  auditReportExport("export.global.absences", data.range, list.length);
+  const filename = `absences-retards_${data.range.start}_${data.range.end}.csv`;
+  auditReportExport("export.global.absences", data.range, list.length, filename);
   downloadCsv(
-    `absences-retards_${data.range.start}_${data.range.end}.csv`,
+    filename,
     GLOBAL_ABSENCE_HEADERS,
     list.map(globalAbsenceCells)
   );
@@ -18472,9 +18640,10 @@ function exportAbsenteeismCsv() {
     alert("Aucune absence à exporter.");
     return;
   }
-  auditReportExport("export.global.absenteeism", data.range, list.length);
+  const filename = `absenteisme_${data.range.start}_${data.range.end}.csv`;
+  auditReportExport("export.global.absenteeism", data.range, list.length, filename);
   downloadCsv(
-    `absenteisme_${data.range.start}_${data.range.end}.csv`,
+    filename,
     ABSENTEEISM_HEADERS,
     list.map(absenteeismCells)
   );
@@ -21846,11 +22015,13 @@ function bindPageEvents() {
     openEdsPayrollDialog("one");
   });
   document.querySelector("#eds-payroll-template")?.addEventListener("click", () => {
+    const filename = "modele-elements-paie.csv";
     downloadCsv(
-      "modele-elements-paie.csv",
+      filename,
       ["Matricule", "Nom", "Prénom", ...edsPayrollFields().map((field) => field.label)],
       []
     );
+    auditReportExport("export.eds.template", { start: "", end: "" }, 0, filename);
   });
   const edsImport = document.querySelector("#eds-payroll-import");
   if (edsImport && !edsImport.dataset.humanaBound) {
@@ -21885,8 +22056,9 @@ function bindPageEvents() {
     const rows = buildEdsRows();
     const range = getEdsRange();
     const columns = visibleEdsColumns();
-    auditReportExport("export.eds", range, rows.length);
-    downloadCsv(`eds_${range.start}_${range.end}.csv`,
+    const filename = `eds_${range.start}_${range.end}.csv`;
+    auditReportExport("export.eds", range, rows.length, filename);
+    downloadCsv(filename,
       columns.map((col) => col.label),
       rows.map((row) => edsRowCells(row, columns)));
   });
@@ -21895,8 +22067,9 @@ function bindPageEvents() {
     const requests = [...getLeaveRequests(), ...(appData.teamLeaveRequests || [])]
       .map((row) => (row.type ? row : normalizeTeamLeaveRequest(row)))
       .filter((item) => edsLeaveOverlaps(item, range));
-    auditReportExport("export.absences", range, requests.length);
-    downloadCsv(`absences_${range.start}_${range.end}.csv`, ["Nom", "Type", "Début", "Fin", "Durée", "Statut"],
+    const filename = `absences_${range.start}_${range.end}.csv`;
+    auditReportExport("export.absences", range, requests.length, filename);
+    downloadCsv(filename, ["Nom", "Type", "Début", "Fin", "Durée", "Statut"],
       requests.map((item) => [item.name || getUserName(), item.type, item.start, item.end, leaveIsHoursUnit(item) ? `${item.hours || 0} h` : `${item.days || 0} j`, item.status]));
   });
   document.querySelector("#export-retards")?.addEventListener("click", () => {
@@ -21906,8 +22079,9 @@ function bindPageEvents() {
         const stats = analyzeWorkedDay(row, profileById(row.userId) || {});
         return [row.name, row.dayKey, stats.delayMin, formatDuration(stats.missingMs)];
     }).filter((row) => Number(row[2]) > 0 || row[3] !== "0h00");
-    auditReportExport("export.delays", range, lateRows.length);
-    downloadCsv(`retards_${range.start}_${range.end}.csv`, ["Nom", "Date", "Retard_min", "Manquant"], lateRows);
+    const filename = `retards_${range.start}_${range.end}.csv`;
+    auditReportExport("export.delays", range, lateRows.length, filename);
+    downloadCsv(filename, ["Nom", "Date", "Retard_min", "Manquant"], lateRows);
   });
 
   const hierarchySearchInput = document.querySelector("#hierarchy-search");
