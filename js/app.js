@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h149";
+const PAGE_MODULE_REV = "h150";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -23637,6 +23637,10 @@ function demoLoadDataset(baseProfiles) {
     profile.org_unit_name = profile.org_unit_name || "Cegid Atlas";
     profile.city = profile.city || "Casablanca";
     profile.gender = profile.gender || (index % 2 ? "F" : "M");
+    if (!profile.hr_id) {
+      const digits = String(profile.matricule || "").replace(/\D/g, "");
+      profile.hr_id = digits ? digits.padStart(7, "0") : String(2000000 + index);
+    }
   });
   const activity = buildDemoLoadActivity(profiles);
   demoLoadCache = { key, profiles: profiles.map((profile) => ({ ...profile })), punches: activity.punches, planningEntries: activity.planningEntries };

@@ -648,6 +648,18 @@ async function doRun(trigger) {
       const file = await readRemote(client, entry.dir, entry.name);
       const existing = await loadProfiles();
       const links = employeesFromGrid(gridFromFile(file.name, file.buffer));
+      const hrUpdates = absenceHrIdUpdates(
+        links.map((row) => ({ matricule: row.matricule, coreId: row.hr_id })),
+        existing
+      );
+      for (const item of hrUpdates) {
+        await adminQuery(
+          `update public.profiles
+           set hr_id = $1, updated_at = now()
+           where id = $2 and (hr_id is null or btrim(hr_id) = '')`,
+          [item.hr_id, item.id]
+        );
+      }
       const plan = planManagerLinks(links, existing);
       for (const item of plan.planned) {
         await adminQuery(

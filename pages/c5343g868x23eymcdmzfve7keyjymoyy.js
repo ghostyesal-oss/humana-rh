@@ -321,6 +321,7 @@
       sexo: "sexe",
       personalid: "cegidId",
       personid: "cegidId",
+      hrid: "cegidId",
       externalid: "matriculeRh"
     };
     if (aliases[token]) return aliases[token];

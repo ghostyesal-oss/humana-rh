@@ -38,6 +38,7 @@ const COLUMN_SQL = Object.freeze({
   job_profile: '"job_profile"',
   manager_id: '"manager_id"',
   matricule: '"matricule"',
+  hr_id: '"hr_id"',
   shift_code: '"shift_code"',
   vacation_codes: '"vacation_codes"',
   hired_at: '"hired_at"',
