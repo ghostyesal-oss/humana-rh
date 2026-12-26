@@ -13,7 +13,7 @@
 
     const range = H.getJournalRange();
     const sessions = H.filterTableRows("journal-live", H.getJournalSessions(), (entry) => Object.values(entry || {}).join(" "));
-    const sessionPage = H.paginateList("journal", sessions);
+    const sessionPage = H.paginateList("journal", sessions, H.JOURNAL_PAGE_SIZE);
     const profiles = H.getJournalProfiles();
     const openCount = sessions.filter((entry) => entry.status === "Connecté").length;
     const canFilterPeople = H.usesDatabase();
@@ -91,14 +91,22 @@
           <table class="journal-table">
             <thead>
               <tr>
-                ${H.JOURNAL_COLUMNS.map((column) => `
-                  <th class="journal-th${H.journalSort.key === column.key ? " is-sorted" : ""}${H.journalColumnFilters[column.key] ? " is-filtered" : ""}">
-                    <button type="button" class="journal-th-btn" data-journal-col="${column.key}" aria-haspopup="true" aria-expanded="${H.journalOpenColumn === column.key}">
-                      <span>${column.label}</span>
-                      <span class="journal-th-arrow" aria-hidden="true"></span>
-                    </button>
+                ${H.JOURNAL_COLUMNS.map((column) => {
+                  const dir = H.journalColumnSortDir(column.key);
+                  return `
+                  <th class="journal-th${dir ? " is-sorted" : ""}${H.journalColumnFilters[column.key] ? " is-filtered" : ""}" aria-sort="${dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}">
+                    <div class="journal-th-inner">
+                      <button type="button" class="journal-th-btn" data-journal-sort="${column.key}" title="Trier ${column.label}">
+                        <span>${column.label}</span>
+                        ${H.renderTableSortArrow(dir)}
+                      </button>
+                      <button type="button" class="journal-th-filter" data-journal-col="${column.key}" aria-haspopup="true" aria-expanded="${H.journalOpenColumn === column.key}" aria-label="Filtrer ${column.label}">
+                        <span class="journal-th-arrow" aria-hidden="true"></span>
+                      </button>
+                    </div>
                     ${H.renderJournalColumnMenu(column)}
-                  </th>`).join("")}
+                  </th>`;
+                }).join("")}
               </tr>
             </thead>
             <tbody>
@@ -108,7 +116,8 @@
                     <td><code class="journal-id">${H.escapeHtml(entry.sessionId)}</code></td>
                     <td>${H.escapeHtml(entry.matricule)}</td>
                     <td><strong>${H.escapeHtml(entry.name)}</strong></td>
-                    <td>${H.escapeHtml(entry.department)}</td>
+                    <td>${H.escapeHtml(entry.bu)}</td>
+                    <td>${H.escapeHtml(entry.vacation)}</td>
                     <td>${H.escapeHtml(entry.dateIn)}</td>
                     <td>${H.escapeHtml(entry.timeIn)}</td>
                     <td>${H.escapeHtml(entry.dateOut)}</td>

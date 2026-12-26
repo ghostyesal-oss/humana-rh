@@ -230,7 +230,7 @@
       subBu: profile.subdivision_name,
       job: profile.job_family,
       profile: profile.job_profile,
-      cegidId: profile.matricule,
+      cegidId: profile.hr_id,
       email: profile.email,
       jobTitle: profile.job_title,
       categorieProf: profile.job_category,
@@ -265,6 +265,7 @@
     };
     const extra = extraMap()[profile.id] || {};
     PAY_COLUMNS.forEach(([key]) => {
+      if (key === "cegidId" || key === "matriculeRh") return;
       const value = String(extra[key] || "").trim();
       if (value && value !== "—") known[key] = value;
     });
@@ -317,7 +318,10 @@
       gender: "sexe",
       gendername: "sexe",
       nombresexo: "sexe",
-      sexo: "sexe"
+      sexo: "sexe",
+      personalid: "cegidId",
+      personid: "cegidId",
+      externalid: "matriculeRh"
     };
     if (aliases[token]) return aliases[token];
     const found = PAY_COLUMNS.find(([key, title]) => foldToken(title) === token || foldToken(key) === token);
@@ -353,10 +357,17 @@
 
   function matchPayProfile(row) {
     const profiles = visibleProfiles();
-    const ids = [row.matriculeRh, row.cegidId].map((value) => foldToken(value)).filter(Boolean);
-    for (const id of ids) {
-      const hits = profiles.filter((profile) => foldToken(profile.matricule) === id);
+    const matricule = foldToken(row.matriculeRh);
+    if (matricule) {
+      const hits = profiles.filter((profile) => foldToken(profile.matricule) === matricule);
       if (hits.length === 1) return hits[0];
+    }
+    const cegidId = foldToken(row.cegidId);
+    if (cegidId) {
+      const byPersonal = profiles.filter((profile) => foldToken(profile.hr_id) === cegidId);
+      if (byPersonal.length === 1) return byPersonal[0];
+      const byMatricule = profiles.filter((profile) => foldToken(profile.matricule) === cegidId);
+      if (byMatricule.length === 1) return byMatricule[0];
     }
     const email = String(row.email || "").trim().toLowerCase();
     if (email) {
@@ -431,7 +442,7 @@
     return visibleProfiles()
       .filter((profile) => {
         if (!query) return true;
-        const haystack = `${profile.full_name || ""} ${profile.email || ""} ${profile.matricule || ""} ${profile.department || ""}`.toLowerCase();
+        const haystack = `${profile.full_name || ""} ${profile.email || ""} ${profile.matricule || ""} ${profile.hr_id || ""} ${profile.department || ""}`.toLowerCase();
         return haystack.includes(query);
       })
       .sort((a, b) => String(a.full_name || "").localeCompare(String(b.full_name || ""), "fr"));

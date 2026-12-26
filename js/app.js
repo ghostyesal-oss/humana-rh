@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h143";
+const PAGE_MODULE_REV = "h149";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -167,7 +167,8 @@ let dataRangeContext = "";
 let edsFilters = { start: "", end: "" };
 let teamPunchesInitialLoadDone = false;
 let journalFilters = { start: "", end: "", userId: "", query: "" };
-let journalSort = { key: "connectedAt", dir: "desc" };
+let journalSort = { key: "dateIn", dir: "desc" };
+let journalAuditSort = { key: "at", dir: "desc" };
 let journalColumnFilters = {};
 let journalOpenColumn = "";
 let journalPunchesInitialLoadDone = false;
@@ -243,6 +244,7 @@ function bindFilterPanels() {
   });
 }
 const TABLE_PAGE_SIZE = 5;
+const JOURNAL_PAGE_SIZE = 15;
 const PLANNING_GRID_PAGE_SIZE = 15;
 const PLANNING_TABLE_PAGE_SIZE = 15;
 const tablePageState = Object.create(null);
@@ -284,6 +286,7 @@ function profileSearchText(profile) {
     profile.email,
     profile.matricule,
     getProfileMatricule(profile.id),
+    profile.hr_id,
     profile.department,
     profile.division_name,
     profile.subdivision_name,
@@ -987,7 +990,8 @@ const JOURNAL_COLUMNS = [
   { key: "sessionId", label: "ID_Session" },
   { key: "matricule", label: "Matricule" },
   { key: "name", label: "Nom_Collaborateur" },
-  { key: "department", label: "Département" },
+  { key: "bu", label: "BU" },
+  { key: "vacation", label: "Vacation" },
   { key: "dateIn", label: "Date_Connexion" },
   { key: "timeIn", label: "Heure_Connexion" },
   { key: "dateOut", label: "Date_Déconnexion" },
@@ -2702,7 +2706,7 @@ const PROFILE_DIRECTORY_FIELDS = [
   "employment_status",
   "left_reason"
 ];
-const PROFILE_REPORT_FIELDS = ["id", "gender", "city", "org_unit_name"];
+const PROFILE_REPORT_FIELDS = ["id", "gender", "city", "org_unit_name", "hr_id"];
 const PROFILE_ADMIN_FIELDS = [
   ...PROFILE_DIRECTORY_FIELDS,
   "module_access",
@@ -2713,6 +2717,7 @@ const PROFILE_ADMIN_FIELDS = [
   "leave_balance_cp",
   "leave_balance_rtt",
   "leave_balance_recup",
+  "hr_id",
   "birth_date",
   "birth_country",
   "birth_region",
@@ -3296,7 +3301,20 @@ function renderPunchCorrectionInbox(options = {}) {
     formatPunchKind(item.punch_kind || item.punchKind || "in"),
     item.reason
   ].join(" "));
-  const page = paginateList("correction-inbox", filtered, options.pageSize);
+  const sorted = options.sortable
+    ? sortedTableRows(filtered, "correction-inbox", (item, key) => {
+      const profile = profileById(gtaItemUserId(item));
+      if (key === "name") return profile?.full_name || "";
+      if (key === "created") return gtaItemCreated(item) ? new Date(gtaItemCreated(item)).getTime() : 0;
+      if (key === "date") return gtaItemDate(item) || "";
+      if (key === "kind") return formatPunchKind(item.punch_kind || item.punchKind || "in");
+      if (key === "time") return item.time || item.requested_time || "";
+      if (key === "reason") return item.reason || "";
+      if (key === "status") return item.status || "A valider";
+      return "";
+    })
+    : filtered;
+  const page = paginateList("correction-inbox", sorted, options.pageSize);
   const countLabel = `${filtered.length} demande${filtered.length > 1 ? "s" : ""}`;
   const body = `
       ${tableSearchBar("correction-inbox", "Nom, prénom, matricule")}
@@ -3307,13 +3325,21 @@ function renderPunchCorrectionInbox(options = {}) {
         <table>
           <thead>
             <tr>
+              ${options.sortable ? `
+              ${renderSortableTh("Collaborateur", "name", "correction-inbox", { pageKey: "correction-inbox" })}
+              ${renderSortableTh("Date de demande", "created", "correction-inbox", { pageKey: "correction-inbox", firstDir: "desc" })}
+              ${renderSortableTh("Date à corriger", "date", "correction-inbox", { pageKey: "correction-inbox", firstDir: "desc" })}
+              ${renderSortableTh("Pointage", "kind", "correction-inbox", { pageKey: "correction-inbox" })}
+              ${renderSortableTh("Heure demandée", "time", "correction-inbox", { pageKey: "correction-inbox" })}
+              ${renderSortableTh("Motif", "reason", "correction-inbox", { pageKey: "correction-inbox" })}
+              ${renderSortableTh("Statut", "status", "correction-inbox", { pageKey: "correction-inbox" })}` : `
               <th>Collaborateur</th>
               <th>Date de demande</th>
               <th>Date à corriger</th>
               <th>Pointage</th>
               <th>Heure demandée</th>
               <th>Motif</th>
-              <th>Statut</th>
+              <th>Statut</th>`}
               ${readOnly ? "" : "<th></th>"}
             </tr>
           </thead>
@@ -3377,7 +3403,23 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
     delayKindLabel(item.kind),
     item.request?.reason
   ].join(" "));
-  const page = paginateList("delay-inbox", filtered, options.pageSize);
+  const sorted = options.sortable
+    ? sortedTableRows(filtered, "delay-inbox", (item, key) => {
+      const created = gtaItemCreated(item.request) || (item.kind === "lunch" ? "" : item.row?.startTime) || "";
+      if (key === "name") return item.row?.name || "";
+      if (key === "created") return created ? new Date(created).getTime() : 0;
+      if (key === "date") return item.row?.dayKey || "";
+      if (key === "kind") return delayKindLabel(item.kind);
+      if (key === "planned") return item.planned || "";
+      if (key === "actual") return item.actual || "";
+      if (key === "reason") return item.request?.reason || "";
+      if (key === "delay") return Number(item.delayMin) || 0;
+      if (key === "request") return item.request ? `Oui ${item.request.status || "A valider"}` : "Non";
+      if (key === "status") return item.request?.status || "A valider";
+      return "";
+    })
+    : filtered;
+  const page = paginateList("delay-inbox", sorted, options.pageSize);
   const delayCount = `${filtered.length} retard${filtered.length > 1 ? "s" : ""}`;
   const inboxTitle = "Retards à valider";
   const delayBody = `
@@ -3389,6 +3431,17 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
         <table>
           <thead>
             <tr>
+              ${options.sortable ? `
+              ${renderSortableTh("Collaborateur", "name", "delay-inbox", { pageKey: "delay-inbox" })}
+              ${renderSortableTh("Date de demande", "created", "delay-inbox", { pageKey: "delay-inbox", firstDir: "desc" })}
+              ${renderSortableTh("Date à corriger", "date", "delay-inbox", { pageKey: "delay-inbox", firstDir: "desc" })}
+              ${renderSortableTh("Type de retard", "kind", "delay-inbox", { pageKey: "delay-inbox" })}
+              ${renderSortableTh("Heure prévue", "planned", "delay-inbox", { pageKey: "delay-inbox" })}
+              ${renderSortableTh("Heure effective", "actual", "delay-inbox", { pageKey: "delay-inbox" })}
+              ${renderSortableTh("Motif", "reason", "delay-inbox", { pageKey: "delay-inbox" })}
+              ${renderSortableTh("Retard", "delay", "delay-inbox", { pageKey: "delay-inbox", firstDir: "desc" })}
+              ${renderSortableTh("Demande de correction", "request", "delay-inbox", { pageKey: "delay-inbox" })}
+              ${renderSortableTh("Statut", "status", "delay-inbox", { pageKey: "delay-inbox" })}` : `
               <th>Collaborateur</th>
               <th>Date de demande</th>
               <th>Date à corriger</th>
@@ -3398,7 +3451,7 @@ function renderPendingDelayInbox(dailyRows, options = {}) {
               <th>Motif</th>
               <th>Retard</th>
               <th>Demande de correction</th>
-              <th>Statut</th>
+              <th>Statut</th>`}
               ${readOnly ? "" : "<th></th>"}
             </tr>
           </thead>
@@ -8801,6 +8854,38 @@ function renderTeamStatusRows(dailyRows, options = {}) {
   }).join("");
 }
 
+function teamPunchSortValue(row, key) {
+  const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
+  const stats = analyzeWorkedDay(row, profile);
+  const correction = formatDayCorrectionSummary(row.userId, row.dayKey);
+  if (key === "name") return row.name || "";
+  if (key === "dayKey") return row.dayKey || "";
+  if (key === "location") return resolveWorkLocationLabel(row);
+  if (key === "start") return row.startTime ? new Date(row.startTime).getTime() : 0;
+  if (key === "end") return row.endTime ? new Date(row.endTime).getTime() : 0;
+  if (key === "break") return Number(row.breakDurationMs) || 0;
+  if (key === "planned") return Number(stats.plannedMs) || 0;
+  if (key === "realized") return Number(stats.realizedMs) || 0;
+  if (key === "startDelay") return Number(stats.startDelayMin) || 0;
+  if (key === "lunchDelay") return Number(stats.lunchDelayMin) || 0;
+  if (key === "delay") return Number(stats.delayMin) || 0;
+  if (key === "missing") return Number(stats.missingMs) || 0;
+  if (key === "overtime") return Number(stats.payableOtMs) || 0;
+  if (key === "rectified") return correction.rectified || "";
+  if (key === "who") return correction.who || "";
+  if (key === "motif") return correction.motif || "";
+  return "";
+}
+
+function teamStatusSortValue(row, key) {
+  if (key === "name") return row.name || "";
+  if (key === "dayKey") return row.dayKey || "";
+  const durations = computeDayStatusDurations(row.punches, row.dayKey);
+  if (key === "lunch") return Number(durations.lunch) || 0;
+  if (key === "total") return totalStatusDurationMs(durations);
+  return Number(durations[key]) || 0;
+}
+
 function renderTeamPunchDetailCard(dailyRows, options = {}) {
   const view = getTeamPunchDetailView();
   const showLocationHint = Boolean(options.showLocationHint);
@@ -8815,7 +8900,11 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
     const profile = profileById(row.userId);
     return [row.name, profileSearchText(profile), row.dayKey].join(" ");
   });
-  const page = paginateList(view === "status" ? statusPageKey : punchPageKey, filtered, options.pageSize);
+  const sortKey = view === "status" ? statusPageKey : punchPageKey;
+  const sorted = options.sortable
+    ? sortedTableRows(filtered, sortKey, view === "status" ? teamStatusSortValue : teamPunchSortValue)
+    : filtered;
+  const page = paginateList(view === "status" ? statusPageKey : punchPageKey, sorted, options.pageSize);
   const shell = options.embedded ? "div" : "article";
   const shellClass = options.embedded ? "team-detail-embedded" : "card table-card page-spacer";
   if (view === "status") {
@@ -8834,11 +8923,17 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
           <table>
             <thead>
               <tr>
+                ${options.sortable ? `
+                ${renderSortableTh("Collaborateur", "name", statusPageKey, { pageKey: statusPageKey })}
+                ${renderSortableTh("Date", "dayKey", statusPageKey, { pageKey: statusPageKey, firstDir: "desc" })}
+                ${WORK_STATUSES.map((status) => renderSortableTh(status.label, status.value, statusPageKey, { pageKey: statusPageKey, firstDir: "desc" })).join("")}
+                ${renderSortableTh("Pause déjeuner", "lunch", statusPageKey, { pageKey: statusPageKey, firstDir: "desc" })}
+                ${renderSortableTh("Durée totale", "total", statusPageKey, { pageKey: statusPageKey, firstDir: "desc" })}` : `
                 <th>Collaborateur</th>
                 <th>Date</th>
                 ${WORK_STATUSES.map((status) => `<th>${escapeHtml(status.label)}</th>`).join("")}
                 <th>Pause déjeuner</th>
-                <th>Durée totale</th>
+                <th>Durée totale</th>`}
               </tr>
             </thead>
             <tbody>${renderTeamStatusRows(page.items, rowOptions)}</tbody>
@@ -8862,6 +8957,26 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
         <table>
           <thead>
             <tr>
+              ${options.sortable ? `
+              ${renderSortableTh("Collaborateur", "name", punchPageKey, { pageKey: punchPageKey })}
+              ${renderSortableTh("Date", "dayKey", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}
+              ${renderSortableTh("Lieu", "location", punchPageKey, { pageKey: punchPageKey })}
+              ${renderSortableTh("Début", "start", punchPageKey, { pageKey: punchPageKey })}
+              ${renderSortableTh("Fin", "end", punchPageKey, { pageKey: punchPageKey })}
+              ${renderSortableTh("Pause déjeuner", "break", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}
+              ${renderSortableTh("Heures planifiées", "planned", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}
+              ${renderSortableTh("Heures réalisées", "realized", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}
+              ${showDelayBreakdown ? `
+              ${renderSortableTh("Retard d'arrivée", "startDelay", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}
+              ${renderSortableTh("Retard pause déj.", "lunchDelay", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}
+              ${renderSortableTh("Cumul des retards", "delay", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}` : `
+              ${renderSortableTh("Retard", "delay", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}`}
+              ${renderSortableTh("Heures manquantes", "missing", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}
+              ${renderSortableTh("HS payables", "overtime", punchPageKey, { pageKey: punchPageKey, firstDir: "desc" })}
+              ${hideServiceLog ? "" : renderSortableTh("Journal du service", "service", punchPageKey, { pageKey: punchPageKey })}
+              ${renderSortableTh("Heure rectifiée", "rectified", punchPageKey, { pageKey: punchPageKey })}
+              ${renderSortableTh("Modifié par", "who", punchPageKey, { pageKey: punchPageKey })}
+              ${renderSortableTh("Motif", "motif", punchPageKey, { pageKey: punchPageKey })}` : `
               <th>Collaborateur</th>
               <th>Date</th>
               <th>Lieu</th>
@@ -8880,7 +8995,7 @@ function renderTeamPunchDetailCard(dailyRows, options = {}) {
               ${hideServiceLog ? "" : "<th>Journal du service</th>"}
               <th>Heure rectifiée</th>
               <th>Modifié par</th>
-              <th>Motif</th>
+              <th>Motif</th>`}
               <th></th>
             </tr>
           </thead>
@@ -10759,7 +10874,8 @@ function finalizeJournalSession(open, outRow) {
     sessionId: makeSessionId(open.inRow),
     matricule: displayOrDash(getProfileMatricule(open.userId)),
     name: profile.full_name || "Collaborateur",
-    department: displayOrDash(profile.department),
+    bu: displayOrDash(profile.division_name),
+    vacation: displayOrDash(vacationCodesLabel(profile)),
     connectedAt: inTime,
     disconnectedAt: displayOut,
     dateIn: formatDate(inTime),
@@ -10845,17 +10961,71 @@ function getJournalSessions() {
   });
 
   const dir = journalSort.dir === "asc" ? 1 : -1;
-  const key = journalSort.key || "connectedAt";
+  const key = journalSort.key || "dateIn";
   sessions.sort((a, b) => {
-    if (key === "connectedAt" || key === "disconnectedAt") {
-      const aTime = a[key] ? new Date(a[key]).getTime() : 0;
-      const bTime = b[key] ? new Date(b[key]).getTime() : 0;
+    if (key === "connectedAt" || key === "dateIn" || key === "timeIn") {
+      const aTime = a.connectedAt ? new Date(a.connectedAt).getTime() : 0;
+      const bTime = b.connectedAt ? new Date(b.connectedAt).getTime() : 0;
+      return (aTime - bTime) * dir;
+    }
+    if (key === "disconnectedAt" || key === "dateOut" || key === "timeOut") {
+      const aTime = a.disconnectedAt ? new Date(a.disconnectedAt).getTime() : 0;
+      const bTime = b.disconnectedAt ? new Date(b.disconnectedAt).getTime() : 0;
       return (aTime - bTime) * dir;
     }
     if (key === "duration") return ((a.durationMs || 0) - (b.durationMs || 0)) * dir;
     return String(a[key] || "").localeCompare(String(b[key] || ""), "fr", { numeric: true }) * dir;
   });
   return sessions;
+}
+
+function journalColumnSortDir(columnKey) {
+  const key = journalSort.key === "connectedAt" ? "dateIn"
+    : journalSort.key === "disconnectedAt" ? "dateOut"
+    : journalSort.key;
+  return key === columnKey ? journalSort.dir : "";
+}
+
+function renderTableSortArrow(dir) {
+  const state = dir === "asc" || dir === "desc" ? ` is-${dir}` : "";
+  return `<span class="table-sort-arrow${state}" aria-hidden="true"></span>`;
+}
+
+const tableSortState = Object.create(null);
+
+function tableSortDir(tableKey, column) {
+  const sort = tableSortState[tableKey];
+  return sort?.key === column ? sort.dir : "";
+}
+
+function renderSortableTh(label, column, tableKey, options = {}) {
+  if (!label) return "<th></th>";
+  const dir = tableSortDir(tableKey, column);
+  const first = options.firstDir === "desc" ? "desc" : "asc";
+  const page = options.pageKey || "";
+  return `<th aria-sort="${dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}"><button type="button" class="table-sort-btn${dir ? ` is-sorted is-${dir}` : ""}" data-table-sort="${escapeHtml(tableKey)}" data-table-sort-col="${escapeHtml(column)}" data-table-sort-first="${first}" data-table-sort-page="${escapeHtml(page)}" title="Trier ${escapeHtml(label)}"><span>${escapeHtml(label)}</span>${renderTableSortArrow(dir)}</button></th>`;
+}
+
+function sortedTableRows(rows, tableKey, valueOf) {
+  const sort = tableSortState[tableKey];
+  const list = Array.isArray(rows) ? rows : [];
+  if (!sort?.key) return list;
+  const dir = sort.dir === "asc" ? 1 : -1;
+  return [...list].sort((left, right) => {
+    const a = valueOf(left, sort.key);
+    const b = valueOf(right, sort.key);
+    if (typeof a === "number" && typeof b === "number") return ((a || 0) - (b || 0)) * dir;
+    return String(a ?? "").localeCompare(String(b ?? ""), "fr", { numeric: true }) * dir;
+  });
+}
+
+function journalAuditSortValue(row, key) {
+  if (key === "at") return row?.at ? new Date(row.at).getTime() : 0;
+  if (key === "actor") return row?.actor_email || "";
+  if (key === "target") return auditTargetText(row);
+  if (key === "place") return AUDIT_PLACE[row?.action] || row?.action || "";
+  if (key === "detail") return auditDetailText(row);
+  return "";
 }
 
 function uniqueJournalValues(key) {
@@ -11010,7 +11180,22 @@ function renderJournalAuditCard() {
     AUDIT_PLACE[row.action] || row.action,
     auditDetailText(row)
   ].join(" "));
+  const auditDir = journalAuditSort.dir === "asc" ? 1 : -1;
+  const auditKey = journalAuditSort.key || "at";
+  rows.sort((left, right) => {
+    const a = journalAuditSortValue(left, auditKey);
+    const b = journalAuditSortValue(right, auditKey);
+    if (typeof a === "number" && typeof b === "number") return (a - b) * auditDir;
+    return String(a).localeCompare(String(b), "fr", { numeric: true }) * auditDir;
+  });
   const page = paginateList("journal-audit", rows);
+  const auditColumns = [
+    { key: "at", label: "Quand" },
+    { key: "actor", label: "Qui" },
+    { key: "target", label: "Profil concerné" },
+    { key: "place", label: "Où" },
+    { key: "detail", label: "Détail" }
+  ];
   return `
     <article class="card table-card page-spacer" data-guide="journal-audit">
       <div class="toolbar">
@@ -11022,7 +11207,10 @@ function renderJournalAuditCard() {
       ${tableSearchBar("journal-audit", "Nom, prénom, matricule", "journal-audit")}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Quand</th><th>Qui</th><th>Profil concerné</th><th>Où</th><th>Détail</th></tr></thead>
+          <thead><tr>${auditColumns.map((column) => {
+            const dir = journalAuditSort.key === column.key ? journalAuditSort.dir : "";
+            return `<th aria-sort="${dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}"><button type="button" class="table-sort-btn${dir ? ` is-sorted is-${dir}` : ""}" data-journal-audit-sort="${column.key}" title="Trier ${escapeHtml(column.label)}"><span>${escapeHtml(column.label)}</span>${renderTableSortArrow(dir)}</button></th>`;
+          }).join("")}</tr></thead>
           <tbody>
             ${page.items.length
               ? page.items.map((row) => `
@@ -14242,6 +14430,7 @@ function renderPlanningCorrectionInbox(model) {
     fold: true,
     guide: "planning-corrections",
     pageSize: PLANNING_TABLE_PAGE_SIZE,
+    sortable: true,
     intro: `Vacation ${deptLabel}. Demandes de correction d'entrée, de pause ou de sortie. Validez la demande pour appliquer l'horaire, ou refusez-la.`
   });
 }
@@ -14259,6 +14448,7 @@ function renderPlanningDelayInbox(model) {
     fold: true,
     guide: "planning-delays",
     pageSize: PLANNING_TABLE_PAGE_SIZE,
+    sortable: true,
     intro: `Vacation ${deptLabel}. Un traffic manager ou un resource manager voit tous les collaborateurs affectés de cette vacation (R&D, CS, CES ou Administration), y compris ceux en congé. Chaque ligne indique s'il s'agit d'un retard d'arrivée ou d'un retard de pause déjeuner. Validez le retard s'il est réel, ou rectifiez l'horaire concerné.`
   });
 }
@@ -14319,6 +14509,7 @@ function renderPlanningPunchDetail(model) {
           showDelayBreakdown: true,
           hideServiceLog: true,
           wrapNotes: true,
+          sortable: true,
           pageSize: PLANNING_TABLE_PAGE_SIZE
         })}
       </div>
@@ -14464,7 +14655,12 @@ function countPendingUnjustifiedAbsences() {
 
 function renderUnjustifiedAbsenceInbox(model) {
   if (!(hasOrgWideAccess() || hasDirectReports() || isPlanningVacationLead())) return "";
-  const pending = listUnjustifiedAbsencesFromModel(model);
+  const pending = sortedTableRows(listUnjustifiedAbsencesFromModel(model), "planning-ai", (item, key) => {
+    if (key === "name") return item.name || "";
+    if (key === "dayKey") return item.dayKey || "";
+    if (key === "status") return "Absence injustifiée";
+    return "";
+  });
   const totalPages = Math.max(1, Math.ceil(pending.length / AI_INBOX_PAGE_SIZE));
   let page = Number(planningState.aiPage) || 1;
   if (page > totalPages) page = totalPages;
@@ -14483,9 +14679,9 @@ function renderUnjustifiedAbsenceInbox(model) {
         <table>
           <thead>
             <tr>
-              <th>Collaborateur</th>
-              <th>Date</th>
-              <th>Statut</th>
+              ${renderSortableTh("Collaborateur", "name", "planning-ai", { pageKey: "planning-ai" })}
+              ${renderSortableTh("Date", "dayKey", "planning-ai", { pageKey: "planning-ai", firstDir: "desc" })}
+              ${renderSortableTh("Statut", "status", "planning-ai", { pageKey: "planning-ai" })}
             </tr>
           </thead>
           <tbody>
@@ -15094,7 +15290,7 @@ function exportPlanningCsv() {
     .forEach((row) => dailyByKey.set(`${row.userId}|${row.dayKey}`, row));
   const leaves = getMergedLeaveRequests();
   const headers = [
-    "Matricule", "Nom", "Département", "Vacation", "Date", "Jour",
+    "Matricule RH", "Cegid ID", "Nom", "Département", "Vacation", "Date", "Jour",
     "Codes planning", "Libellés", "Heures prévues", "Arrivée", "Départ",
     "Heures réalisées", "Retard (min)", "Départ anticipé (min)", "Écart heures (réalisé - prévu)",
     "Absence / congé", "Statut absence / congé", "Observations"
@@ -15119,6 +15315,7 @@ function exportPlanningCsv() {
       const codes = cell.codes || [];
       rows.push([
         getProfileMatricule(profile.id) || profile.matricule || "",
+        profile.hr_id || "",
         profile.full_name || "",
         profile.department || "",
         planningDeptOf(profile).toUpperCase(),
@@ -17159,7 +17356,8 @@ function globalDayAbsenceHours(profile, dayKey, dayLeaves, slots) {
 function emptyGlobalAbsenceRow(profile) {
   return {
     userId: profile.id,
-    matricule: getProfileMatricule(profile.id),
+    cegidId: profile.hr_id || "",
+    matriculeRh: getProfileMatricule(profile.id),
     name: profile.full_name || "Collaborateur",
     department: profile.department || "",
     jobTitle: profile.job_title || "",
@@ -17559,16 +17757,21 @@ function formatAbsHours(value) {
 }
 
 const GLOBAL_ABSENCE_HEADERS = [
-  "Matricule", "Nom & Prénom", "Dprmt", "Job Title",
+  "Matricule RH", "Cegid ID", "Nom & Prénom", "Dprmt", "Job Title",
   "%ABS M-1", "% ABS",
   "NB ABS JUST", "H ABS JUST", "NB ABS INJUST", "H ABS INJUSTE",
   "NB ABS DEPART", "H ABS DEPART", "NB ABS RETARD", "H ABS RETARD",
   "Nb Occ ABS YTD", "Nb Occ RETARD YTD"
 ];
 
+function globalAbsenceSearchText(row) {
+  return [row.matriculeRh, row.cegidId, row.name, row.department, row.jobTitle].join(" ");
+}
+
 function globalAbsenceCells(row) {
   return [
-    row.matricule || "—",
+    row.matriculeRh || "—",
+    row.cegidId || "—",
     row.name,
     row.department || "—",
     row.jobTitle || "—",
@@ -17589,7 +17792,7 @@ function globalAbsenceCells(row) {
 
 function exportGlobalAbsenceCsv() {
   const data = buildGlobalDashboardData();
-  const list = filterTableRows("global-abs", data.absenceRows || [], (row) => [row.matricule, row.name, row.department, row.jobTitle].join(" "));
+  const list = filterTableRows("global-abs", data.absenceRows || [], globalAbsenceSearchText);
   if (!list.length) {
     alert("Aucun collaborateur à exporter.");
     return;
@@ -17603,7 +17806,7 @@ function exportGlobalAbsenceCsv() {
 }
 
 function renderGlobalAbsenceTable(data) {
-  const list = filterTableRows("global-abs", data.absenceRows || [], (row) => [row.matricule, row.name, row.department, row.jobTitle].join(" "));
+  const list = filterTableRows("global-abs", data.absenceRows || [], globalAbsenceSearchText);
   const exportButton = `<button type="button" id="export-global-absences" class="outline-button">Exporter CSV</button>`;
   if (!list.length && !tableSearchQuery("global-abs").trim()) {
     return `
@@ -17615,20 +17818,21 @@ function renderGlobalAbsenceTable(data) {
   const page = paginateList("global-abs", list, 10);
   const body = page.items.length ? page.items.map((row) => `
     <tr>
-      ${globalAbsenceCells(row).map((cell, index) => `<td${index >= 4 ? ` class="is-num"` : ""}>${escapeHtml(cell)}</td>`).join("")}
-    </tr>`).join("") : `<tr><td colspan="16" class="empty-cell">${searchMissText("global-abs", "Aucun collaborateur sur le périmètre.")}</td></tr>`;
+      ${globalAbsenceCells(row).map((cell, index) => `<td${index >= 5 ? ` class="is-num"` : ""}>${escapeHtml(cell)}</td>`).join("")}
+    </tr>`).join("") : `<tr><td colspan="17" class="empty-cell">${searchMissText("global-abs", "Aucun collaborateur sur le périmètre.")}</td></tr>`;
   return `
     <article class="card global-abs-card" data-guide="global-abs">
       <div class="toolbar">
         <h3>Absences et retards</h3>
         ${exportButton}
       </div>
-      ${tableSearchBar("global-abs")}
+      ${tableSearchBar("global-abs", "Nom, prénom, Cegid ID, matricule RH")}
       <div class="table-wrap">
         <table class="data-table global-abs-table">
           <thead>
             <tr>
-              <th>Matricule</th>
+              <th>Matricule RH</th>
+              <th>Cegid ID</th>
               <th>Nom &amp; Prénom</th>
               <th>Dprmt</th>
               <th>Job Title</th>
@@ -18779,7 +18983,7 @@ async function loadOrgProfilesFull() {
   const directoryRows = await fetchOrgDirectoryRows();
   let fields = PROFILE_ADMIN_FIELDS.slice();
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["module_access", "holiday_calendar", "vacation_codes", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name", "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"]) {
+  for (const optional of ["module_access", "holiday_calendar", "vacation_codes", "tabs_unlocked", "left_at", "employment_status", "left_reason", "division_name", "subdivision_name", "job_family", "job_profile", "hr_id", "birth_date", "birth_country", "birth_region", "birth_town_id", "birth_place", "nationality", "marital_status", "gender", "identification_no", "identification_expires_at", "document_type", "cin_number", "address", "city", "address_country", "personal_email", "contract_type", "seniority_date", "job_category", "fixed_gross_salary", "variable_gross_salary", "cnss_number", "mutuelle_number", "record_modified_at", "treatment_name", "org_unit_name", "employee_age", "cin_expires_at", "product_line", "salary", "remuneration_base", "remuneration_base_name"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
@@ -18794,12 +18998,12 @@ async function loadOrgProfilesReport() {
     await loadOrgDirectory();
     markLoaded("org");
   }
-  if (!hasOrgWideAccess()) return;
-  let fields = PROFILE_REPORT_FIELDS.slice();
+  let fields = hasOrgWideAccess() ? PROFILE_REPORT_FIELDS.slice() : ["id", "hr_id"];
   let profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
-  for (const optional of ["gender", "city", "org_unit_name"]) {
+  for (const optional of ["gender", "city", "org_unit_name", "hr_id"]) {
     if (profilesRes.error && errorMentionsAny(profilesRes.error, [optional])) {
       fields = fields.filter((field) => field !== optional);
+      if (!fields.length) return;
       profilesRes = await supabaseClient.from("profiles").select(fields.join(",")).order("full_name");
     }
   }
@@ -19044,7 +19248,8 @@ async function loadPageData(page, { force = false, skip = [] } = {}) {
   if (!usesDatabase() || !session?.user) return;
   const skipped = new Set(skip);
   let keys = (PAGE_COLLECTIONS[page] || []).filter((key) => !skipped.has(key));
-  if (page === "global" && hasOrgWideAccess()) keys = keys.map((key) => key === "org" ? "orgReport" : key);
+  if (page === "global" && canViewGlobal()) keys = keys.map((key) => key === "org" ? "orgReport" : key);
+  if (page === "planning" && canViewPlanning()) keys = keys.map((key) => key === "org" ? "orgReport" : key);
   if (!keys.length) return;
   const prelude = keys.filter((key) => key === "org" || key === "orgFull" || key === "orgReport" || key === "settings");
   const rest = keys.filter((key) => !prelude.includes(key));
@@ -22190,6 +22395,36 @@ function bindPageEvents() {
         dir: button.dataset.journalDir || (journalSort.key === button.dataset.journalSort && journalSort.dir === "desc" ? "asc" : "desc")
       };
       journalOpenColumn = "";
+      resetTablePage("journal");
+      refreshPageContent();
+    });
+  });
+
+  document.querySelectorAll("[data-table-sort]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const tableKey = button.dataset.tableSort;
+      const column = button.dataset.tableSortCol;
+      const current = tableSortState[tableKey];
+      const first = button.dataset.tableSortFirst === "desc" ? "desc" : "asc";
+      tableSortState[tableKey] = {
+        key: column,
+        dir: current?.key === column ? (current.dir === "asc" ? "desc" : "asc") : first
+      };
+      const page = button.dataset.tableSortPage;
+      if (page === "planning-ai") planningState.aiPage = 1;
+      else if (page) resetTablePage(page);
+      refreshPageContent();
+    });
+  });
+
+  document.querySelectorAll("[data-journal-audit-sort]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.journalAuditSort;
+      journalAuditSort = {
+        key,
+        dir: journalAuditSort.key === key && journalAuditSort.dir === "desc" ? "asc" : "desc"
+      };
+      resetTablePage("journal-audit");
       refreshPageContent();
     });
   });
@@ -23816,6 +24051,9 @@ window.humanaStartDemo = function (persona) {
     EVENT_TYPES,
     EVENT_VISIBILITIES,
     JOURNAL_COLUMNS,
+    JOURNAL_PAGE_SIZE,
+    journalColumnSortDir,
+    renderTableSortArrow,
     NAV_VISIBILITY_AUDIENCES,
     NAV_VISIBILITY_PAGES,
     PLANNING_DEPTS,

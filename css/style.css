@@ -6938,7 +6938,7 @@ tbody tr:hover td { background: var(--surface-2); }
 }
 
 .journal-card .table-wrap {
-  max-height: min(70vh, 720px);
+  max-height: none;
 }
 
 .journal-fs-root {
@@ -6988,7 +6988,7 @@ body.journal-expanded-open {
 }
 
 .journal-table {
-  min-width: 1680px;
+  min-width: 1860px;
   width: 100%;
   margin: 0 auto;
   border-collapse: separate;
@@ -7010,9 +7010,14 @@ body.journal-expanded-open {
   position: relative;
 }
 
-.journal-th.is-filtered .journal-th-btn,
-.journal-th.is-sorted .journal-th-btn {
+.journal-th.is-filtered .journal-th-inner,
+.journal-th.is-sorted .journal-th-inner {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.journal-th-inner {
+  display: flex;
+  align-items: stretch;
 }
 
 .journal-th-btn {
@@ -7022,7 +7027,7 @@ body.journal-expanded-open {
   gap: 8px;
   width: 100%;
   min-height: 38px;
-  padding: 8px 12px;
+  padding: 8px 8px 8px 12px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -7032,6 +7037,72 @@ body.journal-expanded-open {
   letter-spacing: 0.03em;
   text-transform: none;
   cursor: pointer;
+}
+
+.journal-th-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.table-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.table-sort-arrow {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 8px;
+  flex-shrink: 0;
+}
+
+.table-sort-arrow::before,
+.table-sort-arrow::after {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  opacity: 0.4;
+}
+
+.table-sort-arrow::before {
+  border-bottom: 5px solid currentColor;
+}
+
+.table-sort-arrow::after {
+  border-top: 5px solid currentColor;
+}
+
+.table-sort-arrow.is-asc::before,
+.table-sort-arrow.is-desc::after {
+  opacity: 1;
+}
+
+.table-sort-arrow.is-asc::after,
+.table-sort-arrow.is-desc::before {
+  opacity: 0.2;
 }
 
 .journal-th-arrow {
