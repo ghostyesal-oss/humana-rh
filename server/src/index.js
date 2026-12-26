@@ -381,7 +381,7 @@ app.post("/api/auth/refresh", async (req, res) => {
 
 app.post("/api/db", requireAuth, limitMutations, async (req, res) => {
   try {
-    const result = await runQuery(req.user, readQueryRequest(req.body));
+    const result = await runQuery(req.user, readQueryRequest(req.body), { module: resolveModule(req) });
     const status = result.error ? (result.error.code === "PGRST116" ? 406 : 400) : 200;
     res.status(status).json(result);
   } catch (error) {
@@ -392,7 +392,7 @@ app.post("/api/db", requireAuth, limitMutations, async (req, res) => {
 
 app.post("/api/rpc/:name", requireAuth, writeLimiter, async (req, res) => {
   try {
-    const result = await runRpc(req.user, String(req.params.name || ""), req.body || {});
+    const result = await runRpc(req.user, String(req.params.name || ""), req.body || {}, { module: resolveModule(req) });
     res.json(result);
   } catch (error) {
     logJson("error", "rpc", { err: error, status: error.status || 500, name: String(req.params.name || "") });

@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h151";
+const PAGE_MODULE_REV = "h153";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -3320,7 +3320,7 @@ function renderPunchCorrectionInbox(options = {}) {
       ${tableSearchBar("correction-inbox", "Nom, prénom, matricule")}
       <p class="hierarchy-meta">${readOnly
         ? "Demandes de rectification de votre équipe. La validation est faite par le traffic manager, le resource manager ou les RH."
-        : (options.intro || "Demandes de correction d'entrée, de pause ou de sortie envoyées par les collaborateurs. Validez la demande pour appliquer l'horaire, ou refusez-la.")}</p>
+        : (options.intro || "Demandes de correction d'entrée, de pause ou de sortie envoyées par les collaborateurs. Validez la demande pour appliquer l'horaire, refusez-la, ou rectifiez l'heure.")}</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -3361,7 +3361,8 @@ function renderPunchCorrectionInbox(options = {}) {
                   <td>${badge(item.status || "A valider")}</td>
                   ${readOnly ? "" : `<td class="delay-review-actions">${canAct
                     ? `<button type="button" class="primary gta-approve" data-gta-kind="corrections" data-gta-id="${escapeHtml(String(item.id))}">Valider</button>
-                       <button type="button" class="outline-button gta-reject" data-gta-kind="corrections" data-gta-id="${escapeHtml(String(item.id))}">Refuser</button>`
+                       <button type="button" class="outline-button gta-reject" data-gta-kind="corrections" data-gta-id="${escapeHtml(String(item.id))}">Refuser</button>
+                       <button type="button" class="outline-button punch-rectify-btn" data-punch-rectify data-user-id="${escapeHtml(userId)}" data-day-key="${escapeHtml(String(gtaItemDate(item) || "").slice(0, 10))}" data-correction-id="${escapeHtml(String(item.id))}" data-punch-kind="${escapeHtml(item.punch_kind || item.punchKind || "in")}" data-requested-time="${escapeHtml(item.time || item.requested_time || "")}" data-reason="${escapeHtml(item.reason || "")}">Rectifier</button>`
                     : ""}</td>`}
                 </tr>`;
               }).join("")
@@ -3710,6 +3711,74 @@ async function rectifyCollaboratorPunchDay({ userId, dayKey, times, reason }) {
   }
 }
 
+async function closeOnePunchCorrection(correctionId, status) {
+  const item = getPunchCorrections().find((row) => String(row.id) === String(correctionId));
+  if (!item) return;
+  if (usesDatabase() && item.id) {
+    await updateWithOptionalFields("punch_corrections", { status }, "id", item.id, []);
+  }
+  const next = getPunchCorrections().map((row) => (
+    String(row.id) === String(correctionId) ? { ...row, status } : row
+  ));
+  if (usesDatabase()) appData.punchCorrections = next;
+  else saveGtaStore("punchCorrections", next);
+}
+
+async function settleRectifiedDelayKinds(userId, dayKey, punchKinds) {
+  const delayKinds = [...new Set((punchKinds || []).map((kind) => delayKindFromPunchKind(kind)).filter(Boolean))];
+  if (!delayKinds.length) return;
+  const stats = await dayStatsFromPunches(userId, dayKey);
+  for (const delayKind of delayKinds) {
+    await closeDelayCorrections(userId, dayKey, delayKind, "Approuve");
+    await upsertDelayReview({
+      userId,
+      dayKey,
+      delayMin: delayKind === "lunch" ? stats.lunchDelayMin : stats.startDelayMin,
+      status: "Rectifie",
+      delayKind
+    });
+  }
+}
+
+async function rectifyFromCorrectionRequest({ correctionId, userId, dayKey, times, reason }) {
+  if (!canWriteModule("team-punches") && !isPlanningVacationLead()) {
+    throw new Error("Droit d'écriture manquant sur Mon équipe.");
+  }
+  if (!canReviewDelay(userId)) {
+    throw new Error("Seul le manager, le traffic manager, le resource manager ou le RH peut rectifier le pointage d'un collaborateur.");
+  }
+  const item = getPunchCorrections().find((row) => String(row.id) === String(correctionId));
+  if (!item) throw new Error("Demande de rectification introuvable.");
+  const motif = sanitizePunchReason(reason);
+  if (motif.length < 4) throw new Error("Indiquez un motif (au moins 4 caractères).");
+  const existing = await loadPunchesForUserDay(userId, dayKey);
+  const currentTimes = currentPunchTimesForDay(existing);
+  const nextTimes = { ...currentTimes };
+  const changed = [];
+  PUNCH_KIND_OPTIONS.forEach(({ value }) => {
+    const next = parseHhmm(times[value]);
+    if (!next) return;
+    nextTimes[value] = next;
+    if (next !== currentTimes[value]) changed.push({ kind: value, time: next });
+  });
+  if (changed.length) assertPunchTimesOrder(nextTimes);
+  for (const punch of changed) {
+    const rows = await loadPunchesForUserDay(userId, dayKey);
+    await upsertPunchAt(userId, dayKey, punch.kind, punch.time, rows);
+    await recordPunchRectification({
+      userId,
+      dayKey,
+      kind: punch.kind,
+      time: punch.time,
+      reason: motif
+    });
+  }
+  const requestKind = item.punch_kind || item.punchKind || "in";
+  const settledKinds = [...new Set([requestKind, ...changed.map((punch) => punch.kind)])];
+  await settleRectifiedDelayKinds(userId, dayKey, settledKinds);
+  if (!delayKindFromPunchKind(requestKind)) await closeOnePunchCorrection(correctionId, "Approuve");
+}
+
 async function dayStatsFromPunches(userId, dayKey) {
   const refreshed = await loadPunchesForUserDay(userId, dayKey);
   const punches = refreshed.map((row) => ({
@@ -3877,7 +3946,7 @@ function onPunchRectifyKeydown(event) {
   if (event.key === "Escape") closePunchRectifyDialog();
 }
 
-function openPunchRectifyDialog(userId, dayKey) {
+function openPunchRectifyDialog(userId, dayKey, preset = {}) {
   if (!canReviewDelay(userId)) return;
   closePunchRectifyDialog();
   const profile = profileById(userId);
@@ -3886,6 +3955,13 @@ function openPunchRectifyDialog(userId, dayKey) {
     return normalized.userId === userId && normalized.punchDate === dayKey;
   });
   const times = currentPunchTimesForDay(rows);
+  const punchKind = String(preset.punchKind || "");
+  const requestedTime = parseHhmm(preset.requestedTime);
+  if (punchKind && requestedTime && Object.prototype.hasOwnProperty.call(times, punchKind)) {
+    times[punchKind] = requestedTime;
+  }
+  const correctionId = String(preset.correctionId || "");
+  const presetReason = String(preset.reason || "");
   const overlay = document.createElement("div");
   overlay.id = "punch-rectify-overlay";
   overlay.className = "punch-rectify-overlay";
@@ -3907,10 +3983,11 @@ function openPunchRectifyDialog(userId, dayKey) {
       </div>
       <label class="popup-comment-field">
         Commentaire
-        <textarea name="reason" rows="6" required minlength="4" maxlength="400" placeholder="Ex. : arrivée à l'heure, oubli d'enregistrer"></textarea>
+        <textarea name="reason" rows="6" required minlength="4" maxlength="400" placeholder="Ex. : arrivée à l'heure, oubli d'enregistrer">${escapeHtml(presetReason)}</textarea>
       </label>
       <input type="hidden" name="userId" value="${escapeHtml(userId)}">
       <input type="hidden" name="dayKey" value="${escapeHtml(dayKey)}">
+      <input type="hidden" name="correctionId" value="${escapeHtml(correctionId)}">
       <div class="punch-rectify-actions">
         <button type="button" class="outline-button" data-punch-rectify-close>Annuler</button>
         <button type="submit" class="primary">Enregistrer</button>
@@ -3929,17 +4006,29 @@ function openPunchRectifyDialog(userId, dayKey) {
     const targetUserId = String(data.get("userId") || "");
     const targetDay = String(data.get("dayKey") || "");
     withAction(async () => {
-      await rectifyCollaboratorPunchDay({
-        userId: targetUserId,
-        dayKey: targetDay,
-        times: {
-          in: data.get("in"),
-          out: data.get("out"),
-          break_start: data.get("break_start"),
-          break_end: data.get("break_end")
-        },
-        reason: data.get("reason")
-      });
+      const correctionId = String(data.get("correctionId") || "");
+      const times = {
+        in: data.get("in"),
+        out: data.get("out"),
+        break_start: data.get("break_start"),
+        break_end: data.get("break_end")
+      };
+      if (correctionId) {
+        await rectifyFromCorrectionRequest({
+          correctionId,
+          userId: targetUserId,
+          dayKey: targetDay,
+          times,
+          reason: data.get("reason")
+        });
+      } else {
+        await rectifyCollaboratorPunchDay({
+          userId: targetUserId,
+          dayKey: targetDay,
+          times,
+          reason: data.get("reason")
+        });
+      }
       closePunchRectifyDialog();
       if (usesDatabase()) {
         dataStamp.teamPunches = 0;
@@ -4248,8 +4337,13 @@ function downloadCsv(filename, headers, rows) {
 }
 
 function currentTabLabel() {
+  const extra = {
+    bank: "Informations bancaires",
+    plateau: "Plateau",
+    privacy: "Confidentialité"
+  };
   const found = NAV_VISIBILITY_PAGES.find((item) => item.id === currentPage);
-  return found?.label || "Application";
+  return found?.label || extra[currentPage] || "Application";
 }
 
 function auditReportExport(action, range, count, file = "") {
@@ -11115,12 +11209,13 @@ function saveDemoAuditLog(rows) {
 
 function recordLocalAudit(action, detail, target = "", extra = {}) {
   if (usesDatabase()) return;
+  const extraMeta = extra && typeof extra === "object" ? extra : {};
   const rows = [{
     id: `local-${Date.now()}`,
     at: new Date().toISOString(),
     actor_email: session?.user?.email || getUserName(),
     action,
-    meta: { detail, target, ...(extra && typeof extra === "object" ? extra : {}) }
+    meta: { detail, target, tab: extraMeta.tab || currentTabLabel(), ...extraMeta }
   }, ...loadDemoAuditLog()].slice(0, 200);
   saveDemoAuditLog(rows);
   appData.auditLog = rows;
@@ -11234,9 +11329,61 @@ function auditIsExport(row) {
   return action.startsWith("export.") || action === "sftp.merged_export";
 }
 
+const AUDIT_SETTING_TAB = {
+  nav_visibility: "Administration",
+  company_timezone: "Administration",
+  gta_shifts: "Administration",
+  ibi_operators: "Administration",
+  studio_creators: "Studio créateur",
+  eds_payroll: "Rapports EDS",
+  plateau_plan: "Plateau",
+  rnd_bu_calendar: "Planning"
+};
+
+const AUDIT_SETTING_KIND = {
+  company_timezone: "Fuseau horaire",
+  gta_shifts: "Horaires",
+  plateau_plan: "Plan plateau",
+  rnd_bu_calendar: "Calendrier R&D"
+};
+
+const AUDIT_SETTING_TARGET = {
+  company_timezone: "Fuseau horaire",
+  gta_shifts: "Horaires",
+  plateau_plan: "Plan plateau",
+  rnd_bu_calendar: "Calendrier R&D"
+};
+
+const AUDIT_SETTING_DETAIL = {
+  nav_visibility: "Visibilité des onglets mise à jour",
+  studio_creators: "Comptes Studio créateur mis à jour",
+  ibi_operators: "Accès Canva mis à jour",
+  eds_payroll: "Import des éléments de paie",
+  company_timezone: "Fuseau horaire mis à jour",
+  gta_shifts: "Horaires mis à jour",
+  plateau_plan: "Plan plateau mis à jour",
+  rnd_bu_calendar: "Calendrier R&D mis à jour"
+};
+
+function auditSettingKey(row) {
+  const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
+  if (meta.key) return String(meta.key);
+  const detail = String(meta.detail || "");
+  const match = detail.match(/rnd_bu_calendar|company_timezone|gta_shifts|plateau_plan|nav_visibility|studio_creators|ibi_operators|eds_payroll/);
+  return match ? match[0] : "";
+}
+
+function auditGenericSettingDetail(detail, key) {
+  const text = String(detail || "").trim();
+  if (!key) return false;
+  return text === `Réglage ${key}` || text === `Réglage ${key} mis à jour`;
+}
+
 function auditTabText(row) {
   const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
   if (meta.tab) return String(meta.tab);
+  const key = auditSettingKey(row);
+  if (key && AUDIT_SETTING_TAB[key]) return AUDIT_SETTING_TAB[key];
   return AUDIT_TAB[row?.action] || AUDIT_PLACE[row?.action] || "Application";
 }
 
@@ -11244,6 +11391,8 @@ function auditKindText(row) {
   const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
   if (meta.kind) return meta.kind === "Export" ? "Export de fichier" : String(meta.kind);
   if (auditIsExport(row)) return "Export de fichier";
+  const key = auditSettingKey(row);
+  if (key && AUDIT_SETTING_KIND[key]) return AUDIT_SETTING_KIND[key];
   return AUDIT_KIND[row?.action] || "Modification";
 }
 
@@ -11278,6 +11427,10 @@ function auditExportDetail(row) {
 function auditDetailText(row) {
   const meta = row?.meta && typeof row.meta === "object" ? row.meta : {};
   if (auditIsExport(row)) return auditExportDetail(row);
+  const settingKey = auditSettingKey(row);
+  if (settingKey && AUDIT_SETTING_DETAIL[settingKey] && (!meta.detail || auditGenericSettingDetail(meta.detail, settingKey))) {
+    return AUDIT_SETTING_DETAIL[settingKey];
+  }
   if (meta.detail) return String(meta.detail);
   if (Array.isArray(meta.fields) && meta.fields.length) return meta.fields.join(", ");
   if (row?.action === "role.change") {
@@ -11301,7 +11454,7 @@ function auditDetailText(row) {
   if (row?.action === "bank.write") return "Coordonnées bancaires mises à jour";
   if (meta.leaveType || meta.status) return [meta.leaveType, meta.status].filter(Boolean).join(" · ");
   if (meta.status) return String(meta.status);
-  if (meta.key) return `Réglage ${meta.key}`;
+  if (meta.key) return AUDIT_SETTING_DETAIL[meta.key] || `Réglage ${meta.key}`;
   return "Modification enregistrée";
 }
 
@@ -11317,6 +11470,8 @@ function auditTargetText(row) {
     || row?.target_email;
   if (named) return String(named);
   if (auditIsExport(row)) return auditExportFileName(row);
+  const settingKey = auditSettingKey(row);
+  if (settingKey && AUDIT_SETTING_TARGET[settingKey]) return AUDIT_SETTING_TARGET[settingKey];
   if (Number(meta.users) > 1) return `${meta.users} profils`;
   if (AUDIT_ALL_PROFILES.has(row?.action)) return "Tous les profils";
   return "—";
@@ -14597,7 +14752,7 @@ function renderPlanningCorrectionInbox(model) {
     guide: "planning-corrections",
     pageSize: PLANNING_TABLE_PAGE_SIZE,
     sortable: true,
-    intro: `Vacation ${deptLabel}. Demandes de correction d'entrée, de pause ou de sortie. Validez la demande pour appliquer l'horaire, ou refusez-la.`
+    intro: `Vacation ${deptLabel}. Demandes de correction d'entrée, de pause ou de sortie. Validez la demande pour appliquer l'horaire, refusez-la, ou rectifiez l'heure. Une heure rectifiée sort du tableau des retards à valider.`
   });
 }
 
@@ -16675,6 +16830,11 @@ async function saveRndBuDay(dateKey, value) {
   if (!usesDatabase()) {
     rndBuOverrides = stored;
     saveStore("rndBuCalendar", stored);
+    recordLocalAudit("settings.change", "Calendrier R&D mis à jour", "Calendrier R&D", {
+      key: "rnd_bu_calendar",
+      kind: "Calendrier R&D",
+      tab: "Planning"
+    });
     return;
   }
   const { error } = await supabaseClient
@@ -22453,7 +22613,12 @@ function bindPageEvents() {
 
   document.querySelectorAll("[data-punch-rectify]").forEach((button) => {
     button.addEventListener("click", () => {
-      openPunchRectifyDialog(button.dataset.userId, button.dataset.dayKey);
+      openPunchRectifyDialog(button.dataset.userId, button.dataset.dayKey, {
+        correctionId: button.dataset.correctionId || "",
+        punchKind: button.dataset.punchKind || "",
+        requestedTime: button.dataset.requestedTime || "",
+        reason: button.dataset.reason || ""
+      });
     });
   });
 

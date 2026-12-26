@@ -3,7 +3,12 @@ import { salaryAdvanceQuotaFor } from "./salary-advance.js";
 import { processForgottenClockOuts } from "./auto-clock-out.js";
 import { actorCanRead } from "./module-access.js";
 import { notifyPlanningChanges } from "./notify.js";
-import { logJson } from "./obs.js";
+import { auditPageLabel, logJson } from "./obs.js";
+
+function withAuditTab(meta, tab) {
+  const label = String(tab || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 60);
+  return label ? { ...(meta || {}), tab: label } : { ...(meta || {}) };
+}
 
 function rpcMissing(name) {
   return { data: null, error: { message: `Could not find the function public.${name}` } };
@@ -206,7 +211,7 @@ async function loadRpcActor(user) {
   };
 }
 
-async function importPlanningEntries(user, args) {
+async function importPlanningEntries(user, args, tab = "") {
   const role = String(user?.role || "").toLowerCase();
   if (!["admin", "creator", "manager", "traffic"].includes(role)) {
     denied("Seul un manager, un traffic manager ou un administrateur peut importer le planning.");
@@ -282,7 +287,7 @@ async function importPlanningEntries(user, args) {
         action: "planning.change",
         table: "planning_entries",
         targetUserId,
-        meta: { imported: 0, replaced, from: replaceFrom, to: replaceTo, users: uniqueTargets.length }
+        meta: withAuditTab({ imported: 0, replaced, from: replaceFrom, to: replaceTo, users: uniqueTargets.length }, tab || "Planning")
       });
       return { data: { imported: 0, replaced }, error: null };
     }
@@ -311,7 +316,7 @@ async function importPlanningEntries(user, args) {
       action: "planning.change",
       table: "planning_entries",
       targetUserId,
-      meta: { imported: entries.length, replaced, from: replaceFrom, to: replaceTo, users: uniqueTargets.length }
+      meta: withAuditTab({ imported: entries.length, replaced, from: replaceFrom, to: replaceTo, users: uniqueTargets.length }, tab || "Planning")
     });
     return { data: { imported: entries.length, replaced }, error: null };
   }).then(async (result) => {
@@ -407,7 +412,7 @@ function matchExistingEmployee(row, existing) {
   return named.length === 1 ? named[0] : null;
 }
 
-async function importEmployees(user, args) {
+async function importEmployees(user, args, tab = "") {
   const role = String(user?.role || "").toLowerCase();
   if (!["admin", "creator"].includes(role)) {
     denied("Seul un administrateur peut importer les employés.");
@@ -532,7 +537,7 @@ async function importEmployees(user, args) {
       actor: user,
       action: "account.import",
       table: "profiles",
-      meta: { created, updated, managersLinked }
+      meta: withAuditTab({ created, updated, managersLinked }, tab || "Administration")
     });
     return {
       data: {
@@ -606,7 +611,8 @@ async function upcomingBirthdays(user) {
   }
 }
 
-export async function runRpc(user, name, args) {
+export async function runRpc(user, name, args, context = {}) {
+  const tab = auditPageLabel(context?.module);
   if (name === "upcoming_birthdays") return upcomingBirthdays(user);
   if (name === "apply_pending_invite") return applyPendingInvite(user, args || {});
   if (name === "notify_auto_clock_out") return notifyAutoClockOut(user, args || {});
@@ -614,9 +620,13 @@ export async function runRpc(user, name, args) {
     const result = await processForgottenClockOuts();
     return { data: result, error: null };
   }
-  if (name === "import_planning_entries") return importPlanningEntries(user, args || {});
-  if (name === "import_employees") return importEmployees(user, args || {});
-  if (name === "audit_personal_export") return auditPersonalExport(user, args || {});
+  if (name === "import_planning_entries") return importPlanningEntries(user, args || {}, tab);
+  if (name === "import_employees") return importEmployees(user, args || {}, tab);
+  if (name === "audit_personal_export") {
+    const next = { ...(args || {}) };
+    if (!next.tab && tab) next.tab = tab;
+    return auditPersonalExport(user, next);
+  }
   if (name === "ibi_access") return ibiAccess(user);
   if (name === "salary_advance_quota") {
     const actor = await loadRpcActor(user);

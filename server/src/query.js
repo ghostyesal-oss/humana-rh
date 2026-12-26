@@ -16,8 +16,34 @@ import {
 } from "./module-access.js";
 import { notifyWriteMovements } from "./notify.js";
 import { redactProfileForReader } from "./profile-redact.js";
+import { auditPageLabel } from "./obs.js";
 
 const tx = new AsyncLocalStorage();
+const auditWrite = new AsyncLocalStorage();
+
+const SETTING_AUDIT = {
+  nav_visibility: { tab: "Administration", kind: "Visibilité des onglets", detail: "Visibilité des onglets mise à jour" },
+  studio_creators: { tab: "Studio créateur", kind: "Accès Studio créateur", detail: "Comptes Studio créateur mis à jour" },
+  ibi_operators: { tab: "Administration", kind: "Accès Canva", detail: "Accès Canva mis à jour" },
+  eds_payroll: { tab: "Rapports EDS", kind: "Import de paie", detail: "Import des éléments de paie" },
+  company_timezone: { tab: "Administration", kind: "Fuseau horaire", detail: "Fuseau horaire mis à jour", target: "Fuseau horaire" },
+  gta_shifts: { tab: "Administration", kind: "Horaires", detail: "Horaires mis à jour", target: "Horaires" },
+  plateau_plan: { tab: "Plateau", kind: "Plan plateau", detail: "Plan plateau mis à jour", target: "Plan plateau" },
+  rnd_bu_calendar: { tab: "Planning", kind: "Calendrier R&D", detail: "Calendrier R&D mis à jour", target: "Calendrier R&D" }
+};
+
+function clipAuditTab(value) {
+  return String(value || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 60);
+}
+
+function requestAuditTab() {
+  return clipAuditTab(auditWrite.getStore()?.tab);
+}
+
+function withAuditTab(meta, fallback = "") {
+  const tab = requestAuditTab() || clipAuditTab(fallback);
+  return tab ? { ...(meta || {}), tab } : { ...(meta || {}) };
+}
 
 function dbQuery(text, values) {
   const client = tx.getStore();
@@ -1551,17 +1577,25 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
       ibi_operators: "settings.canva",
       eds_payroll: "payroll.import"
     }[key] || "settings.change";
-    const settingDetail = {
-      "settings.tabs": "Visibilité des onglets mise à jour",
-      "settings.studio": "Comptes Studio créateur mis à jour",
-      "settings.canva": "Accès Canva mis à jour",
-      "payroll.import": "Import des éléments de paie"
-    }[settingAction] || `Réglage ${key || "application"} mis à jour`;
+    const settingInfo = SETTING_AUDIT[key] || {};
+    const settingDetail = settingInfo.detail
+      || {
+        "settings.tabs": "Visibilité des onglets mise à jour",
+        "settings.studio": "Comptes Studio créateur mis à jour",
+        "settings.canva": "Accès Canva mis à jour",
+        "payroll.import": "Import des éléments de paie"
+      }[settingAction]
+      || `Réglage ${key || "application"} mis à jour`;
     await logSensitiveAccess({
       actor: user,
       action: settingAction,
       table: "app_settings",
-      meta: { key: key || "app_settings", detail: settingDetail }
+      meta: withAuditTab({
+        key: key || "app_settings",
+        detail: settingDetail,
+        ...(settingInfo.kind ? { kind: settingInfo.kind } : {}),
+        ...(settingInfo.target ? { target: settingInfo.target } : {})
+      }, settingInfo.tab || "Administration")
     });
     return;
   }
@@ -1626,7 +1660,7 @@ async function auditPersonalWrite(user, table, op, rows, payload, before = []) {
       table,
       targetId: row.id || null,
       targetUserId: auditTargetUserId(table, row),
-      meta
+      meta: withAuditTab(meta)
     });
   }
   await logSensitiveAccessMany(entries);
@@ -1658,17 +1692,20 @@ function auditRead(user, table, rows) {
   });
 }
 
-export async function runQuery(user, body) {
+export async function runQuery(user, body, context = {}) {
   const op = body?.op || "select";
-  if ((body?.table === "profiles" || body?.table === "pending_invites") && op !== "select") {
-    await ensureEmployeeDirectory();
-  }
-  try {
-    return await withUser(user, (client) => tx.run(client, () => executeQuery(user, body)));
-  } catch (error) {
-    if (rlsDenied(error)) throw denied("Accès refusé.");
-    throw error;
-  }
+  const tab = auditPageLabel(context?.module);
+  return auditWrite.run({ tab }, async () => {
+    if ((body?.table === "profiles" || body?.table === "pending_invites") && op !== "select") {
+      await ensureEmployeeDirectory();
+    }
+    try {
+      return await withUser(user, (client) => tx.run(client, () => executeQuery(user, body)));
+    } catch (error) {
+      if (rlsDenied(error)) throw denied("Accès refusé.");
+      throw error;
+    }
+  });
 }
 
 const QUERY_OPS = new Set(["select", "insert", "update", "delete", "upsert"]);

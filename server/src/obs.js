@@ -64,6 +64,13 @@ export const MODULE_LABELS = Object.freeze({
 });
 
 const MODULE_IDS = new Set(Object.keys(MODULE_LABELS));
+
+export function auditPageLabel(moduleId) {
+  const id = String(moduleId || "").trim().toLowerCase();
+  if (!id || id === "autre") return "";
+  if (id === "bank") return "Informations bancaires";
+  return MODULE_LABELS[id] || "";
+}
 const TABLE_MODULE = Object.freeze({
   leave_requests: "leave",
   attestation_requests: "attestations",
