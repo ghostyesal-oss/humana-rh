@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h153";
+const PAGE_MODULE_REV = "h155";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -3009,6 +3009,7 @@ function delayKindReviewed(userId, dayKey, delayKind) {
 }
 
 function delayDayAwaitingReview(userId, dayKey, stats) {
+  if (stats?.abMissingHoursCredit) return false;
   const startPending = Number(stats?.startDelayMin) > 0 && !delayKindReviewed(userId, dayKey, "start");
   const lunchPending = Number(stats?.lunchDelayMin) > 0 && !delayKindReviewed(userId, dayKey, "lunch");
   return startPending || lunchPending;
@@ -3059,6 +3060,7 @@ function countPendingDelays() {
 function formatDelayCell(userId, dayKey, delayMin, canManage, stats) {
   if (!delayMin) return "—";
   const minutes = `${delayMin} min`;
+  if (stats?.abMissingHoursCredit) return minutes;
   if (stats && delayDayAwaitingReview(userId, dayKey, stats)) {
     if (canManage) return `${minutes} ${badge("A valider")}`;
     return minutes;
@@ -3200,6 +3202,7 @@ function collectDelayInboxItems(dailyRows, range, canReview = canRectifyCollabor
     if (!canReview(row.userId)) return;
     const profile = profileById(row.userId) || { full_name: row.name, id: row.userId };
     if (adminVacationInternalDay(profile, row)) return;
+    if (row?.abMissingHoursCredit) return;
     const stats = analyzeWorkedDay(row, profile);
     if (stats.startDelayMin > 0) pushItem(row, profile, stats, "start", delayCorrectionForDay(row.userId, row.dayKey, "start"));
     if (stats.lunchDelayMin > 0) pushItem(row, profile, stats, "lunch", delayCorrectionForDay(row.userId, row.dayKey, "lunch"));
@@ -4222,14 +4225,20 @@ function summarizeTeamPunchesByUser(punches, profiles, startStr, endStr) {
   return profiles.map((profile) => {
     const userPunches = byUser.get(profile.id) || [];
     let workedMs = computeWorkedMsInRange(userPunches, startStr, endStr, profile);
+    const punchedDays = new Set(userPunches.map((punch) => companyDateKey(punch.time)).filter(Boolean));
     if (isAdminVacationProfile(profile)) {
-      const punchedDays = new Set(userPunches.map((punch) => companyDateKey(punch.time)).filter(Boolean));
       eachDateKey(startStr, endStr, (dayKey) => {
         if (punchedDays.has(dayKey)) return;
         if (!shouldCreditAdminVacationDay(profile, dayKey, null)) return;
         workedMs += (Number(getActiveShift(profile, dayKey).plannedHours) || 8) * 3600000;
       });
     }
+    eachDateKey(startStr, endStr, (dayKey) => {
+      if (punchedDays.has(dayKey)) return;
+      if (shouldCreditAdminVacationDay(profile, dayKey, null)) return;
+      if (!shouldCreditAbMissingHoursDay(profile, dayKey, null)) return;
+      workedMs += abMissingHoursCreditMs(profile, dayKey);
+    });
     return {
       profile,
       punchCount: userPunches.length,
@@ -4308,7 +4317,12 @@ function summarizeTeamPunchesByDay(teamPunchesRows, startStr, endStr) {
         managerName: getManagerNameForProfile(entry.userId)
       };
     });
-  return appendAdminVacationCreditDays(summarized, teamPunchesRows, startStr, endStr)
+  return appendAbMissingHoursCreditDays(
+    appendAdminVacationCreditDays(summarized, teamPunchesRows, startStr, endStr),
+    teamPunchesRows,
+    startStr,
+    endStr
+  )
     .sort((a, b) => {
       const dayCmp = b.dayKey.localeCompare(a.dayKey);
       if (dayCmp !== 0) return dayCmp;
@@ -8567,14 +8581,17 @@ function computeWorkedHours(punches, profile = appData.profile) {
     week: sumFrom(weekStart),
     month: sumFrom(monthStart)
   };
-  if (!isAdminVacationProfile(profile)) return totals;
   const punchedDays = new Set((punches || []).map((punch) => companyDateKey(punch.time || punch.punched_at)).filter(Boolean));
   const addCredit = (fromDate) => {
     let extra = 0;
     eachDateKey(toDateKey(fromDate), companyDateKey(), (dayKey) => {
       if (punchedDays.has(dayKey)) return;
-      if (!shouldCreditAdminVacationDay(profile, dayKey, null)) return;
-      extra += (Number(getActiveShift(profile, dayKey).plannedHours) || 8) * 3600000;
+      if (isAdminVacationProfile(profile) && shouldCreditAdminVacationDay(profile, dayKey, null)) {
+        extra += (Number(getActiveShift(profile, dayKey).plannedHours) || 8) * 3600000;
+        return;
+      }
+      if (!shouldCreditAbMissingHoursDay(profile, dayKey, null)) return;
+      extra += abMissingHoursCreditMs(profile, dayKey);
     });
     return extra;
   };
@@ -10638,6 +10655,7 @@ function ownDelayChoices() {
     punched_at: punch.time || punch.punched_at
   }));
   return summarizeTeamPunchesByDay(punches, toDateKey(startDate), end)
+    .filter((row) => !row.abMissingHoursCredit)
     .map((row) => {
       const stats = analyzeWorkedDay({ ...row, userId }, profile);
       const kinds = [];
@@ -12679,6 +12697,7 @@ function edsBucketForLeave(type) {
 
 function earlyLeaveMinutes(row, profile) {
   if (row?.adminVacationCredit) return 0;
+  if (row?.abMissingHoursCredit) return Math.max(0, Number(row.abEarlyMin) || 0);
   if (!row.endTime) return 0;
   const importedHours = importedPlannedHours(profile?.id || row.userId, row.dayKey);
   if (importedHours === 0) return 0;
@@ -15462,7 +15481,8 @@ function buildPlanningModel(options = {}) {
         ? planningSlotsPlannedHours(slots, profile.id, dayKey)
         : null;
       const plannedAbsence = Boolean(slots && slots.some((item) => PLANNING_ABSENCE_CODES.has(item.kind)));
-      const dayRow = dailyByKey.get(`${profile.id}|${dayKey}`) || null;
+      const storedDayRow = dailyByKey.get(`${profile.id}|${dayKey}`) || null;
+      const dayRow = storedDayRow?.abMissingHoursCredit ? null : storedDayRow;
       const weekend = isWeekendDate(parseLocalDate(dayKey));
       const holiday = isHolidayKey(dayKey, profile);
       const working = holiday ? false : (plannedHours == null ? isWorkingDayKey(dayKey, profile) : (plannedHours > 0 || plannedAbsence));
@@ -15543,6 +15563,23 @@ function buildPlanningModel(options = {}) {
         gapAgents.missing.add(profile.id);
         codes.push("AB");
       }
+      if (storedDayRow?.abMissingHoursCredit) {
+        const credited = analyzeWorkedDay(storedDayRow, profile);
+        notes.push(`${formatDuration(credited.realizedMs)} travaillées`);
+        if (credited.delayMin > 0) {
+          codes.push("RE");
+          notes.push(`Retard ${credited.delayMin} min`);
+          logs.push({ dayKey, name: profile.full_name, kind: "RE", detail: `${credited.delayMin} min`, source: "écart" });
+          gapAgents.delay.add(profile.id);
+        }
+        const early = earlyLeaveMinutes(storedDayRow, profile);
+        if (!flexible && early > 0) {
+          codes.push("DP");
+          notes.push(`Départ ${early} min`);
+          logs.push({ dayKey, name: profile.full_name, kind: "DP", detail: `${early} min`, source: "écart" });
+          gapAgents.early.add(profile.id);
+        }
+      }
       const uniqueCodes = [...new Set(codes)];
       const leaveAbsence = uniqueCodes.some((code) => (
         PLANNING_ABSENCE_CODES.has(code) && code !== "FER" && code !== "DE"
@@ -15553,7 +15590,7 @@ function buildPlanningModel(options = {}) {
       const unjustifiedPending = !weekend && !planningPunchesPending && isUnjustifiedAbsenceDay(profile, dayKey, {
         slots: slots || null,
         dayLeaves,
-        dayRow
+        dayRow: storedDayRow
       });
       if (unjustifiedPending) {
         notes.push("Absence injustifiée");
@@ -17135,6 +17172,144 @@ function planningDayKindDefault(slots, cellCodes) {
   return fromCell || "PR";
 }
 
+function planningDayPunchRow(userId, dayKey) {
+  const daily = summarizeTeamPunchesByDay(getReportPunches(), dayKey, dayKey);
+  return daily.find((row) => row.userId === userId && row.dayKey === dayKey && !row.abMissingHoursCredit) || null;
+}
+
+function planningDayPresenceKind(slots) {
+  const presence = (slots || []).find((item) => {
+    const kind = String(item.kind || "").toUpperCase();
+    return kind === "PR" || kind === "TT";
+  });
+  if (presence) return String(presence.kind).toUpperCase();
+  if ((slots || []).some((item) => /t[ée]l[ée]travail/i.test(String(item.location || "")))) return "TT";
+  return "PR";
+}
+
+function planningDayLeaveDeparts(userId, dayKey) {
+  return getPlanningLeaves().filter((item) => {
+    const owner = item.user_id || item.userId;
+    return owner === userId && leaveCoversPlanningDay(item, dayKey) && planningLeaveCode(item.type) === "DP";
+  });
+}
+
+function planningDayDepartState(userId, dayKey) {
+  const profile = profileById(userId);
+  const slots = planningDaySlots(userId, dayKey);
+  const shift = getActiveShift(profile, dayKey);
+  const expectedEnd = normalizeHhmm(shift?.earliestEnd || shift?.end || "17:00", "17:00");
+  const planned = planningSlotsHaveDepart(slots);
+  const plannedTime = planningDepartTimeFromSlots(slots);
+  const dayRow = planningDayPunchRow(userId, dayKey);
+  const punchOut = dayRow?.endTime ? formatTime(dayRow.endTime) : "";
+  const flexible = Boolean(shift?.flexible);
+  const earlyMin = dayRow && !flexible ? earlyLeaveMinutes(dayRow, profile) : 0;
+  const leaves = planningDayLeaveDeparts(userId, dayKey);
+  const punch = earlyMin > 0;
+  const currentTime = (punch && punchOut) || plannedTime || punchOut || "";
+  return {
+    planned,
+    plannedTime,
+    punch,
+    punchOut,
+    earlyMin,
+    expectedEnd,
+    leaves,
+    currentTime,
+    active: planned || punch || leaves.length > 0,
+    canFixPunch: punch && canReviewDelay(userId),
+    canFixPlan: planned && canImportPlanning()
+  };
+}
+
+function planningDepartMotif(note, cancel) {
+  const typed = sanitizePunchReason(note);
+  if (typed.length >= 4) return typed;
+  return cancel ? "Annulation du départ depuis le planning" : "Correction du départ depuis le planning";
+}
+
+function renderPlanningDepartReview(userId, dayKey) {
+  const state = planningDayDepartState(userId, dayKey);
+  if (!state.active) return "";
+  const bits = [];
+  if (state.punch) bits.push(`sortie pointée à ${state.punchOut || "—"}`);
+  if (state.planned) bits.push(`départ planifié à ${state.plannedTime || "—"}`);
+  if (state.leaves.length) bits.push("demande de départ anticipé");
+  const canAct = state.canFixPunch || state.canFixPlan;
+  return `
+      <section class="planning-depart-review" data-planning-depart-review>
+        <p class="data-note">Départ anticipé : ${escapeHtml(bits.join(" · "))}. Fin prévue ${escapeHtml(state.expectedEnd)}${state.earlyMin ? ` · ${state.earlyMin} min` : ""}.</p>
+        ${canAct ? `
+        <label>
+          Heure de départ
+          <input type="time" name="depart_fix" step="60" value="${escapeHtml(state.currentTime || "16:00")}">
+        </label>
+        <div class="punch-rectify-actions">
+          <button type="button" class="outline-button" data-planning-depart-cancel>Annuler le départ</button>
+          <button type="button" class="primary" data-planning-depart-correct>Corriger le départ</button>
+        </div>` : `<p class="data-note">La correction du départ est réservée au manager, au traffic manager, au resource manager ou au RH.</p>`}
+      </section>`;
+}
+
+async function applyPlanningDepartChange({ userId, dayKey, departTime, cancel, note }) {
+  const state = planningDayDepartState(userId, dayKey);
+  if (!state.active) throw new Error("Aucun départ anticipé à corriger pour cette journée.");
+  const nextTime = cancel ? state.expectedEnd : normalizeHhmm(departTime, "");
+  if (!cancel && !nextTime) throw new Error("Indiquez l'heure de départ.");
+  const profile = profileById(userId);
+  const shift = getActiveShift(profile, dayKey);
+  if (!cancel && !(planningHoursUntilEnd(nextTime, shift) > 0)) {
+    throw new Error("L'heure de départ doit être après le début de la vacation.");
+  }
+  const endsOnTime = minutesFromHhmm(nextTime) >= minutesFromHhmm(state.expectedEnd);
+  const clearPlan = Boolean(cancel || endsOnTime);
+  if (state.punch) {
+    if (!canReviewDelay(userId)) {
+      throw new Error("Seul le manager, le traffic manager, le resource manager ou le RH peut rectifier le départ pointé.");
+    }
+    const existing = await loadPunchesForUserDay(userId, dayKey);
+    const times = currentPunchTimesForDay(existing);
+    if (times.out !== nextTime) {
+      await rectifyCollaboratorPunchDay({
+        userId,
+        dayKey,
+        times: { ...times, out: nextTime },
+        reason: planningDepartMotif(note, cancel || endsOnTime)
+      });
+    }
+  }
+  if (state.planned && canImportPlanning()) {
+    if (clearPlan) {
+      await applyPlanningDayChange({
+        userId,
+        dayKey,
+        kind: planningDayPresenceKind(planningDaySlots(userId, dayKey)),
+        coverage: "day",
+        note: ""
+      });
+    } else if (nextTime !== state.plannedTime) {
+      await applyPlanningDayChange({
+        userId,
+        dayKey,
+        kind: "DP",
+        coverage: "day",
+        departTime: nextTime,
+        note: planningUserNoteFromSlots(planningDaySlots(userId, dayKey))
+      });
+    }
+  } else if (state.planned && !state.punch) {
+    throw new Error("Seul un manager, un traffic manager ou un administrateur peut modifier une journée.");
+  }
+  if (state.leaves.length && !state.punch && !state.planned) {
+    throw new Error("Ce départ vient d'une demande. Traitez-la dans Congés ou Demande RH.");
+  }
+  const name = profile?.full_name || "Collaborateur";
+  planningState.importNotice = (cancel || endsOnTime)
+    ? `Départ anticipé annulé pour ${name} le ${formatDate(dayKey)}.`
+    : `Départ corrigé pour ${name} le ${formatDate(dayKey)} à ${nextTime}.`;
+}
+
 function openPlanningDayDialog(userId, dayKey) {
   if (!userId || !dayKey) return;
   closePlanningDayDialog();
@@ -17147,6 +17322,7 @@ function openPlanningDayDialog(userId, dayKey) {
   const departTime = planningDepartTimeFromSlots(slots) || "16:00";
   const current = planningDaySlotSummary(slots);
   const userNote = planningUserNoteFromSlots(slots);
+  const departReview = renderPlanningDepartReview(userId, dayKey);
   const overlay = document.createElement("div");
   overlay.id = "planning-day-overlay";
   overlay.className = "punch-rectify-overlay";
@@ -17159,6 +17335,7 @@ function openPlanningDayDialog(userId, dayKey) {
       <p class="hierarchy-meta">${escapeHtml(profile?.full_name || "Collaborateur")} · ${escapeHtml(formatDate(dayKey))}</p>
       <p class="data-note">${escapeHtml(current)}</p>
       <p class="data-note">${editor.label ? escapeHtml(editor.label) : "Aucun changement manuel enregistré pour cette journée."}</p>
+      ${departReview}
       ${canEdit ? "" : renderManualDelayBlock(userId, dayKey)}
       ${canEdit ? `
       <label>
@@ -17211,6 +17388,28 @@ function openPlanningDayDialog(userId, dayKey) {
       await applyPlanningDayChange({ userId, dayKey, clear: true });
       closePlanningDayDialog();
     });
+  });
+  const runDepartChange = (cancel) => {
+    const raw = String(overlay.querySelector("[name='depart_fix']")?.value || "").trim();
+    const match = raw.match(/^(\d{1,2}:\d{2})(?::\d{2})?$/);
+    const nextTime = match ? normalizeHhmm(match[1], "") : "";
+    if (!cancel && !nextTime) {
+      alert("Indiquez l'heure de départ.");
+      overlay.querySelector("[name='depart_fix']")?.focus();
+      return;
+    }
+    const note = overlay.querySelector("[name='note']")?.value || "";
+    withAction(async () => {
+      await applyPlanningDepartChange({ userId, dayKey, departTime: nextTime, cancel, note });
+      closePlanningDayDialog();
+    });
+  };
+  overlay.querySelector("[data-planning-depart-cancel]")?.addEventListener("click", () => {
+    if (!window.confirm("Annuler le départ anticipé de cette journée ?")) return;
+    runDepartChange(true);
+  });
+  overlay.querySelector("[data-planning-depart-correct]")?.addEventListener("click", () => {
+    runDepartChange(false);
   });
   overlay.querySelector("#planning-day-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -21094,6 +21293,151 @@ function appendAdminVacationCreditDays(dailyRows, teamPunchesRows, startStr, end
   return rows;
 }
 
+const PLANNING_AB_CREDIT_UNTIL = "2026-12-22";
+const PLANNING_AB_CREDIT_HOURS = 8;
+
+function planningAbDayContext(profile, dayKey, options = {}) {
+  const key = String(dayKey || "").slice(0, 10);
+  let slots = options.slots;
+  if (slots === undefined) {
+    const found = planningDaySlots(profile?.id, key);
+    slots = found.length ? found : null;
+  } else if (Array.isArray(slots) && !slots.length) {
+    slots = null;
+  }
+  const plannedHours = slots ? planningSlotsPlannedHours(slots, profile?.id, key) : null;
+  const plannedAbsence = Boolean(slots && slots.some((item) => PLANNING_ABSENCE_CODES.has(item.kind)));
+  const weekend = isWeekendDate(parseLocalDate(key));
+  const holiday = Boolean(isHolidayKey(key, profile));
+  const working = holiday ? false : (plannedHours == null ? isWorkingDayKey(key, profile) : (plannedHours > 0 || plannedAbsence));
+  const dayLeaves = options.dayLeaves !== undefined
+    ? options.dayLeaves
+    : (weekend ? [] : getPlanningLeaves().filter((item) => (
+      (item.userId || item.user_id) === profile?.id && leaveCoversPlanningDay(item, key)
+    )));
+  return { key, slots, plannedHours, plannedAbsence, weekend, holiday, working, dayLeaves };
+}
+
+function isHourGapLeave(item) {
+  const bucket = edsBucketForLeave(item?.type || item?.leave_type);
+  return bucket === "late" || bucket === "early";
+}
+
+function isPlanningAbMissingHoursDay(profile, dayKey, options = {}) {
+  if (!profile?.id || !profileActiveOnDay(profile, dayKey)) return false;
+  const ctx = planningAbDayContext(profile, dayKey, options);
+  const blockingLeaves = (ctx.dayLeaves || []).filter((item) => !isHourGapLeave(item));
+  if (!ctx.working || blockingLeaves.length || ctx.plannedAbsence) return false;
+  if (ctx.slots && ctx.plannedHours > 0) return false;
+  if (Object.prototype.hasOwnProperty.call(options, "dayRow")) {
+    if (options.dayRow && !options.dayRow.abMissingHoursCredit && ((options.dayRow.punches || []).length || Number(options.dayRow.workedMs) > 0)) return false;
+  } else if (hasPunchOnPlanningDay(profile.id, ctx.key)) {
+    return false;
+  }
+  return true;
+}
+
+function abMissingHoursGapMinutes(profile, dayKey, dayRow = null) {
+  const slots = planningDaySlots(profile?.id, dayKey);
+  const leaves = getPlanningLeaves().filter((item) => (
+    (item.userId || item.user_id) === profile?.id && leaveCoversPlanningDay(item, dayKey)
+  ));
+  const leaveDelayHours = leaves
+    .filter((item) => edsBucketForLeave(item.type) === "late")
+    .reduce((sum, item) => sum + edsLeaveHours(item), 0);
+  const leaveEarlyHours = leaves
+    .filter((item) => edsBucketForLeave(item.type) === "early")
+    .reduce((sum, item) => sum + edsLeaveHours(item), 0);
+  let delayMin = 0;
+  let earlyMin = 0;
+  if (leaveDelayHours > 0) delayMin = Math.round(leaveDelayHours * 60);
+  else if (dayRow && (dayRow.punches || []).length) delayMin = Math.max(0, Number(analyzeWorkedDay(dayRow, profile).delayMin) || 0);
+  else delayMin = Math.round(slotHoursOfKind(slots, "RE") * 60);
+  if (leaveEarlyHours > 0) earlyMin = Math.round(leaveEarlyHours * 60);
+  else if (dayRow && (dayRow.punches || []).length) earlyMin = Math.max(0, Number(earlyLeaveMinutes(dayRow, profile)) || 0);
+  else earlyMin = Math.round(planningDayDepartGapHours(profile, dayKey, slots) * 60);
+  return { delayMin: Math.max(0, delayMin), earlyMin: Math.max(0, earlyMin) };
+}
+
+function shouldCreditAbMissingHoursDay(profile, dayKey, dayRow, leavesByUser) {
+  if (planningPunchesPending) return false;
+  const key = String(dayKey || "").slice(0, 10);
+  if (!key || key > PLANNING_AB_CREDIT_UNTIL) return false;
+  const today = companyDateKey();
+  if (key > today) return false;
+  if (key === today && companyMinutesOfDay(new Date()) < minutesFromHhmm(getActiveShift(profile, key).end)) return false;
+  const dayLeaves = leavesByUser ? leavesForIndexedDay(leavesByUser, profile.id, key) : undefined;
+  return isPlanningAbMissingHoursDay(profile, key, { dayRow, dayLeaves });
+}
+
+function abMissingHoursCreditMs(profile, dayKey, dayRow = null) {
+  const gaps = abMissingHoursGapMinutes(profile, dayKey, dayRow);
+  return Math.max(0, PLANNING_AB_CREDIT_HOURS * 3600000 - (gaps.delayMin + gaps.earlyMin) * 60000);
+}
+
+function abMissingHoursCreditRow(profile, dayKey) {
+  const gaps = abMissingHoursGapMinutes(profile, dayKey, null);
+  const workedMs = Math.max(0, PLANNING_AB_CREDIT_HOURS * 3600000 - (gaps.delayMin + gaps.earlyMin) * 60000);
+  return {
+    userId: profile.id,
+    name: profile.full_name,
+    email: profile.email,
+    dayKey,
+    punches: [],
+    startTime: null,
+    endTime: null,
+    autoOut: false,
+    breakDurationMs: 0,
+    workedMs,
+    workLocation: "",
+    isDayClosed: true,
+    hasStarted: true,
+    isToday: dayKey === companyDateKey(),
+    matricule: getProfileMatricule(profile.id),
+    managerName: getManagerNameForProfile(profile.id),
+    abMissingHoursCredit: true,
+    abDelayMin: gaps.delayMin,
+    abEarlyMin: gaps.earlyMin
+  };
+}
+
+function abMissingHoursCreditProfiles(teamPunchesRows) {
+  const ids = new Set();
+  const add = (profile) => {
+    if (profile?.id) ids.add(profile.id);
+  };
+  add(appData.profile);
+  (appData.orgProfiles || []).forEach(add);
+  (getTeamPunchProfiles() || []).forEach(add);
+  (getReportProfiles() || []).forEach(add);
+  (teamPunchesRows || []).forEach((row) => {
+    const userId = row?.user_id || row?.userId;
+    if (userId) ids.add(userId);
+  });
+  return [...ids]
+    .map((id) => profileById(id) || (appData.profile?.id === id ? appData.profile : null))
+    .filter(Boolean);
+}
+
+function appendAbMissingHoursCreditDays(dailyRows, teamPunchesRows, startStr, endStr) {
+  const rows = [...(dailyRows || [])];
+  if (planningPunchesPending) return rows;
+  const until = endStr < PLANNING_AB_CREDIT_UNTIL ? endStr : PLANNING_AB_CREDIT_UNTIL;
+  if (!startStr || startStr > until) return rows;
+  const existing = new Set(rows.map((row) => `${row.userId}|${row.dayKey}`));
+  const leavesByUser = indexLeavesByUser(getPlanningLeaves());
+  abMissingHoursCreditProfiles(teamPunchesRows).forEach((profile) => {
+    eachDateKey(startStr, until, (dayKey) => {
+      const key = `${profile.id}|${dayKey}`;
+      if (existing.has(key)) return;
+      if (!shouldCreditAbMissingHoursDay(profile, dayKey, null, leavesByUser)) return;
+      rows.push(abMissingHoursCreditRow(profile, dayKey));
+      existing.add(key);
+    });
+  });
+  return rows;
+}
+
 function analyzeWorkedDay(row, profile) {
   const dayKey = row.dayKey;
   const shift = getActiveShift(profile, dayKey);
@@ -21103,14 +21447,19 @@ function analyzeWorkedDay(row, profile) {
     : importedHours;
   const plannedMs = plannedHours * 3600000;
   const adminInternal = adminVacationInternalDay(profile, row);
-  const realizedMs = adminInternal && row?.adminVacationCredit
-    ? (Number(shift.plannedHours) || 8) * 3600000
-    : (row.workedMs || 0);
+  const abCredit = Boolean(row?.abMissingHoursCredit);
+  const realizedMs = abCredit
+    ? Math.max(0, Number(row.workedMs) || 0)
+    : adminInternal && row?.adminVacationCredit
+      ? (Number(shift.plannedHours) || 8) * 3600000
+      : (row.workedMs || 0);
   const startMin = row.startTime ? Math.floor(companyMinutesOfDay(row.startTime)) : null;
   const shiftStart = shiftArrivalLimitMin(shift);
-  const startDelayMin = adminInternal || plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - shiftStart);
+  const startDelayMin = abCredit
+    ? Math.max(0, Number(row.abDelayMin) || 0)
+    : adminInternal || plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - shiftStart);
   const breakMin = Math.round((Number(row.breakDurationMs) || 0) / 60000);
-  const lunchDelayMin = adminInternal || plannedMs <= 0 ? 0 : Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
+  const lunchDelayMin = abCredit || adminInternal || plannedMs <= 0 ? 0 : Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
   const delayMin = startDelayMin + lunchDelayMin;
   const missingMs = Math.max(0, plannedMs - realizedMs);
   const extraMs = Math.max(0, realizedMs - plannedMs);
@@ -21125,7 +21474,8 @@ function analyzeWorkedDay(row, profile) {
     missingMs,
     extraMs,
     payableOtMs,
-    shift
+    shift,
+    abMissingHoursCredit: abCredit
   };
 }
 

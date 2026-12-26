@@ -5255,6 +5255,19 @@ tbody tr:hover td { background: var(--surface-2); }
   display: none;
 }
 
+.planning-depart-review {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line, rgba(15, 23, 42, 0.08));
+  border-radius: var(--radius);
+  background: var(--surface-2, var(--surface));
+}
+
+.planning-depart-review .punch-rectify-actions {
+  margin: 0;
+}
+
 .punch-rectify-card textarea {
   width: 100%;
   min-height: 140px;
