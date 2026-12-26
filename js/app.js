@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h155";
+const PAGE_MODULE_REV = "h156";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -15558,13 +15558,18 @@ function buildPlanningModel(options = {}) {
           codes.push(slots.some((item) => item.kind === "TT") ? "TT" : "PR");
         }
       } else if (working && !dayLeaves.length && !plannedAbsence) {
-        notes.push("Horaires non renseignés");
-        logs.push({ dayKey, name: profile.full_name, kind: "AB", detail: "Journée travaillée sans horaires renseignés, ni demande", source: "écart" });
-        gapAgents.missing.add(profile.id);
-        codes.push("AB");
+        if (storedDayRow?.abMissingHoursCredit) {
+          codes.push("PR");
+        } else {
+          notes.push("Horaires non renseignés");
+          logs.push({ dayKey, name: profile.full_name, kind: "AB", detail: "Journée travaillée sans horaires renseignés, ni demande", source: "écart" });
+          gapAgents.missing.add(profile.id);
+          codes.push("AB");
+        }
       }
       if (storedDayRow?.abMissingHoursCredit) {
         const credited = analyzeWorkedDay(storedDayRow, profile);
+        if (!codes.includes("PR") && !codes.includes("TT")) codes.push("PR");
         notes.push(`${formatDuration(credited.realizedMs)} travaillées`);
         if (credited.delayMin > 0) {
           codes.push("RE");
