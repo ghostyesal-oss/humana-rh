@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h156";
+const PAGE_MODULE_REV = "h157";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -3526,6 +3526,98 @@ function currentPunchTimesForDay(rows) {
   return times;
 }
 
+function punchRowUserId(row) {
+  return row?.user_id || row?.userId || "";
+}
+
+function punchRowDayKey(row) {
+  const normalized = normalizeTeamPunchRow({
+    ...row,
+    user_id: punchRowUserId(row),
+    punch_type: row?.punch_type || row?.type,
+    punched_at: row?.punched_at || row?.time
+  });
+  return normalized.punchDate || (normalized.time ? companyDateKey(normalized.time) : "");
+}
+
+function punchesForUserDay(userId, dayKey, sourceRows) {
+  const seen = new Set();
+  const rows = [];
+  (sourceRows || []).forEach((row) => {
+    if (punchRowUserId(row) !== userId) return;
+    if (punchRowDayKey(row) !== dayKey) return;
+    const key = row?.id || `${userId}|${row?.punch_type || row?.type}|${row?.punched_at || row?.time}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push(row);
+  });
+  return rows;
+}
+
+function localPunchesForUserDay(userId, dayKey) {
+  return punchesForUserDay(userId, dayKey, [
+    ...(appData.teamPunches || []),
+    ...(appData.punches || []),
+    ...(getReportPunches() || [])
+  ]);
+}
+
+function dailyPunchRowForUserDay(userId, dayKey) {
+  return summarizeTeamPunchesByDay(getReportPunches(), dayKey, dayKey)
+    .find((row) => row.userId === userId && row.dayKey === dayKey) || null;
+}
+
+function rectifyTimesForDay(userId, dayKey, punchRows) {
+  const times = currentPunchTimesForDay(punchRows);
+  if (times.in || times.out || times.break_start || times.break_end) return times;
+  const daily = dailyPunchRowForUserDay(userId, dayKey);
+  const fromDaily = currentPunchTimesForDay(daily?.punches || []);
+  if (fromDaily.in || fromDaily.out || fromDaily.break_start || fromDaily.break_end) return fromDaily;
+  if (daily?.startTime) times.in = formatTime(daily.startTime);
+  if (daily?.endTime) times.out = formatTime(daily.endTime);
+  if (times.in || times.out) return times;
+  if (daily?.abMissingHoursCredit || daily?.adminVacationCredit) {
+    const shift = getActiveShift(profileById(userId), dayKey);
+    times.in = shift.start || "";
+    times.out = shift.end || "";
+    times.break_start = shift.lunchFrom || "";
+    times.break_end = shift.lunchTo || "";
+  }
+  return times;
+}
+
+function rectifyHoursDoneText(userId, dayKey, times) {
+  const daily = dailyPunchRowForUserDay(userId, dayKey);
+  const profile = profileById(userId) || {};
+  const stats = daily ? analyzeWorkedDay(daily, profile) : null;
+  const bits = [
+    times.in ? `entrée ${times.in}` : "",
+    times.break_start && times.break_end ? `pause ${times.break_start}–${times.break_end}` : "",
+    times.out ? `sortie ${times.out}` : "",
+    stats?.realizedMs ? `durée ${formatDuration(stats.realizedMs)}` : ""
+  ].filter(Boolean);
+  return bits.length ? bits.join(" · ") : "Aucune heure enregistrée pour cette journée.";
+}
+
+function rectifyTimeFields(kind, label, value) {
+  const [hour, minute] = String(parseHhmm(value) || "").split(":");
+  return `
+    <label>${label}
+      <span class="time-24">
+        ${time24Select(`${kind}_hour`, "Heure", 23, false, hour || "")}
+        <span aria-hidden="true">:</span>
+        ${time24Select(`${kind}_minute`, "Minute", 59, false, minute || "")}
+      </span>
+    </label>`;
+}
+
+function rectifyTimeFromForm(data, kind) {
+  const hour = String(data.get(`${kind}_hour`) || "");
+  const minute = String(data.get(`${kind}_minute`) || "");
+  if (!hour || !minute) return "";
+  return parseHhmm(`${hour}:${minute}`);
+}
+
 function assertPunchTimesOrder(times) {
   const sequence = ["in", "break_start", "break_end", "out"]
     .map((kind) => ({ kind, minutes: hhmmToMinutes(times[kind]) }))
@@ -3539,10 +3631,7 @@ function assertPunchTimesOrder(times) {
 
 async function loadPunchesForUserDay(userId, dayKey) {
   if (!usesDatabase()) {
-    return (appData.teamPunches || []).filter((row) => {
-      const normalized = normalizeTeamPunchRow(row);
-      return normalized.userId === userId && normalized.punchDate === dayKey;
-    });
+    return localPunchesForUserDay(userId, dayKey);
   }
   const range = companyDayUtcRange(dayKey);
   if (!range) return [];
@@ -3795,10 +3884,7 @@ async function dayStatsFromPunches(userId, dayKey) {
 }
 
 function knownPunchTimesForDay(userId, dayKey) {
-  return currentPunchTimesForDay((appData.teamPunches || []).filter((row) => {
-    const normalized = normalizeTeamPunchRow(row);
-    return normalized.userId === userId && normalized.punchDate === dayKey;
-  }));
+  return rectifyTimesForDay(userId, dayKey, localPunchesForUserDay(userId, dayKey));
 }
 
 function manualDelayMinutes({ userId, dayKey, kind, time, breakStart }) {
@@ -3949,15 +4035,18 @@ function onPunchRectifyKeydown(event) {
   if (event.key === "Escape") closePunchRectifyDialog();
 }
 
-function openPunchRectifyDialog(userId, dayKey, preset = {}) {
+async function openPunchRectifyDialog(userId, dayKey, preset = {}) {
   if (!canReviewDelay(userId)) return;
   closePunchRectifyDialog();
   const profile = profileById(userId);
-  const rows = (appData.teamPunches || []).filter((row) => {
-    const normalized = normalizeTeamPunchRow(row);
-    return normalized.userId === userId && normalized.punchDate === dayKey;
-  });
-  const times = currentPunchTimesForDay(rows);
+  let rows = localPunchesForUserDay(userId, dayKey);
+  if (usesDatabase()) {
+    try {
+      const loaded = await loadPunchesForUserDay(userId, dayKey);
+      if (loaded.length) rows = loaded;
+    } catch (_) { /* garde les pointages déjà chargés */ }
+  }
+  const times = rectifyTimesForDay(userId, dayKey, rows);
   const punchKind = String(preset.punchKind || "");
   const requestedTime = parseHhmm(preset.requestedTime);
   if (punchKind && requestedTime && Object.prototype.hasOwnProperty.call(times, punchKind)) {
@@ -3975,14 +4064,15 @@ function openPunchRectifyDialog(userId, dayKey, preset = {}) {
     <form id="punch-rectify-form" class="punch-rectify-card">
       <h3 id="punch-rectify-title">Rectifier les horaires</h3>
       <p class="hierarchy-meta">${escapeHtml(profile?.full_name || "Collaborateur")} · ${escapeHtml(formatDate(dayKey))}</p>
+      <p class="data-note">Heures faites : ${escapeHtml(rectifyHoursDoneText(userId, dayKey, times))}</p>
       <p class="data-note">Utilisez cette correction lorsque le retard affiché n'est pas réel (oubli de badge, pause non enregistrée, heure erronée). Les heures EDS / retards sont recalculées.</p>
       <div class="form-row">
-        <label>Entrée <input type="time" name="in" value="${escapeHtml(times.in)}"></label>
-        <label>Sortie <input type="time" name="out" value="${escapeHtml(times.out)}"></label>
+        ${rectifyTimeFields("in", "Entrée", times.in)}
+        ${rectifyTimeFields("out", "Sortie", times.out)}
       </div>
       <div class="form-row">
-        <label>Début pause <input type="time" name="break_start" value="${escapeHtml(times.break_start)}"></label>
-        <label>Fin pause <input type="time" name="break_end" value="${escapeHtml(times.break_end)}"></label>
+        ${rectifyTimeFields("break_start", "Début pause", times.break_start)}
+        ${rectifyTimeFields("break_end", "Fin pause", times.break_end)}
       </div>
       <label class="popup-comment-field">
         Commentaire
@@ -4011,10 +4101,10 @@ function openPunchRectifyDialog(userId, dayKey, preset = {}) {
     withAction(async () => {
       const correctionId = String(data.get("correctionId") || "");
       const times = {
-        in: data.get("in"),
-        out: data.get("out"),
-        break_start: data.get("break_start"),
-        break_end: data.get("break_end")
+        in: rectifyTimeFromForm(data, "in"),
+        out: rectifyTimeFromForm(data, "out"),
+        break_start: rectifyTimeFromForm(data, "break_start"),
+        break_end: rectifyTimeFromForm(data, "break_end")
       };
       if (correctionId) {
         await rectifyFromCorrectionRequest({
@@ -15640,7 +15730,15 @@ function planningExportHours(value) {
   return (Math.round(number * 100) / 100).toFixed(2).replace(".", ",");
 }
 
+function canExportPlanning() {
+  return canViewPlanning() && !planningOwnView();
+}
+
 function exportPlanningCsv() {
+  if (!canExportPlanning()) {
+    alert("L'export du planning est réservé aux managers, au RH et à la Direction.");
+    return;
+  }
   const model = buildPlanningModel({ allRows: true });
   if (!model.rows.length) {
     alert("Aucun collaborateur à exporter pour ce planning.");
@@ -24775,6 +24873,7 @@ window.humanaStartDemo = function (persona) {
     canImportPlanning,
     canAssignPlanningMass,
     canGeneratePlanning,
+    canExportPlanning,
     renderRndOnsiteCalendar,
     canViewGlobal,
     canViewHrAlerts,

@@ -51,9 +51,9 @@
       ${gapPanels}
       ${onGrid ? H.tableSearchBar("planning", "Nom, prénom, matricule", "planning") : ""}
       ${onLog || onGaps ? ""
-        : `<div class="planning-export-bar" style="display:flex;justify-content:flex-end;margin:12px 0">
+        : `${ownPlanning ? "" : `<div class="planning-export-bar" style="display:flex;justify-content:flex-end;margin:12px 0">
             <button type="button" id="planning-export" class="outline-button">Exporter le planning</button>
-          </div>
+          </div>`}
           ${H.renderPlanningGrid(model)}
           ${H.renderRndOnsiteCalendar(model)}`}`;
   }
