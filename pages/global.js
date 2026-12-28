@@ -75,8 +75,8 @@
         ? `<article class="card"><p class="empty-state">Choisissez au moins une valeur dans la liste pour afficher les indicateurs.</p></article>`
             : `${H.renderGlobalKpiCards(data)}
       <div class="global-charts-grid" data-guide="global-charts">
-        ${H.renderGlobalDailyChart(data)}
-        ${H.renderGlobalDonut(data)}
+        ${H.renderGlobalWeeklyAbsenceChart(data)}
+        ${H.renderGlobalBuAbsenceChart(data)}
         ${H.renderGlobalTopDelays(data)}
         ${H.renderGlobalDepartments(data)}
       </div>

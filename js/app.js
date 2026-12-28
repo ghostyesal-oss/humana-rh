@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h157";
+const PAGE_MODULE_REV = "h158";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -17756,26 +17756,6 @@ function buildGlobalDashboardData() {
     cursor.setDate(cursor.getDate() + 1);
   }
 
-  const dailyBuckets = new Map();
-  daysWorking.forEach((key) => dailyBuckets.set(key, { workedMs: 0, plannedMs: 0, delayMin: 0, presentUsers: new Set() }));
-  rowsWithStats.forEach((item) => {
-    const key = item.row.dayKey;
-    if (!dailyBuckets.has(key)) dailyBuckets.set(key, { workedMs: 0, plannedMs: 0, delayMin: 0, presentUsers: new Set() });
-    const bucket = dailyBuckets.get(key);
-    bucket.workedMs += item.stats.realizedMs;
-    bucket.plannedMs += item.stats.plannedMs;
-    bucket.delayMin += item.stats.delayMin;
-    bucket.presentUsers.add(item.row.userId);
-  });
-
-  const locationCounts = { onsite: 0, remote: 0, unknown: 0 };
-  rowsWithStats.forEach((item) => {
-    const loc = resolveDailyRowWorkLocation(item.row);
-    if (loc === "onsite") locationCounts.onsite += 1;
-    else if (loc === "remote") locationCounts.remote += 1;
-    else locationCounts.unknown += 1;
-  });
-
   const byDelay = new Map();
   rowsWithStats.forEach((item) => {
     if (!item.stats.delayMin) return;
@@ -17799,8 +17779,14 @@ function buildGlobalDashboardData() {
     .sort((a, b) => b.workedMs - a.workedMs);
 
   const scopeUserIds = new Set(profiles.map((profile) => profile.id));
-  const absenceRows = buildGlobalAbsenceRows(profiles, range, spanDaily);
+  const weekBuckets = buildGlobalWeekBuckets(range);
+  const absenceRows = buildGlobalAbsenceRows(profiles, range, spanDaily, weekBuckets);
   const absenceRate = computeAbsenceRateFromRows(absenceRows);
+  const weeklyAbsence = [...weekBuckets.values()].map((bucket) => ({
+    ...bucket,
+    rate: bucket.plannedHours > 0 ? bucket.absHours / bucket.plannedHours : 0
+  }));
+  const buAbsence = buildGlobalBuAbsence(absenceRows);
 
   const correctionStats = (getPunchCorrections() || []).reduce((acc, item) => {
     const userId = gtaItemUserId(item);
@@ -17824,8 +17810,8 @@ function buildGlobalDashboardData() {
     totals,
     activeUsers: activeUserIds.size,
     daysCount: daysWorking.size,
-    dailyBuckets,
-    locationCounts,
+    weeklyAbsence,
+    buAbsence,
     topDelays,
     departmentRows,
     sampleSize: rowsWithStats.length,
@@ -17989,6 +17975,8 @@ function emptyGlobalAbsenceRow(profile) {
     matriculeRh: getProfileMatricule(profile.id),
     name: profile.full_name || "Collaborateur",
     department: profile.department || "",
+    bu: String(profile.division_name || "").trim(),
+    managerName: (profile.manager_id && profileById(profile.manager_id)?.full_name) || "",
     jobTitle: profile.job_title || "",
     absHours: 0,
     plannedHours: 0,
@@ -18007,7 +17995,54 @@ function emptyGlobalAbsenceRow(profile) {
   };
 }
 
-function buildGlobalAbsenceRows(profiles, range, dailyRows) {
+function globalWeekStartKey(dayKey) {
+  const date = parseLocalDate(dayKey);
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return toDateKey(date);
+}
+
+function buildGlobalWeekBuckets(range) {
+  const buckets = new Map();
+  const start = parseLocalDate(range.start);
+  const end = parseLocalDate(range.end);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return buckets;
+  const cursor = parseLocalDate(globalWeekStartKey(range.start));
+  while (cursor <= end) {
+    const key = toDateKey(cursor);
+    const sunday = new Date(cursor);
+    sunday.setDate(sunday.getDate() + 6);
+    const sundayKey = toDateKey(sunday);
+    buckets.set(key, {
+      key,
+      week: planningIsoWeek(cursor),
+      start: key < range.start ? range.start : key,
+      end: sundayKey > range.end ? range.end : sundayKey,
+      absHours: 0,
+      plannedHours: 0
+    });
+    cursor.setDate(cursor.getDate() + 7);
+  }
+  return buckets;
+}
+
+function buildGlobalBuAbsence(rows) {
+  const byBu = new Map();
+  (rows || []).forEach((row) => {
+    const label = row.bu || "Sans BU";
+    const key = label.toLocaleLowerCase("fr");
+    const entry = byBu.get(key) || { bu: label, absHours: 0, plannedHours: 0, headcount: 0 };
+    entry.absHours += Number(row.absHours) || 0;
+    entry.plannedHours += Number(row.plannedHours) || 0;
+    entry.headcount += 1;
+    byBu.set(key, entry);
+  });
+  return [...byBu.values()]
+    .filter((entry) => entry.plannedHours > 0)
+    .map((entry) => ({ ...entry, rate: entry.absHours / entry.plannedHours }))
+    .sort((a, b) => b.rate - a.rate || a.bu.localeCompare(b.bu, "fr"));
+}
+
+function buildGlobalAbsenceRows(profiles, range, dailyRows, weekBuckets = null) {
   const span = globalMetricsSpan(range);
   const leavesByUser = indexLeavesByUser(collectApprovedLeaves());
   const dailyMap = indexDailyPunches(dailyRows || summarizeTeamPunchesByDay(appData.teamPunches || [], span.start, span.end));
@@ -18108,6 +18143,13 @@ function buildGlobalAbsenceRows(profiles, range, dailyRows) {
       }
 
       if (inPrev) row.absM1Hours += dayJust + dayUnjust + dayEarly + dayDelay;
+      if (inPeriod && weekBuckets) {
+        const bucket = weekBuckets.get(globalWeekStartKey(dayKey));
+        if (bucket) {
+          bucket.plannedHours += rate.plannedHours;
+          bucket.absHours += dayJust + dayUnjust + dayEarly + dayDelay;
+        }
+      }
     }
     row.absHours = row.hJust + row.hUnjust + row.hEarly + row.hDelay;
     return row;
@@ -18217,100 +18259,72 @@ function renderGlobalKpiCards(data) {
     </section>`;
 }
 
-function renderGlobalDailyChart(data) {
-  const entries = [...data.dailyBuckets.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  if (!entries.length) {
-    return `<article class="card global-chart-card"><p class="empty-state">Aucune donnée sur cette période.</p></article>`;
-  }
-  const maxHours = Math.max(1, ...entries.map(([, b]) => b.workedMs / 3600000), ...entries.map(([, b]) => b.plannedMs / 3600000));
-  const width = 100;
-  const barGap = 0.6;
-  const colWidth = (width - barGap * (entries.length + 1)) / entries.length;
+function globalChartDayLabel(dayKey) {
+  return parseLocalDate(dayKey).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
+}
 
-  const bars = entries.map(([key, bucket], index) => {
-    const workedHours = bucket.workedMs / 3600000;
-    const plannedHours = bucket.plannedMs / 3600000;
-    const workedHeight = (workedHours / maxHours) * 100;
-    const plannedHeight = (plannedHours / maxHours) * 100;
-    const x = barGap + index * (colWidth + barGap);
-    const dayShort = new Date(`${key}T00:00:00`).toLocaleDateString("fr-FR", { day: "2-digit", month: "short" });
-    return `
-      <g class="global-bar-group" data-day="${key}">
-        <rect class="global-bar-planned" x="${x + colWidth * 0.15}" y="${100 - plannedHeight}" width="${colWidth * 0.7}" height="${plannedHeight}" rx="1"></rect>
-        <rect class="global-bar-worked" x="${x + colWidth * 0.15}" y="${100 - workedHeight}" width="${colWidth * 0.7}" height="${workedHeight}" rx="1"></rect>
-        <title>${dayShort} · réalisé ${workedHours.toFixed(1)} h / planifié ${plannedHours.toFixed(1)} h</title>
-      </g>`;
-  }).join("");
-
-  const labelStep = entries.length > 31 ? Math.max(1, Math.round(entries.length / 16)) : 1;
-  const labels = entries.map(([key], index) => {
-    if (index % labelStep !== 0 && index !== entries.length - 1) return "";
-    const x = barGap + index * (colWidth + barGap) + colWidth / 2;
-    const dayLabel = String(Number(String(key).slice(8, 10)) || "");
-    if (!dayLabel) return "";
-    return `<span class="global-bar-label" ${pctProps({ l: x })}>${dayLabel}</span>`;
-  }).join("");
-
-  return `
-    <article class="card global-chart-card">
+function renderGlobalWeeklyAbsenceChart(data) {
+  const weeks = (data.weeklyAbsence || []).filter((week) => week.plannedHours > 0);
+  const heading = `
       <div class="global-chart-heading">
         <div>
-          <h3>Charge journalière</h3>
-          <p>Heures réalisées vs planifiées sur la période.</p>
+          <h3>Absentéisme hebdomadaire</h3>
+          <p>Taux d'absentéisme par semaine sur la période.</p>
         </div>
-        <div class="global-legend">
-          <span class="global-legend-item"><i class="global-swatch global-swatch--planned"></i>Planifié</span>
-          <span class="global-legend-item"><i class="global-swatch global-swatch--worked"></i>Réalisé</span>
-        </div>
-      </div>
-      <div class="global-chart-wrap">
-        <svg class="global-chart-svg" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Charge journalière">
-          ${bars}
-        </svg>
-        <div class="global-chart-axis" aria-hidden="true">${labels}</div>
-      </div>
+      </div>`;
+  if (!weeks.length) {
+    return `<article class="card global-chart-card">${heading}<p class="empty-state">Aucune donnée sur cette période.</p></article>`;
+  }
+  const maxRate = Math.max(...weeks.map((week) => week.rate));
+  const scale = maxRate > 0 ? maxRate * 1.1 : 1;
+  const columns = weeks.map((week) => {
+    const pct = formatAbsPct(week.absHours, week.plannedHours);
+    const span = `${globalChartDayLabel(week.start)} – ${globalChartDayLabel(week.end)}`;
+    const detail = `Semaine ${week.week} (${span}) · ${pct} · ${formatAbsHours(week.absHours)} h d'absence / ${formatAbsHours(week.plannedHours)} h planifiées`;
+    const height = week.rate > 0 ? Math.max(2, (week.rate / scale) * 100) : 0;
+    return `
+      <li class="global-week-col" title="${escapeHtml(detail)}">
+        <strong class="global-week-value">${pct}</strong>
+        <div class="global-week-track"><span ${pctProps({ h: height })}></span></div>
+        <span class="global-week-label">S${week.week}</span>
+        <small>${span}</small>
+      </li>`;
+  }).join("");
+  return `
+    <article class="card global-chart-card">
+      ${heading}
+      <ul class="global-week-chart" tabindex="0" aria-label="Absentéisme hebdomadaire">${columns}</ul>
     </article>`;
 }
 
-function renderGlobalDonut(data) {
-  const total = data.locationCounts.onsite + data.locationCounts.remote + data.locationCounts.unknown;
-  if (!total) {
-    return `<article class="card global-donut-card"><p class="empty-state">Aucun lieu enregistré.</p></article>`;
+function renderGlobalBuAbsenceChart(data) {
+  const entries = data.buAbsence || [];
+  const heading = `
+      <div class="global-chart-heading">
+        <div>
+          <h3>Taux d'absentéisme par BU</h3>
+          <p>Taux de chaque BU sur la période.</p>
+        </div>
+      </div>`;
+  if (!entries.length) {
+    return `<article class="card global-bu-card">${heading}<p class="empty-state">Aucune BU à afficher sur cette période.</p></article>`;
   }
-  const parts = [
-    { key: "onsite", label: "Sur site", value: data.locationCounts.onsite, color: "var(--forest-mid)" },
-    { key: "remote", label: "Télétravail", value: data.locationCounts.remote, color: "#f59e0b" },
-    { key: "unknown", label: "Non renseigné", value: data.locationCounts.unknown, color: "#94a3b8" }
-  ];
-  const circumference = 2 * Math.PI * 32;
-  let offset = 0;
-  const segments = parts.filter((part) => part.value > 0).map((part) => {
-    const length = (part.value / total) * circumference;
-    const segment = `<circle class="global-donut-seg" r="32" cx="60" cy="60" stroke="${part.color}" stroke-width="18" fill="none" stroke-dasharray="${length} ${circumference}" stroke-dashoffset="${-offset}"></circle>`;
-    offset += length;
-    return segment;
+  const maxRate = entries[0].rate || 1;
+  const rows = entries.map((entry) => {
+    const pct = formatAbsPct(entry.absHours, entry.plannedHours);
+    const detail = `${entry.bu} · ${pct} · ${formatAbsHours(entry.absHours)} h d'absence / ${formatAbsHours(entry.plannedHours)} h planifiées · ${entry.headcount} collaborateur${entry.headcount > 1 ? "s" : ""}`;
+    const width = entry.rate > 0 ? Math.max(2, (entry.rate / maxRate) * 100) : 0;
+    return `
+      <li class="global-bu-row" title="${escapeHtml(detail)}">
+        <span class="global-bu-name">${escapeHtml(entry.bu)}</span>
+        <div class="global-bu-track"><span ${pctProps({ w: width })}></span></div>
+        <strong>${pct}</strong>
+      </li>`;
   }).join("");
-
-  const legend = parts.map((part) => `
-    <li class="global-legend-row">
-      <span class="global-legend-dot global-legend-dot--${part.key}"></span>
-      <span>${part.label}</span>
-      <strong>${part.value}</strong>
-      <small>${Math.round((part.value / total) * 100)} %</small>
-    </li>`).join("");
-
   return `
-    <article class="card global-donut-card">
-      <h3>Répartition sur site / télétravail</h3>
-      <div class="global-donut-body">
-        <svg class="global-donut-svg" viewBox="0 0 120 120" role="img" aria-label="Répartition sur site vs télétravail">
-          <circle r="32" cx="60" cy="60" stroke="var(--surface-2)" stroke-width="18" fill="none"></circle>
-          ${segments}
-          <text class="global-donut-total" x="60" y="58" text-anchor="middle">${total}</text>
-          <text class="global-donut-caption" x="60" y="74" text-anchor="middle">jours travaillés</text>
-        </svg>
-        <ul class="global-donut-legend">${legend}</ul>
-      </div>
+    <article class="card global-bu-card">
+      ${heading}
+      <ul class="global-bu-list" tabindex="0" aria-label="Taux d'absentéisme par BU">${rows}</ul>
     </article>`;
 }
 
@@ -18386,7 +18400,7 @@ function formatAbsHours(value) {
 }
 
 const GLOBAL_ABSENCE_HEADERS = [
-  "Matricule RH", "Cegid ID", "Nom & Prénom", "Dprmt", "Job Title",
+  "Matricule RH", "Cegid ID", "Nom & Prénom", "BU", "Manager", "Job Title",
   "%ABS M-1", "% ABS",
   "NB ABS JUST", "H ABS JUST", "NB ABS INJUST", "H ABS INJUSTE",
   "NB ABS DEPART", "H ABS DEPART", "NB ABS RETARD", "H ABS RETARD",
@@ -18394,7 +18408,7 @@ const GLOBAL_ABSENCE_HEADERS = [
 ];
 
 function globalAbsenceSearchText(row) {
-  return [row.matriculeRh, row.cegidId, row.name, row.department, row.jobTitle].join(" ");
+  return [row.matriculeRh, row.cegidId, row.name, row.bu, row.managerName, row.jobTitle].join(" ");
 }
 
 function globalAbsenceCells(row) {
@@ -18402,7 +18416,8 @@ function globalAbsenceCells(row) {
     row.matriculeRh || "—",
     row.cegidId || "—",
     row.name,
-    row.department || "—",
+    row.bu || "—",
+    row.managerName || "—",
     row.jobTitle || "—",
     formatAbsPct(row.absM1Hours, row.plannedM1Hours),
     formatAbsPct(row.absHours, row.plannedHours),
@@ -18448,15 +18463,15 @@ function renderGlobalAbsenceTable(data) {
   const page = paginateList("global-abs", list, 10);
   const body = page.items.length ? page.items.map((row) => `
     <tr>
-      ${globalAbsenceCells(row).map((cell, index) => `<td${index >= 5 ? ` class="is-num"` : ""}>${escapeHtml(cell)}</td>`).join("")}
-    </tr>`).join("") : `<tr><td colspan="17" class="empty-cell">${searchMissText("global-abs", "Aucun collaborateur sur le périmètre.")}</td></tr>`;
+      ${globalAbsenceCells(row).map((cell, index) => `<td${index >= 6 ? ` class="is-num"` : ""}>${escapeHtml(cell)}</td>`).join("")}
+    </tr>`).join("") : `<tr><td colspan="${GLOBAL_ABSENCE_HEADERS.length}" class="empty-cell">${searchMissText("global-abs", "Aucun collaborateur sur le périmètre.")}</td></tr>`;
   return `
     <article class="card global-abs-card" data-guide="global-abs">
       <div class="toolbar">
         <h3>Absences et retards</h3>
         ${exportButton}
       </div>
-      ${tableSearchBar("global-abs", "Nom, prénom, Cegid ID, matricule RH")}
+      ${tableSearchBar("global-abs", "Nom, Cegid ID, matricule, BU, manager")}
       <div class="table-wrap">
         <table class="data-table global-abs-table">
           <thead>
@@ -18464,7 +18479,8 @@ function renderGlobalAbsenceTable(data) {
               <th>Matricule RH</th>
               <th>Cegid ID</th>
               <th>Nom &amp; Prénom</th>
-              <th>Dprmt</th>
+              <th>BU</th>
+              <th>Manager</th>
               <th>Job Title</th>
               <th class="is-num">%ABS M-1</th>
               <th class="is-num">% ABS</th>
@@ -20694,7 +20710,7 @@ const GUIDE_INNER = {
   global: [
     { page: "global", selector: "[data-guide='global-period']", title: "Filtres", body: "Vue globale, un collaborateur, ou une équipe via son manager. La vacation (CS, CES, R&D, Administration) affine la liste. Actualiser recharge les heures de la période." },
     { page: "global", selector: "[data-guide='global-kpi']", title: "Indicateurs", body: "Suivez les heures réalisées, les collaborateurs actifs, l'absentéisme, les retards, les heures supplémentaires et les demandes de rectifications. Le taux d'absentéisme rapporte les absences justifiées, injustifiées, les départs et le cumul des retards aux heures planifiées en télétravail et en présence." },
-    { page: "global", selector: "[data-guide='global-charts']", title: "Graphiques", body: "Visualisez la charge du jour, la répartition entre site et télétravail, et les incidents d'assiduité par département." },
+    { page: "global", selector: "[data-guide='global-charts']", title: "Graphiques", body: "Visualisez l'absentéisme hebdomadaire, le taux d'absentéisme par BU, les retards et la charge par département." },
     { page: "global", selector: "[data-guide='global-abs']", title: "Absences et retards", body: "Le focus par collaborateur reprend les incidents enregistrés : les absences justifiées et injustifiées, ainsi que les retards et les départs." }
   ],
   "team-punches": [
@@ -24988,9 +25004,9 @@ window.humanaStartDemo = function (persona) {
     renderDateBadge,
     renderDayTimeline,
     renderEventDetailOverlay,
-    renderGlobalDailyChart,
+    renderGlobalWeeklyAbsenceChart,
     renderGlobalDepartments,
-    renderGlobalDonut,
+    renderGlobalBuAbsenceChart,
     renderGlobalKpiCards,
     renderGlobalAbsenceTable,
     renderGlobalTopDelays,

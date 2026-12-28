@@ -2,6 +2,7 @@ html.hu-frame-blocked { display: none !important; }
 
 [data-l] { left: calc(attr(data-l type(<number>)) * 1%); }
 [data-w] { width: calc(attr(data-w type(<number>)) * 1%); }
+[data-h] { height: calc(attr(data-h type(<number>)) * 1%); }
 
 .work-status-dot--production { background: #1e3a8a; }
 .work-status-dot--reunion { background: #7c3aed; }
@@ -6281,7 +6282,7 @@ tbody tr:hover td { background: var(--surface-2); }
   grid-column: 1;
 }
 
-.global-charts-grid > .global-donut-card {
+.global-charts-grid > .global-bu-card {
   grid-column: 2;
 }
 
@@ -6291,10 +6292,11 @@ tbody tr:hover td { background: var(--surface-2); }
 }
 
 .global-chart-card,
-.global-donut-card,
+.global-bu-card,
 .global-top-card,
 .global-dept-card {
   padding: 20px;
+  min-width: 0;
 }
 
 .global-chart-heading {
@@ -6314,6 +6316,117 @@ tbody tr:hover td { background: var(--surface-2); }
   margin: 0;
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.global-week-chart {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 4px;
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+}
+
+.global-week-col {
+  flex: 1 0 78px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.global-week-value {
+  font-size: 12px;
+  color: var(--forest);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.global-week-track {
+  width: min(100%, 56px);
+  height: 180px;
+  display: flex;
+  align-items: flex-end;
+  border-radius: 6px 6px 0 0;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.global-week-track span {
+  display: block;
+  width: 100%;
+  border-radius: 6px 6px 0 0;
+  background: var(--forest-mid);
+}
+
+.global-week-col:hover .global-week-track span {
+  background: var(--lime);
+}
+
+.global-week-label {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.global-week-col small {
+  font-size: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.global-bu-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 0 0;
+  display: grid;
+  gap: 12px;
+  max-height: 268px;
+  overflow-y: auto;
+}
+
+.global-bu-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 32%) minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.global-bu-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-bu-track {
+  height: 16px;
+  border-radius: 0 4px 4px 0;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.global-bu-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--forest-mid);
+}
+
+.global-bu-row:hover .global-bu-track span {
+  background: var(--lime);
+}
+
+.global-bu-row strong {
+  text-align: right;
+  font-size: 12px;
+  color: var(--forest);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .global-legend {
@@ -6824,10 +6937,10 @@ tbody tr:hover td { background: var(--surface-2); }
 
 @media (max-width: 960px) {
   .global-charts-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .global-charts-grid > .global-chart-card,
-  .global-charts-grid > .global-donut-card,
+  .global-charts-grid > .global-bu-card,
   .global-charts-grid > .global-top-card,
   .global-charts-grid > .global-dept-card {
     grid-column: 1;
