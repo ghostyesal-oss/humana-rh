@@ -8545,6 +8545,9 @@ small { font-size: 11px; }
 .planning-dept-filter {
   min-width: min(220px, 70vw);
 }
+.planning-absence-filter {
+  min-width: min(260px, 70vw);
+}
 .planning-dept-dropdown .hr-dropdown__toggle {
   min-height: 32px;
   padding: 0 8px;

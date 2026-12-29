@@ -34,6 +34,7 @@
               ${(H.planningDeptOptions ? H.planningDeptOptions() : H.PLANNING_DEPTS).map((item) => `<option value="${item.id}"${item.id === model.dept ? " selected" : ""}>${item.label}</option>`).join("")}
             </select>
           </label>`)}
+          ${H.renderPlanningAbsenceFilter ? H.renderPlanningAbsenceFilter() : ""}
           <div class="planning-month">
             <button type="button" class="outline-button" id="planning-prev">‹</button>
             <strong>${H.escapeHtml(monthLabel)}</strong>

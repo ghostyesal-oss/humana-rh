@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h158";
+const PAGE_MODULE_REV = "h159";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -178,7 +178,7 @@ let workStatusColumnEnabled = false;
 let journalFullscreen = false;
 let journalFullscreenListenerBound = false;
 let leaveCalendarMonth = null;
-let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, assignValueMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, correctionsOpen: true, justifiedOpen: false, aiOpen: false, detailOpen: false };
+let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, absenceTypes: [], absenceMenuOpen: false, assignValueMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, correctionsOpen: true, justifiedOpen: false, aiOpen: false, detailOpen: false };
 let planningLoadKey = "";
 let planningDataScoped = false;
 let teamLeaveLoadedRange = { start: "", end: "" };
@@ -3027,6 +3027,20 @@ function minutesToHhmm(total) {
   const hours = Math.floor(minutes / 60) % 24;
   const mins = minutes % 60;
   return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+
+function lunchResumeDelayMin(row, shift) {
+  const punches = [...(row?.punches || [])].sort((left, right) => new Date(left.time || left.punched_at) - new Date(right.time || right.punched_at));
+  const interval = latestBreakInterval(punches.map((punch) => ({
+    type: punch.type || punch.punch_type,
+    time: punch.time || punch.punched_at
+  })));
+  if (!interval.breakStart || !interval.breakEnd || interval.onBreak) return 0;
+  const startMin = companyMinutesOfDay(interval.breakStart);
+  const endMin = companyMinutesOfDay(interval.breakEnd);
+  if (!(endMin > startMin)) return 0;
+  const lunchMin = Number(shift?.lunchMin) || 60;
+  return Math.max(0, Math.round(endMin - startMin) - lunchMin);
 }
 
 function delayInboxTimes(row, stats, delayKind) {
@@ -7603,6 +7617,7 @@ function getPunches() {
     const fromDb = (appData.punches || []).map((punch) => ({
       type: punch.punch_type,
       time: punch.punched_at,
+      punch_date: punch.punch_date || null,
       workLocation: punch.work_location || null,
       workStatus: punch.work_status || punch.workStatus || null,
       disconnect_reason: punch.disconnect_reason || null
@@ -10742,18 +10757,20 @@ function ownDelayChoices() {
   const punches = getPunches().map((punch) => ({
     user_id: userId,
     punch_type: punch.type || punch.punch_type,
-    punched_at: punch.time || punch.punched_at
+    punched_at: punch.time || punch.punched_at,
+    punch_date: punch.punch_date || punch.punchDate || null
   }));
   return summarizeTeamPunchesByDay(punches, toDateKey(startDate), end)
     .filter((row) => !row.abMissingHoursCredit)
     .map((row) => {
       const stats = analyzeWorkedDay({ ...row, userId }, profile);
+      const lunchDelayMin = Math.max(Number(stats.lunchDelayMin) || 0, lunchResumeDelayMin(row, stats.shift));
       const kinds = [];
       if (stats.startDelayMin > 0 && !delayKindReviewed(userId, row.dayKey, "start")) {
         kinds.push({ kind: "start", delayMin: stats.startDelayMin });
       }
-      if (stats.lunchDelayMin > 0 && !delayKindReviewed(userId, row.dayKey, "lunch")) {
-        kinds.push({ kind: "lunch", delayMin: stats.lunchDelayMin });
+      if (lunchDelayMin > 0 && !delayKindReviewed(userId, row.dayKey, "lunch")) {
+        kinds.push({ kind: "lunch", delayMin: lunchDelayMin });
       }
       return kinds.map((item) => {
         const times = delayInboxTimes({ ...row, userId }, stats, item.kind);
@@ -12192,6 +12209,7 @@ function renderHrValidationInbox() {
       profile?.division_name,
       hrKindLabel(request),
       hrRequestDetail(request),
+      formatDate(request.created),
       request.status
     ].join(" ");
   });
@@ -12207,12 +12225,13 @@ function renderHrValidationInbox() {
       <p class="hierarchy-meta">Visa RH ou Directeur. Un seul visa suffit. Pour une avance, le RH peut valider, refuser, ou rectifier le montant avec un commentaire.</p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Collaborateur</th><th>Vacation</th><th>BU</th><th>Type</th><th>Détail</th><th>Statut</th><th></th></tr></thead>
+          <thead><tr><th>Date</th><th>Collaborateur</th><th>Vacation</th><th>BU</th><th>Type</th><th>Détail</th><th>Statut</th><th></th></tr></thead>
           <tbody>
             ${page.items.length ? page.items.map((request) => {
               const profile = hrInboxProfile(request);
               return `
                 <tr>
+                  <td>${escapeHtml(formatDate(request.created))}</td>
                   <td>${escapeHtml(profile?.full_name || "Collaborateur")}</td>
                   <td>${profile ? renderVacationPills(profile) : "—"}</td>
                   <td>${escapeHtml(profile?.division_name || "—")}</td>
@@ -12225,7 +12244,7 @@ function renderHrValidationInbox() {
                     ${request.kind === "advance" ? `<button type="button" class="outline-button hr-rectify" data-hr-id="${request.id}">Rectifier</button>` : ""}
                   </td>
                 </tr>`;
-            }).join("") : `<tr><td colspan="7" class="empty-cell">${emptyLabel}</td></tr>`}
+            }).join("") : `<tr><td colspan="8" class="empty-cell">${emptyLabel}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -14842,6 +14861,53 @@ function renderPlanningDeptFilter() {
     </label>`;
 }
 
+function planningSelectedAbsenceTypes() {
+  const allowed = new Set(ABSENCE_REPORT_TYPE_OPTIONS.map((item) => item.id));
+  const selected = (Array.isArray(planningState.absenceTypes) ? planningState.absenceTypes : [])
+    .map((item) => String(item || "").toUpperCase())
+    .filter((id) => allowed.has(id));
+  if (!selected.length || selected.length === ABSENCE_REPORT_TYPE_OPTIONS.length) return [];
+  return selected;
+}
+
+function planningAbsenceTypeChecked(id, selected = planningSelectedAbsenceTypes()) {
+  return !selected.length || selected.includes(id);
+}
+
+function planningAbsenceFilterLabel() {
+  const selected = planningSelectedAbsenceTypes();
+  if (!selected.length) return "Tous les types";
+  return selected.map((id) => ABSENCE_REPORT_TYPE_OPTIONS.find((item) => item.id === id)?.label || id).join(", ");
+}
+
+function planningRowMatchesAbsenceTypes(row, selected = planningSelectedAbsenceTypes()) {
+  if (!selected.length) return true;
+  const wanted = new Set(selected);
+  return Object.values(row?.cells || {}).some((cell) => (cell?.codes || []).some((code) => wanted.has(String(code || "").toUpperCase())));
+}
+
+function renderPlanningAbsenceFilter() {
+  const selected = planningSelectedAbsenceTypes();
+  const open = Boolean(planningState.absenceMenuOpen);
+  return `
+    <label class="planning-dept-filter planning-absence-filter">
+      Type d'absence
+      <div class="hr-dropdown planning-dept-dropdown${open ? " is-open" : ""}" data-planning-absence-dropdown>
+        <button type="button" class="hr-dropdown__toggle" data-planning-absence-toggle aria-expanded="${open ? "true" : "false"}" aria-haspopup="listbox">
+          <span data-planning-absence-summary>${escapeHtml(planningAbsenceFilterLabel())}</span>
+        </button>
+        <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
+          ${renderMultiSelectAll(selected.length ? selected.length : ABSENCE_REPORT_TYPE_OPTIONS.length, ABSENCE_REPORT_TYPE_OPTIONS.length)}
+          ${ABSENCE_REPORT_TYPE_OPTIONS.map((item) => `
+            <label>
+              <input type="checkbox" name="planning-absence" value="${escapeHtml(item.id)}"${planningAbsenceTypeChecked(item.id, selected) ? " checked" : ""}>
+              <span>${escapeHtml(item.label)}</span>
+            </label>`).join("")}
+        </div>
+      </div>
+    </label>`;
+}
+
 function canReviewDelay(userId) {
   if (canRectifyCollaboratorPunches(userId)) return true;
   if (!userId || (userId === session?.user?.id && !isAdmin())) return false;
@@ -15507,8 +15573,10 @@ function buildPlanningModel(options = {}) {
   syncPlanningDeptFilter();
   const allRows = Boolean(options.allRows);
   const searchQuery = tableSearchQuery("planning").trim();
+  const absenceTypes = planningSelectedAbsenceTypes();
+  const filterByAbsence = absenceTypes.length > 0;
   const gridPageNumber = Number(tablePageState[tablePageKey("planning")]) || 1;
-  const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}|${planningState.tab}|${searchQuery}|${gridPageNumber}|${planningPunchesPending ? 1 : 0}`;
+  const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}|${planningState.tab}|${searchQuery}|${gridPageNumber}|${absenceTypes.join(",")}|${planningPunchesPending ? 1 : 0}`;
   if (!allRows && planningModelMemo.key === memoKey && planningModelMemo.model) return planningModelMemo.model;
   const cursor = getPlanningCursor();
   const range = planningMonthRange(cursor);
@@ -15518,7 +15586,7 @@ function buildPlanningModel(options = {}) {
   const matchedProfiles = searchQuery
     ? profiles.filter((profile) => rowMatchesSearch(searchQuery, profileSearchText(profile)))
     : profiles;
-  const gridPage = !allRows && planningState.tab === "grid"
+  const gridPage = !allRows && planningState.tab === "grid" && !filterByAbsence
     ? paginateList("planning", matchedProfiles, PLANNING_GRID_PAGE_SIZE)
     : null;
   const rowProfiles = gridPage ? gridPage.items : matchedProfiles;
@@ -15719,7 +15787,31 @@ function buildPlanningModel(options = {}) {
   });
 
   logs.sort((a, b) => String(b.dayKey).localeCompare(String(a.dayKey)) || String(a.name).localeCompare(String(b.name), "fr"));
-  const model = { cursor, range, days, dept, flexible, profiles, rows, logs, gapAgents, gridPage: gridPage ? { ...gridPage, items: rows } : null };
+  let visibleProfiles = profiles;
+  let visibleRows = rows;
+  let visibleLogs = logs;
+  let visibleGapAgents = gapAgents;
+  let visibleGridPage = gridPage ? { ...gridPage, items: rows } : null;
+  if (filterByAbsence) {
+    const keptRows = rows.filter((row) => planningRowMatchesAbsenceTypes(row, absenceTypes));
+    const keptIds = new Set(keptRows.map((row) => row.profile.id));
+    const keptNames = new Set(keptRows.map((row) => row.profile.full_name));
+    visibleProfiles = profiles.filter((profile) => keptIds.has(profile.id));
+    visibleLogs = logs.filter((item) => absenceTypes.includes(String(item.kind || "").toUpperCase()) && keptNames.has(item.name));
+    visibleGapAgents = {};
+    Object.entries(gapAgents).forEach(([name, set]) => {
+      visibleGapAgents[name] = new Set([...(set || [])].filter((id) => keptIds.has(id)));
+    });
+    if (!allRows && planningState.tab === "grid") {
+      const paged = paginateList("planning", keptRows, PLANNING_GRID_PAGE_SIZE);
+      visibleRows = paged.items;
+      visibleGridPage = { ...paged, items: visibleRows };
+    } else {
+      visibleRows = keptRows;
+      visibleGridPage = null;
+    }
+  }
+  const model = { cursor, range, days, dept, flexible, profiles: visibleProfiles, rows: visibleRows, logs: visibleLogs, gapAgents: visibleGapAgents, gridPage: visibleGridPage };
   if (!allRows) planningModelMemo = { key: memoKey, model };
   return model;
 }
@@ -17212,7 +17304,9 @@ function renderPlanningGrid(model) {
   if (!model.profiles.length) {
     const empty = tableSearchQuery("planning").trim()
       ? "Aucun collaborateur ne correspond à votre recherche."
-      : "Aucun collaborateur sur ce planning. Vérifiez la vacation (CS / CES / R&amp;D / Administration) dans Administration.";
+      : (planningSelectedAbsenceTypes().length
+        ? "Aucun collaborateur ne correspond au type d'absence sélectionné."
+        : "Aucun collaborateur sur ce planning. Vérifiez la vacation (CS / CES / R&amp;D / Administration) dans Administration.");
     return `<article class="card"><p class="empty-state">${empty}</p></article>`;
   }
   const weekday = (dayKey) => parseLocalDate(dayKey).toLocaleDateString("fr-FR", { weekday: "short" });
@@ -21578,7 +21672,10 @@ function analyzeWorkedDay(row, profile) {
     ? Math.max(0, Number(row.abDelayMin) || 0)
     : adminInternal || plannedMs <= 0 || startMin == null ? 0 : Math.max(0, startMin - shiftStart);
   const breakMin = Math.round((Number(row.breakDurationMs) || 0) / 60000);
-  const lunchDelayMin = abCredit || adminInternal || plannedMs <= 0 ? 0 : Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
+  const durationLunchDelayMin = Math.max(0, breakMin - (Number(shift.lunchMin) || 60));
+  const lunchDelayMin = abCredit || adminInternal || plannedMs <= 0
+    ? 0
+    : Math.max(durationLunchDelayMin, lunchResumeDelayMin(row, shift));
   const delayMin = startDelayMin + lunchDelayMin;
   const missingMs = Math.max(0, plannedMs - realizedMs);
   const extraMs = Math.max(0, realizedMs - plannedMs);
@@ -22080,6 +22177,15 @@ function applyPlanningDeptFilter() {
   withSoftPageReload(() => reloadPlanningData(), { label: "Planning" });
 }
 
+function applyPlanningAbsenceFilter() {
+  planningState.aiPage = 1;
+  resetTablePage("planning");
+  resetTablePage("planning-log");
+  resetTablePage("planning-detail");
+  resetTablePage("planning-detail-status");
+  refreshAfterAction();
+}
+
 function bindPlanningAssignValueDropdown(snapshotAssign) {
   const root = document.querySelector("[data-planning-assign-dropdown]");
   if (!root) return;
@@ -22173,7 +22279,14 @@ function bindPlanningDeptDropdown() {
   toggle?.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    setOpen(!root.classList.contains("is-open"));
+    const next = !root.classList.contains("is-open");
+    if (next) {
+      planningState.absenceMenuOpen = false;
+      const absence = document.querySelector("[data-planning-absence-dropdown].is-open");
+      absence?.classList.remove("is-open");
+      absence?.querySelector("[data-planning-absence-toggle]")?.setAttribute("aria-expanded", "false");
+    }
+    setOpen(next);
   });
   syncMultiSelectAll(root);
   root.addEventListener("change", (event) => {
@@ -22191,6 +22304,52 @@ function bindPlanningDeptDropdown() {
       planningState.deptMenuOpen = false;
       current.classList.remove("is-open");
       current.querySelector("[data-planning-dept-toggle]")?.setAttribute("aria-expanded", "false");
+    });
+  }
+}
+
+function planningAbsenceSelectionFromRoot(root) {
+  const checked = [...(root?.querySelectorAll('input[name="planning-absence"]:checked') || [])].map((input) => String(input.value || "").toUpperCase());
+  if (!checked.length || checked.length === ABSENCE_REPORT_TYPE_OPTIONS.length) return [];
+  return checked;
+}
+
+function bindPlanningAbsenceDropdown() {
+  const root = document.querySelector("[data-planning-absence-dropdown]");
+  if (!root) return;
+  const toggle = root.querySelector("[data-planning-absence-toggle]");
+  const setOpen = (open) => {
+    planningState.absenceMenuOpen = open;
+    root.classList.toggle("is-open", open);
+    toggle?.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  toggle?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const next = !root.classList.contains("is-open");
+    if (next) {
+      planningState.deptMenuOpen = false;
+      const dept = document.querySelector("[data-planning-dept-dropdown].is-open");
+      dept?.classList.remove("is-open");
+      dept?.querySelector("[data-planning-dept-toggle]")?.setAttribute("aria-expanded", "false");
+    }
+    setOpen(next);
+  });
+  syncMultiSelectAll(root);
+  root.addEventListener("change", (event) => {
+    applyMultiSelectAllChange(root, event);
+    planningState.absenceTypes = planningAbsenceSelectionFromRoot(root);
+    planningState.absenceMenuOpen = true;
+    applyPlanningAbsenceFilter();
+  });
+  if (!document.documentElement.dataset.planningAbsenceBound) {
+    document.documentElement.dataset.planningAbsenceBound = "1";
+    document.addEventListener("click", (event) => {
+      const current = document.querySelector("[data-planning-absence-dropdown].is-open");
+      if (!current || current.contains(event.target)) return;
+      planningState.absenceMenuOpen = false;
+      current.classList.remove("is-open");
+      current.querySelector("[data-planning-absence-toggle]")?.setAttribute("aria-expanded", "false");
     });
   }
 }
@@ -22333,6 +22492,7 @@ function bindPageEvents() {
   bindFilterPanels();
   bindHrDropdowns();
   bindPlanningDeptDropdown();
+  bindPlanningAbsenceDropdown();
   bindLeaveCalendarHover();
   document.querySelectorAll("[data-hr-inbox-filter]").forEach((select) => {
     select.addEventListener("change", () => {
@@ -22432,8 +22592,14 @@ function bindPageEvents() {
     const delayKind = delayKindFromPunchKind(kind);
     if (delayWrap) delayWrap.hidden = !delayKind;
     const delaySelect = document.querySelector("#punch-delay-day");
-    if (delaySelect && delayKind) delaySelect.innerHTML = ownDelayOptionsHtml(kind);
-    if (delayKind && delayDay && dateInput) dateInput.value = delayDay;
+    if (delaySelect && delayKind) {
+      delaySelect.innerHTML = ownDelayOptionsHtml(kind);
+      if (delayDay && [...delaySelect.options].some((option) => option.value === delayDay && !option.disabled)) {
+        delaySelect.value = delayDay;
+      }
+    }
+    const selectedDelayDay = String(delaySelect?.value || "");
+    if (delayKind && selectedDelayDay && dateInput) dateInput.value = selectedDelayDay;
     target.textContent = punchCorrectionContextText(
       String(dateInput?.value || data.get("date") || ""),
       kind,
@@ -22441,6 +22607,7 @@ function bindPageEvents() {
     );
   };
   document.querySelector("#punch-correction-form")?.addEventListener("change", syncPunchCorrectionContext);
+  document.querySelector("#punch-correction-form [name='punch_kind']")?.addEventListener("change", syncPunchCorrectionContext);
   syncPunchCorrectionContext();
 
   document.querySelector("#punch-correction-form")?.addEventListener("submit", (event) => {
@@ -24541,7 +24708,7 @@ function hydrateDemoWorkspace() {
       punches.push(
         { id: `${item.id}-in-${demoNoShowKey}`, user_id: item.id, punch_type: "in", punched_at: companyDateTimeIso(demoNoShowKey, item.start), work_location: "onsite", work_status: "production", profiles: person },
         { id: `${item.id}-b-${demoNoShowKey}`, user_id: item.id, punch_type: "break_start", punched_at: companyDateTimeIso(demoNoShowKey, "12:30"), profiles: person },
-        { id: `${item.id}-r-${demoNoShowKey}`, user_id: item.id, punch_type: "break_end", punched_at: companyDateTimeIso(demoNoShowKey, "13:30"), work_status: "production", profiles: person },
+        { id: `${item.id}-r-${demoNoShowKey}`, user_id: item.id, punch_type: "break_end", punched_at: companyDateTimeIso(demoNoShowKey, item.id === "u-chloe" ? "13:52" : "13:30"), work_status: "production", profiles: person },
         { id: `${item.id}-out-${demoNoShowKey}`, user_id: item.id, punch_type: "out", punched_at: companyDateTimeIso(demoNoShowKey, item.out), profiles: person }
       );
     });
@@ -24871,6 +25038,7 @@ window.humanaStartDemo = function (persona) {
     PLANNING_DEPTS,
     planningDeptOptions,
     renderPlanningDeptFilter,
+    renderPlanningAbsenceFilter,
     attestationTypes,
     avatarForProfile,
     badge,
