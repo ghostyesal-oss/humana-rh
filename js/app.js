@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h159";
+const PAGE_MODULE_REV = "h162";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -178,7 +178,7 @@ let workStatusColumnEnabled = false;
 let journalFullscreen = false;
 let journalFullscreenListenerBound = false;
 let leaveCalendarMonth = null;
-let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, absenceTypes: [], absenceMenuOpen: false, assignValueMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, correctionsOpen: true, justifiedOpen: false, aiOpen: false, detailOpen: false };
+let planningState = { tab: "grid", dept: "cs", deptMenuOpen: false, absenceTypes: [], absenceNone: false, absenceMenuOpen: false, assignValueMenuOpen: false, cursor: null, importNotice: "", assignOpen: false, aiPage: 1, delaysOpen: false, correctionsOpen: true, justifiedOpen: false, aiOpen: false, detailOpen: false };
 let planningLoadKey = "";
 let planningDataScoped = false;
 let teamLeaveLoadedRange = { start: "", end: "" };
@@ -2436,16 +2436,15 @@ function globalScopeMultiLabel(scope = getGlobalScope()) {
 
 function renderMultiSelectAll(selectedCount, total) {
   if (!total) return "";
-  const all = selectedCount === total;
   return `
-    <label class="hr-dropdown__select-all">
-      <input type="checkbox" data-multi-select-all${all ? " checked" : ""}>
-      <span>Tout sélectionner</span>
-    </label>`;
+    <div class="hr-dropdown__select-all">
+      <button type="button" class="hr-dropdown__select-action" data-multi-select-all>Tout sélectionner</button>
+      <button type="button" class="hr-dropdown__select-action" data-multi-select-none>Désélectionner tout</button>
+    </div>`;
 }
 
 function syncMultiSelectAll(root) {
-  const box = root?.querySelector("[data-multi-select-all]");
+  const box = root?.querySelector("input[data-multi-select-all]");
   if (!box) return;
   const items = [...root.querySelectorAll('input[type="checkbox"]:not([data-multi-select-all]):not(:disabled)')];
   const checked = items.filter((input) => input.checked).length;
@@ -2455,12 +2454,31 @@ function syncMultiSelectAll(root) {
 
 function applyMultiSelectAllChange(root, event) {
   const box = event.target;
-  if (!box || !box.matches?.("[data-multi-select-all]")) return false;
+  if (!box || !box.matches?.("input[data-multi-select-all]")) return false;
   root.querySelectorAll('input[type="checkbox"]:not([data-multi-select-all]):not(:disabled)').forEach((input) => {
     input.checked = box.checked;
   });
   box.indeterminate = false;
   return true;
+}
+
+function bindMultiSelectActions() {
+  if (document.documentElement.dataset.multiSelectActionsBound) return;
+  document.documentElement.dataset.multiSelectActionsBound = "1";
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-multi-select-all], [data-multi-select-none]");
+    if (!button || button.matches?.("input")) return;
+    const root = button.closest(".hr-dropdown");
+    if (!root) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const checked = button.hasAttribute("data-multi-select-all");
+    const items = [...root.querySelectorAll('input[type="checkbox"]:not(:disabled)')];
+    items.forEach((input) => {
+      input.checked = checked;
+    });
+    (items[0] || root).dispatchEvent(new Event("change", { bubbles: true }));
+  });
 }
 
 function renderGlobalScopeMultiFilter() {
@@ -4583,26 +4601,34 @@ function parsePlanningDeptSelection(value) {
     .filter((id) => allowed.includes(id)))];
 }
 
+function planningDeptNone(value = planningState.dept) {
+  return String(value || "").trim().toLowerCase() === "none";
+}
+
 function planningDeptSelectionKey(codes) {
+  if (!Array.isArray(codes) && planningDeptNone(codes)) return "none";
   const allowed = planningDeptChoiceIds();
   const selected = parsePlanningDeptSelection(codes);
-  if (!selected.length || (allowed.length && selected.length >= allowed.length)) return "all";
+  if (!selected.length) return Array.isArray(codes) ? "none" : "all";
+  if (allowed.length && selected.length >= allowed.length) return "all";
   return allowed.filter((id) => selected.includes(id)).join(",");
 }
 
 function planningSelectedDeptCodes(value = planningState.dept) {
   const key = String(value || "").trim().toLowerCase();
-  if (!key || key === "all" || key === "own") return [];
+  if (!key || key === "all" || key === "own" || key === "none") return [];
   return parsePlanningDeptSelection(key);
 }
 
 function planningDeptFilterLabel(value = planningState.dept) {
+  if (planningDeptNone(value)) return "Aucun";
   const selected = planningSelectedDeptCodes(value);
   if (!selected.length) return "Tous";
   return selected.map((id) => PLANNING_DEPTS.find((item) => item.id === id)?.label || id.toUpperCase()).join(" · ");
 }
 
 function planningProfileMatchesDept(profile, value = planningState.dept) {
+  if (planningDeptNone(value)) return false;
   const selected = planningSelectedDeptCodes(value);
   if (!selected.length) return true;
   return selected.includes(planningDeptOf(profile));
@@ -4636,6 +4662,7 @@ function currentPlanningLoadKey() {
 function planningScopeUserIds() {
   currentPlanningLoadKey();
   if (planningOwnView()) return [session?.user?.id].filter(Boolean);
+  if (planningDeptNone()) return [];
   if (!planningSelectedDeptCodes().length) return null;
   return getPlanningProfiles(planningState.dept).map((profile) => profile.id);
 }
@@ -14846,10 +14873,10 @@ function renderPlanningDeptFilter() {
           <span data-planning-dept-summary>${escapeHtml(planningDeptFilterLabel())}</span>
         </button>
         <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
-          ${choices.length ? renderMultiSelectAll(!selected.length || selected.length === choices.length ? choices.length : selected.length, choices.length) : ""}
+          ${choices.length ? renderMultiSelectAll(planningDeptNone() ? 0 : (!selected.length || selected.length === choices.length ? choices.length : selected.length), choices.length) : ""}
           ${choices.map((id) => {
             const label = PLANNING_DEPTS.find((item) => item.id === id)?.label || id.toUpperCase();
-            const checked = !selected.length || selected.includes(id);
+            const checked = !planningDeptNone() && (!selected.length || selected.includes(id));
             return `
               <label>
                 <input type="checkbox" name="planning-dept" value="${escapeHtml(id)}"${checked ? " checked" : ""}>
@@ -14861,7 +14888,12 @@ function renderPlanningDeptFilter() {
     </label>`;
 }
 
+function planningAbsenceNoneSelected() {
+  return Boolean(planningState.absenceNone);
+}
+
 function planningSelectedAbsenceTypes() {
+  if (planningAbsenceNoneSelected()) return [];
   const allowed = new Set(ABSENCE_REPORT_TYPE_OPTIONS.map((item) => item.id));
   const selected = (Array.isArray(planningState.absenceTypes) ? planningState.absenceTypes : [])
     .map((item) => String(item || "").toUpperCase())
@@ -14870,17 +14902,34 @@ function planningSelectedAbsenceTypes() {
   return selected;
 }
 
+function planningAbsenceFilterActive() {
+  return planningAbsenceNoneSelected() || planningSelectedAbsenceTypes().length > 0;
+}
+
 function planningAbsenceTypeChecked(id, selected = planningSelectedAbsenceTypes()) {
+  if (planningAbsenceNoneSelected()) return false;
   return !selected.length || selected.includes(id);
 }
 
-function planningAbsenceFilterLabel() {
-  const selected = planningSelectedAbsenceTypes();
+function absenceTypeFilterSummary(selected, none = false) {
+  if (none) return "Aucun type";
+  if (!selected.length) return "Tous les types";
+  if (selected.length === 1) return selected[0];
+  return `${selected[0]} +${selected.length - 1}`;
+}
+
+function absenceTypeFilterTitle(selected, none = false) {
+  if (none) return "Aucun type";
   if (!selected.length) return "Tous les types";
   return selected.map((id) => ABSENCE_REPORT_TYPE_OPTIONS.find((item) => item.id === id)?.label || id).join(", ");
 }
 
+function planningAbsenceFilterLabel() {
+  return absenceTypeFilterSummary(planningSelectedAbsenceTypes(), planningAbsenceNoneSelected());
+}
+
 function planningRowMatchesAbsenceTypes(row, selected = planningSelectedAbsenceTypes()) {
+  if (planningAbsenceNoneSelected()) return false;
   if (!selected.length) return true;
   const wanted = new Set(selected);
   return Object.values(row?.cells || {}).some((cell) => (cell?.codes || []).some((code) => wanted.has(String(code || "").toUpperCase())));
@@ -14893,11 +14942,11 @@ function renderPlanningAbsenceFilter() {
     <label class="planning-dept-filter planning-absence-filter">
       Type d'absence
       <div class="hr-dropdown planning-dept-dropdown${open ? " is-open" : ""}" data-planning-absence-dropdown>
-        <button type="button" class="hr-dropdown__toggle" data-planning-absence-toggle aria-expanded="${open ? "true" : "false"}" aria-haspopup="listbox">
+        <button type="button" class="hr-dropdown__toggle" data-planning-absence-toggle aria-expanded="${open ? "true" : "false"}" aria-haspopup="listbox" title="${escapeHtml(absenceTypeFilterTitle(selected, planningAbsenceNoneSelected()))}">
           <span data-planning-absence-summary>${escapeHtml(planningAbsenceFilterLabel())}</span>
         </button>
         <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
-          ${renderMultiSelectAll(selected.length ? selected.length : ABSENCE_REPORT_TYPE_OPTIONS.length, ABSENCE_REPORT_TYPE_OPTIONS.length)}
+          ${renderMultiSelectAll(planningAbsenceNoneSelected() ? 0 : (selected.length ? selected.length : ABSENCE_REPORT_TYPE_OPTIONS.length), ABSENCE_REPORT_TYPE_OPTIONS.length)}
           ${ABSENCE_REPORT_TYPE_OPTIONS.map((item) => `
             <label>
               <input type="checkbox" name="planning-absence" value="${escapeHtml(item.id)}"${planningAbsenceTypeChecked(item.id, selected) ? " checked" : ""}>
@@ -15574,9 +15623,9 @@ function buildPlanningModel(options = {}) {
   const allRows = Boolean(options.allRows);
   const searchQuery = tableSearchQuery("planning").trim();
   const absenceTypes = planningSelectedAbsenceTypes();
-  const filterByAbsence = absenceTypes.length > 0;
+  const filterByAbsence = planningAbsenceFilterActive();
   const gridPageNumber = Number(tablePageState[tablePageKey("planning")]) || 1;
-  const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}|${planningState.tab}|${searchQuery}|${gridPageNumber}|${absenceTypes.join(",")}|${planningPunchesPending ? 1 : 0}`;
+  const memoKey = `${currentPlanningLoadKey()}|${dataStamp.teamPunches || 0}|${dataStamp.planningEntries || 0}|${dataStamp.teamLeave || 0}|${(appData.teamPunches || []).length}|${(appData.planningEntries || []).length}|${(appData.teamLeaveRequests || []).length}|${planningState.tab}|${searchQuery}|${gridPageNumber}|${planningAbsenceNoneSelected() ? "none" : absenceTypes.join(",")}|${planningPunchesPending ? 1 : 0}`;
   if (!allRows && planningModelMemo.key === memoKey && planningModelMemo.model) return planningModelMemo.model;
   const cursor = getPlanningCursor();
   const range = planningMonthRange(cursor);
@@ -17304,9 +17353,13 @@ function renderPlanningGrid(model) {
   if (!model.profiles.length) {
     const empty = tableSearchQuery("planning").trim()
       ? "Aucun collaborateur ne correspond à votre recherche."
-      : (planningSelectedAbsenceTypes().length
-        ? "Aucun collaborateur ne correspond au type d'absence sélectionné."
-        : "Aucun collaborateur sur ce planning. Vérifiez la vacation (CS / CES / R&amp;D / Administration) dans Administration.");
+      : (planningDeptNone()
+        ? "Choisissez au moins un département."
+        : (planningAbsenceNoneSelected()
+          ? "Choisissez au moins un type d'absence."
+          : (planningSelectedAbsenceTypes().length
+            ? "Aucun collaborateur ne correspond au type d'absence sélectionné."
+            : "Aucun collaborateur sur ce planning. Vérifiez la vacation (CS / CES / R&amp;D / Administration) dans Administration.")));
     return `<article class="card"><p class="empty-state">${empty}</p></article>`;
   }
   const weekday = (dayKey) => parseLocalDate(dayKey).toLocaleDateString("fr-FR", { weekday: "short" });
@@ -17786,6 +17839,7 @@ function globalReportMemoKey() {
     absence.scope || "",
     absence.group || "",
     (absence.types || []).join(","),
+    absence.typesNone ? "none" : "",
     (absence.bus || []).join(","),
     (absence.personIds || []).join(","),
     (absence.managerIds || []).join(","),
@@ -18721,18 +18775,20 @@ function normalizeAbsenteeismScope(value) {
 }
 
 function ensureAbsenteeismFilters() {
-  const filters = absenteeismFilters || {};
-  absenteeismFilters = {
-    scope: normalizeAbsenteeismScope(filters.scope),
-    bus: normalizeGlobalIdList(filters.bus, filters.bu),
-    managerIds: normalizeGlobalIdList(filters.managerIds, filters.managerId),
-    personIds: normalizeGlobalIdList(filters.personIds, filters.personId),
-    roles: normalizeGlobalIdList(filters.roles, filters.role).map((item) => item.toLowerCase()),
-    scopeMenuOpen: Boolean(filters.scopeMenuOpen),
-    group: String(filters.group || ""),
-    types: Array.isArray(filters.types) ? filters.types.map((item) => String(item || "")).filter(Boolean) : [],
-    typeMenuOpen: Boolean(filters.typeMenuOpen)
-  };
+  const filters = absenteeismFilters && typeof absenteeismFilters === "object"
+    ? absenteeismFilters
+    : defaultAbsenteeismFilters();
+  filters.scope = normalizeAbsenteeismScope(filters.scope);
+  filters.bus = normalizeGlobalIdList(filters.bus, filters.bu);
+  filters.managerIds = normalizeGlobalIdList(filters.managerIds, filters.managerId);
+  filters.personIds = normalizeGlobalIdList(filters.personIds, filters.personId);
+  filters.roles = normalizeGlobalIdList(filters.roles, filters.role).map((item) => item.toLowerCase());
+  filters.scopeMenuOpen = Boolean(filters.scopeMenuOpen);
+  filters.group = String(filters.group || "");
+  filters.types = Array.isArray(filters.types) ? filters.types.map((item) => String(item || "")).filter(Boolean) : [];
+  filters.typesNone = Boolean(filters.typesNone);
+  filters.typeMenuOpen = Boolean(filters.typeMenuOpen);
+  absenteeismFilters = filters;
   return absenteeismFilters;
 }
 
@@ -19068,6 +19124,7 @@ function filterAbsenteeismRows(rows) {
   const filters = ensureAbsenteeismFilters();
   return (rows || []).filter((row) => {
     if (filters.group && row.group !== filters.group) return false;
+    if (filters.typesNone) return false;
     if (filters.types.length) {
       const hit = filters.types.includes(row.typeCode) || filters.types.includes(foldAbsenceReportKey(row.type));
       if (!hit) return false;
@@ -19115,19 +19172,24 @@ function buildAbsenteeismData() {
 }
 
 function absenteeismTypeFilterLabel() {
-  const selected = ensureAbsenteeismFilters().types;
-  if (!selected.length || selected.length === ABSENCE_REPORT_TYPE_OPTIONS.length) return "Tous les types";
-  return selected.map((id) => ABSENCE_REPORT_TYPE_OPTIONS.find((item) => item.id === id)?.label || id).join(", ");
+  const filters = ensureAbsenteeismFilters();
+  const selected = filters.typesNone || !filters.types.length || filters.types.length === ABSENCE_REPORT_TYPE_OPTIONS.length
+    ? []
+    : filters.types;
+  return absenceTypeFilterSummary(selected, filters.typesNone);
 }
 
 function absenteeismTypeChecked(id, types = ensureAbsenteeismFilters().types) {
+  if (ensureAbsenteeismFilters().typesNone) return false;
   return !types.length || types.includes(id);
 }
 
 function absenteeismSelectedTypes(root) {
+  const filters = ensureAbsenteeismFilters();
   const checked = [...(root?.querySelectorAll('input[name="absence-type"]:checked') || [])].map((input) => input.value);
-  if (!checked.length || checked.length === ABSENCE_REPORT_TYPE_OPTIONS.length) return [];
-  return checked;
+  filters.typesNone = !checked.length;
+  filters.types = !checked.length || checked.length === ABSENCE_REPORT_TYPE_OPTIONS.length ? [] : checked;
+  return filters.types;
 }
 
 function renderAbsenteeismTypeFilter() {
@@ -19137,11 +19199,11 @@ function renderAbsenteeismTypeFilter() {
     <label class="planning-dept-filter">
       Type d'absence
       <div class="hr-dropdown planning-dept-dropdown${open ? " is-open" : ""}" data-abs-type-dropdown>
-        <button type="button" class="hr-dropdown__toggle" data-abs-type-toggle aria-expanded="${open ? "true" : "false"}" aria-haspopup="listbox">
+        <button type="button" class="hr-dropdown__toggle" data-abs-type-toggle aria-expanded="${open ? "true" : "false"}" aria-haspopup="listbox" title="${escapeHtml(absenceTypeFilterTitle(filters.typesNone || !filters.types.length || filters.types.length === ABSENCE_REPORT_TYPE_OPTIONS.length ? [] : filters.types, filters.typesNone))}">
           <span>${escapeHtml(absenteeismTypeFilterLabel())}</span>
         </button>
         <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="true">
-          ${renderMultiSelectAll(filters.types.length ? filters.types.length : ABSENCE_REPORT_TYPE_OPTIONS.length, ABSENCE_REPORT_TYPE_OPTIONS.length)}
+          ${renderMultiSelectAll(filters.typesNone ? 0 : (filters.types.length ? filters.types.length : ABSENCE_REPORT_TYPE_OPTIONS.length), ABSENCE_REPORT_TYPE_OPTIONS.length)}
           ${ABSENCE_REPORT_TYPE_OPTIONS.map((item) => `
             <label>
               <input type="checkbox" name="absence-type" value="${escapeHtml(item.id)}"${absenteeismTypeChecked(item.id, filters.types) ? " checked" : ""}>
@@ -22310,6 +22372,7 @@ function bindPlanningDeptDropdown() {
 
 function planningAbsenceSelectionFromRoot(root) {
   const checked = [...(root?.querySelectorAll('input[name="planning-absence"]:checked') || [])].map((input) => String(input.value || "").toUpperCase());
+  planningState.absenceNone = !checked.length;
   if (!checked.length || checked.length === ABSENCE_REPORT_TYPE_OPTIONS.length) return [];
   return checked;
 }
@@ -22380,6 +22443,7 @@ function applyAbsenteeismForm(form) {
     scopeMenuOpen: false,
     group: String(data.get("group") || ""),
     types: absenteeismSelectedTypes(form),
+    typesNone: Boolean(absenteeismFilters.typesNone),
     typeMenuOpen: false
   };
   resetTablePage("global-absenteeism");
@@ -22468,7 +22532,7 @@ function bindAbsenteeismFilters() {
   syncMultiSelectAll(root);
   root?.addEventListener("change", (event) => {
     applyMultiSelectAllChange(root, event);
-    absenteeismFilters.types = absenteeismSelectedTypes(root);
+    absenteeismSelectedTypes(root);
     absenteeismFilters.typeMenuOpen = true;
     resetTablePage("global-absenteeism");
     renderApp();
@@ -22490,6 +22554,7 @@ function bindPageEvents() {
   bindTablePagers();
   bindTableSearches();
   bindFilterPanels();
+  bindMultiSelectActions();
   bindHrDropdowns();
   bindPlanningDeptDropdown();
   bindPlanningAbsenceDropdown();
@@ -25039,6 +25104,7 @@ window.humanaStartDemo = function (persona) {
     planningDeptOptions,
     renderPlanningDeptFilter,
     renderPlanningAbsenceFilter,
+    renderMultiSelectAll,
     attestationTypes,
     avatarForProfile,
     badge,

@@ -3875,6 +3875,30 @@ tbody tr:hover td { background: var(--surface-2); }
   display: grid;
   gap: 2px;
 }
+.hr-dropdown__select-all {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 6px 8px 8px;
+  background: var(--input-bg);
+  border-bottom: 1px solid var(--border);
+}
+.hr-dropdown__select-action {
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--forest-mid, #0f6b4c);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hr-dropdown__select-action:hover {
+  text-decoration: underline;
+}
 
 .hr-dropdown__menu label {
   display: flex;
@@ -6886,6 +6910,14 @@ tbody tr:hover td { background: var(--surface-2); }
 #global-filter .planning-dept-filter {
   min-width: 0;
   width: 100%;
+  max-width: 100%;
+}
+#absenteeism-filter .hr-dropdown,
+#global-filter .hr-dropdown,
+#absenteeism-filter .hr-dropdown__toggle,
+#global-filter .hr-dropdown__toggle {
+  min-width: 0;
+  max-width: 100%;
 }
 
 #absenteeism-filter select,
@@ -8544,9 +8576,16 @@ small { font-size: 11px; }
 }
 .planning-dept-filter {
   min-width: min(220px, 70vw);
+  max-width: min(240px, 70vw);
 }
 .planning-absence-filter {
-  min-width: min(260px, 70vw);
+  min-width: min(160px, 70vw);
+  max-width: min(180px, 70vw);
+}
+.planning-filters .hr-dropdown,
+.planning-filters .hr-dropdown__toggle {
+  min-width: 0;
+  max-width: 100%;
 }
 .planning-dept-dropdown .hr-dropdown__toggle {
   min-height: 32px;
@@ -8556,6 +8595,13 @@ small { font-size: 11px; }
 .planning-dept-dropdown .hr-dropdown__menu {
   max-height: 280px;
   overflow: auto;
+}
+.planning-absence-filter .hr-dropdown__menu,
+#absenteeism-filter [data-abs-type-dropdown] .hr-dropdown__menu {
+  right: auto;
+  width: max-content;
+  min-width: min(260px, 80vw);
+  max-width: min(320px, 80vw);
 }
 .planning-dept-dropdown .hr-dropdown__menu label {
   display: flex;
@@ -8571,7 +8617,6 @@ small { font-size: 11px; }
   z-index: 1;
   background: var(--input-bg);
   border-bottom: 1px solid var(--border);
-  font-weight: 700;
 }
 .planning-month {
   display: flex;

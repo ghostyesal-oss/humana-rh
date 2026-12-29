@@ -73,6 +73,7 @@
                   <span data-hr-summary>${H.escapeHtml(placeholder)}</span>
                 </button>
                 <div class="hr-dropdown__menu" role="listbox" aria-multiselectable="${single ? "false" : "true"}">
+                  ${single || !types.length ? "" : (H.renderMultiSelectAll ? H.renderMultiSelectAll(0, types.length) : "")}
                   ${types.map((type) => {
                     const used = blocked.has(type);
                     const next = options.blockedNext?.[type];
