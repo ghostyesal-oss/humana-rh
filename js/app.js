@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h164";
+const PAGE_MODULE_REV = "h165";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -9801,11 +9801,20 @@ function leaveTypeKey(type) {
   return null;
 }
 
+function leaveBalanceStatus(status) {
+  const value = foldAbsenceText(status);
+  if (!value || value.includes("refus") || value.includes("rejet")) return "";
+  if (value.includes("valider") || value.includes("attente") || value.includes("prise en charge")) return "pending";
+  if (value.startsWith("approuv") || value.startsWith("valid") || value.includes("approuv")) return "used";
+  return "";
+}
+
 function getLeaveBalances() {
-  const allRequests = getLeaveRequests();
-  const requests = hasOrgWideAccess() || hasDirectReports()
-    ? allRequests
-    : allRequests.filter((request) => (request.userId || request.user_id) === session?.user?.id);
+  const me = session?.user?.id;
+  const requests = getLeaveRequests().filter((request) => {
+    const owner = request.userId || request.user_id;
+    return !me || !owner || owner === me;
+  });
   const profile = appData.profile;
   const accruedCp = accruedLeaveDays(profile);
   const recup = recoveryDaysForYear(new Date().getFullYear(), profile);
@@ -9827,10 +9836,10 @@ function getLeaveBalances() {
     const key = leaveTypeKey(request.type);
     if (!key || !["cp", "recup"].includes(key)) return;
     const amount = Number(request.days || request.hours / 8 || 0);
-    const status = String(request.status || "").toLowerCase();
-    if (status.includes("refus")) return;
-    const bucket = status.includes("approuv") ? used : pending;
-    if (status.includes("valider") || status.includes("approuv")) bucket[key] += amount;
+    if (!(amount > 0)) return;
+    const bucket = leaveBalanceStatus(request.status);
+    if (bucket === "used") used[key] += amount;
+    if (bucket === "pending") pending[key] += amount;
   });
 
   const remainingCp = Math.max(0, totals.cp - used.cp - pending.cp);
@@ -19709,7 +19718,7 @@ async function loadOwnLeave() {
     return;
   }
   const userId = session.user.id;
-  const from = ownListWindow() ? dateKeyMonthsAgo(60) : dateKeyMonthsAgo(OWN_LEAVE_MONTHS);
+  const from = "2000-01-01";
   const leaveRes = await supabaseClient
     .from("leave_requests")
     .select("*")
