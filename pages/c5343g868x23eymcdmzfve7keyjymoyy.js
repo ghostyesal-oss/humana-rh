@@ -239,6 +239,7 @@
       cegidId: profile.hr_id,
       email: profile.email,
       jobTitle: profile.job_title,
+      nominationCegid: profile.job_title,
       categorieProf: profile.job_category,
       manager: manager?.full_name,
       matriculeManager: manager?.matricule,
