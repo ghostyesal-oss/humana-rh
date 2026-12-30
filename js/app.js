@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h165";
+const PAGE_MODULE_REV = "h166";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -9809,6 +9809,15 @@ function leaveBalanceStatus(status) {
   return "";
 }
 
+function leaveYearRange(at = new Date()) {
+  const year = String(typeof at === "string" ? at : companyDateKey(at)).slice(0, 4);
+  return { start: `${year}-01-01`, end: `${year}-12-31` };
+}
+
+function leaveBalanceAmount(request, range) {
+  return edsLeaveDays(request, range);
+}
+
 function getLeaveBalances() {
   const me = session?.user?.id;
   const requests = getLeaveRequests().filter((request) => {
@@ -9816,16 +9825,14 @@ function getLeaveBalances() {
     return !me || !owner || owner === me;
   });
   const profile = appData.profile;
+  const yearRange = leaveYearRange();
   const accruedCp = accruedLeaveDays(profile);
-  const recup = recoveryDaysForYear(new Date().getFullYear(), profile);
+  const recup = recoveryDaysForYear(Number(yearRange.start.slice(0, 4)), profile);
   const stored = usesDatabase()
-    ? {
-        cp: Number(profile?.leave_balance_cp ?? accruedCp),
-        recup: Number(profile?.leave_balance_recup ?? recup)
-      }
-    : loadStore("leaveBalances", { cp: accruedCp, recup });
+    ? { recup: Number(profile?.leave_balance_recup ?? recup) }
+    : loadStore("leaveBalances", { recup });
   const totals = {
-    cp: Math.max(Number(stored.cp) || 0, accruedCp),
+    cp: accruedCp,
     recup: Number(stored.recup) || recup
   };
 
@@ -9835,7 +9842,7 @@ function getLeaveBalances() {
   requests.forEach((request) => {
     const key = leaveTypeKey(request.type);
     if (!key || !["cp", "recup"].includes(key)) return;
-    const amount = Number(request.days || request.hours / 8 || 0);
+    const amount = leaveBalanceAmount(request, yearRange);
     if (!(amount > 0)) return;
     const bucket = leaveBalanceStatus(request.status);
     if (bucket === "used") used[key] += amount;
@@ -9843,6 +9850,14 @@ function getLeaveBalances() {
   });
 
   const remainingCp = Math.max(0, totals.cp - used.cp - pending.cp);
+  const months = leaveYearAccrualMonths(profile);
+  const hired = profileDateKey(getHiredAt(profile));
+  const year = yearRange.start.slice(0, 4);
+  const hireHint = !hired
+    ? "date d'entrée manquante"
+    : hired.slice(0, 4) === year
+      ? `entrée ${formatDate(hired)}`
+      : `année ${year}`;
   return [
     {
       label: "Congés payés",
@@ -9850,7 +9865,7 @@ function getLeaveBalances() {
       used: used.cp,
       pending: pending.cp,
       remaining: remainingCp,
-      hint: `${LEAVE_ACCRUAL[getLeaveGrade(profile)]} j / mois · ${getLeaveGrade(profile)}`
+      hint: `${LEAVE_ACCRUAL[getLeaveGrade(profile)]} j / mois · ${getLeaveGrade(profile)} · ${months} mois (${hireHint})`
     },
     {
       label: "Récupération",
@@ -12704,13 +12719,14 @@ function edsBalanceLeaveRange() {
 
 function edsPaidLeaveTakenByUser(leaves, asOf) {
   const taken = new Map();
+  const yearStart = `${String(asOf || companyDateKey()).slice(0, 4)}-01-01`;
   (leaves || []).forEach((item) => {
     const userId = item.userId || item.user_id;
     if (!userId || !edsLeaveApproved(item)) return;
     if (leaveTypeKey(item.type || item.leave_type) !== "cp") return;
     const start = leaveDateKey(item.start || item.start_date);
     if (!start || start > asOf) return;
-    const days = edsLeaveDays(item, { start: "1970-01-01", end: asOf });
+    const days = edsLeaveDays(item, { start: yearStart, end: asOf });
     if (!(days > 0)) return;
     taken.set(userId, (taken.get(userId) || 0) + days);
   });
@@ -12737,7 +12753,9 @@ function edsLeaveDays(item, range) {
     const end = leaveDateKey(item.end || item.end_date || item.start || item.start_date) || start;
     const fullyInside = Boolean(start && end && start >= range.start && end <= range.end);
     if (fullyInside && storedDays > 0) return storedDays;
-    const keys = leaveCoveredDayKeys(item, range).filter((key) => {
+    const covered = leaveCoveredDayKeys(item, range);
+    if (!covered.length) return 0;
+    const keys = covered.filter((key) => {
       const date = parseLocalDate(key);
       if (Number.isNaN(date.getTime())) return false;
       const weekday = date.getDay();
@@ -21266,11 +21284,22 @@ function getLeaveGrade(profile = appData.profile) {
   return "employee";
 }
 
+function leaveCivilKey(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return companyDateKey(value);
+  return profileDateKey(value) || leaveDateKey(value) || "";
+}
+
 function monthsBetween(startDate, endDate) {
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
-  return (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth()) + (end.getDate() >= start.getDate() ? 0 : -1) + 1;
+  const startKey = leaveCivilKey(startDate);
+  const endKey = leaveCivilKey(endDate);
+  if (!startKey || !endKey || endKey < startKey) return 0;
+  const startYear = Number(startKey.slice(0, 4));
+  const startMonth = Number(startKey.slice(5, 7));
+  const startDay = Number(startKey.slice(8, 10));
+  const endYear = Number(endKey.slice(0, 4));
+  const endMonth = Number(endKey.slice(5, 7));
+  const endDay = Number(endKey.slice(8, 10));
+  return (endYear - startYear) * 12 + (endMonth - startMonth) + (endDay >= startDay ? 0 : -1) + 1;
 }
 
 function getHiredAt(profile = appData.profile) {
@@ -21283,9 +21312,22 @@ function seniorityMonths(profile = appData.profile, at = new Date()) {
   return Math.max(0, monthsBetween(hired, at));
 }
 
+function leaveYearAccrualMonths(profile = appData.profile, at = new Date()) {
+  const hiredKey = leaveCivilKey(getHiredAt(profile));
+  if (!hiredKey) return 0;
+  const atKey = leaveCivilKey(at) || companyDateKey();
+  const leftKey = leaveCivilKey(profile?.left_at || profile?.leftAt);
+  const endKey = leftKey && leftKey < atKey ? leftKey : atKey;
+  if (endKey < hiredKey) return 0;
+  const yearStart = `${endKey.slice(0, 4)}-01-01`;
+  const startKey = hiredKey > yearStart ? hiredKey : yearStart;
+  if (endKey < startKey) return 0;
+  return Math.min(12, Math.max(0, monthsBetween(startKey, endKey)));
+}
+
 function accruedLeaveDays(profile = appData.profile, at = new Date()) {
   const rate = LEAVE_ACCRUAL[getLeaveGrade(profile)] || 1.5;
-  return roundUpOneDecimal(Math.max(0, seniorityMonths(profile, at)) * rate);
+  return roundUpOneDecimal(Math.max(0, leaveYearAccrualMonths(profile, at)) * rate);
 }
 
 function recoveryDaysForYear(year = new Date().getFullYear(), profile = appData.profile) {
