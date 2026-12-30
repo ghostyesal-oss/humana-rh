@@ -104,7 +104,13 @@ function headerKey(raw, seen) {
   if (text === "jobprofile name" || text === "job profile name" || text === "job profile" || text === "perfil de puesto") return "jobProfile";
   if (text === "period init date" || text === "inicio") return "hiredAt";
   if (text === "period end date" || text === "fin") return "leftAt";
-  if (text === "nombre motivo fin" || text === "end reason" || text === "termination reason") return "leftReason";
+  if (
+    text === "nombre motivo fin" || text === "end reason" || text === "termination reason"
+    || text === "legal termin. reason name" || text === "legal termin reason name"
+    || text === "legal termination reason name" || text === "legal termin. reason"
+    || compact === "legaltermin.reasonname" || compact === "legalterminationreasonname"
+    || compact === "legalterminreasonname"
+  ) return "leftReason";
   if (text === "status" || text === "estado") return "status";
   if (text === "date of birth" || text === "fecha de nacimiento" || text === "date de naissance") return "birthDate";
   if (text === "age" || text === "employee age" || text === "edad del empleado") return "employeeAge";
@@ -129,6 +135,13 @@ function headerKey(raw, seen) {
   if (text === "address" || text === "adresse") {
     seen.address = true;
     return "address";
+  }
+  if (
+    text === "town (free field)" || text === "town free field" || text === "ville (champ libre)"
+    || compact === "town(freefield)" || compact === "townfreefield"
+  ) {
+    seen.address = true;
+    return "cityFree";
   }
   if (text === "town city name" || text === "ville") {
     seen.address = true;
@@ -228,8 +241,34 @@ function usableEmail(value) {
   return email;
 }
 
+function hrDateYear(value) {
+  const text = String(value || "").trim();
+  if (!text) return 0;
+  const datePart = text.split(/[T\s]/)[0];
+  const iso = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return Number(iso[1]);
+  const slash = datePart.match(/^(\d{1,2})[/.\\-](\d{1,2})[/.\\-](\d{2,4})$/);
+  if (slash) return Number(slash[3].length === 2 ? `20${slash[3]}` : slash[3]);
+  const serial = Number(String(text).replace(",", "."));
+  if (Number.isFinite(serial) && serial >= 36526 && serial < 900000) {
+    const utc = new Date(Date.UTC(1899, 11, 30) + Math.round(serial) * 86400000);
+    return utc.getUTCFullYear();
+  }
+  return 0;
+}
+
+function isOpenEndedHrDate(value) {
+  return hrDateYear(value) >= 4000;
+}
+
+function employeeLeftAtRaw(row) {
+  if (row?.endDate) return isOpenEndedHrDate(row.endDate) ? "" : row.endDate;
+  if (isOpenEndedHrDate(row?.leftAt)) return "";
+  return row?.leftAt || "";
+}
+
 function departureOf(row, today) {
-  const leftAt = parseHrDate(row.leftAt);
+  const leftAt = parseHrDate(employeeLeftAtRaw(row));
   const status = foldText(row.status);
   const inactive = ["inactive", "inactif", "inactivo", "terminated", "sorti", "demissionnaire", "licencie"]
     .some((word) => status.split(" ").includes(word));
@@ -280,7 +319,7 @@ export function employeeFromCells(cells, keys, today) {
     document_type: raw.documentType || "",
     cin_number: raw.cinNumber || "",
     address: raw.address || "",
-    city: raw.city || "",
+    city: raw.cityFree || raw.city || "",
     address_country: raw.addressCountry || "",
     personal_email: usableEmail(raw.personalEmail),
     contract_type: raw.contractType || "",

@@ -193,6 +193,12 @@
     return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
   }
 
+  function departureCivilDate(value) {
+    const key = String(value || "").slice(0, 10);
+    if (!key || key.startsWith("4000-") || key === "01/01/4000") return "";
+    return civilDate(value) || (key === "4000-01-01" ? "" : key);
+  }
+
   function ageFromBirth(value) {
     const match = String(value || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!match) return "";
@@ -256,9 +262,11 @@
       telephone: profile.phone,
       typeContrat: profile.contract_type,
       dateRecrutement: civilDate(profile.hired_at),
-      dateDepart: civilDate(profile.left_at),
+      dateDepart: departureCivilDate(profile.left_at),
+      natureDepart: profile.left_reason,
       motifDepart: profile.left_reason,
       dateAnciennete: civilDate(profile.seniority_date),
+      salaireBrut: moneyCell(profile.salary),
       salaireBase: moneyCell(profile.fixed_gross_salary),
       cnss: profile.cnss_number,
       matriculeMutuelle: profile.mutuelle_number

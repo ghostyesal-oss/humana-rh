@@ -39,7 +39,7 @@ function assetUrl(path) {
   return hash ? `/${clean}?h=${hash}` : `/${clean}`;
 }
 
-const PAGE_MODULE_REV = "h162";
+const PAGE_MODULE_REV = "h163";
 const IBI_PAGE_SLUG = "c5343g868x23eymcdmzfve7keyjymoyy";
 const IBI_OPERATOR_LIMIT = 3;
 
@@ -13680,7 +13680,7 @@ function buildEdsRows() {
         chifaa: saved.chifaa ?? 0,
         retraiteSal: saved.retraiteSal ?? "",
         retraitePat: saved.retraitePat ?? "",
-        salaireBrut: edsPayrollOrRecovered(saved.salaireBrut, profile.fixed_gross_salary),
+        salaireBrut: edsPayrollOrRecovered(saved.salaireBrut, profile.salary),
         salaireNet: saved.salaireNet ?? "",
         primesFixesPror: saved.primesFixesPror ?? 0,
         variablePror: saved.variablePror ?? 0,
@@ -24676,7 +24676,9 @@ function demoLoadDataset(baseProfiles) {
     profile.job_profile = profile.job_profile || profile.job_title;
     profile.org_unit_name = profile.org_unit_name || "Cegid Atlas";
     profile.city = profile.city || "Casablanca";
+    profile.salary = profile.salary == null || profile.salary === "" ? 9000 + (index % 20) * 250 : profile.salary;
     profile.gender = profile.gender || (index % 2 ? "F" : "M");
+    if (profile.left_at && !profile.left_reason) profile.left_reason = "Fin de contrat";
     if (!profile.hr_id) {
       const digits = String(profile.matricule || "").replace(/\D/g, "");
       profile.hr_id = digits ? digits.padStart(7, "0") : String(2000000 + index);
